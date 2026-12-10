@@ -1,0 +1,213 @@
+{
+  "accentColor": "#6A2BFF",
+  "shop": {
+    "houseCutPercent": 10,
+    "reserveMinutes": 30,
+    "maxQuantity": 10,
+    "supplierHoldHours": 24,
+    "minPayoutUsd": 10,
+    "minPriceUsd": 1,
+    "maxPriceUsd": 5000
+  },
+  "codeCheck": {
+    "url": "",
+    "timeoutSeconds": 10
+  },
+  "payments": {
+    "provider": "wallet",
+    "pollSeconds": 20,
+    "nowpaymentsSandbox": false
+  },
+  "coins": [
+    {
+      "id": "ltc",
+      "label": "LTC",
+      "name": "Litecoin",
+      "nowpayments": "ltc",
+      "color": "#A6A9AA",
+      "symbol": "Ł",
+      "kind": "utxo",
+      "chain": "ltc",
+      "decimals": 8,
+      "gecko": "litecoin"
+    },
+    {
+      "id": "btc",
+      "label": "BTC",
+      "name": "Bitcoin",
+      "nowpayments": "btc",
+      "color": "#F7931A",
+      "symbol": "₿",
+      "kind": "utxo",
+      "chain": "btc",
+      "decimals": 8,
+      "gecko": "bitcoin"
+    },
+    {
+      "id": "eth",
+      "label": "ETH",
+      "name": "Ethereum",
+      "nowpayments": "eth",
+      "color": "#627EEA",
+      "symbol": "Ξ",
+      "kind": "eth",
+      "decimals": 18,
+      "showDecimals": 6,
+      "gecko": "ethereum"
+    },
+    {
+      "id": "sol",
+      "label": "SOL",
+      "name": "Solana",
+      "nowpayments": "sol",
+      "color": "#14F195",
+      "symbol": "≡",
+      "kind": "sol",
+      "decimals": 9,
+      "showDecimals": 5,
+      "gecko": "solana"
+    },
+    {
+      "id": "usdt",
+      "label": "USDT",
+      "name": "ERC-20",
+      "nowpayments": "usdterc20",
+      "color": "#26A17B",
+      "symbol": "₮",
+      "kind": "erc20",
+      "decimals": 6,
+      "showDecimals": 4,
+      "stable": true,
+      "contract": "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+    },
+    {
+      "id": "usdc",
+      "label": "USDC",
+      "name": "ERC-20",
+      "nowpayments": "usdc",
+      "color": "#2775CA",
+      "symbol": "$",
+      "kind": "erc20",
+      "decimals": 6,
+      "showDecimals": 4,
+      "stable": true,
+      "contract": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+    },
+    {
+      "id": "dai",
+      "label": "DAI",
+      "name": "ERC-20",
+      "nowpayments": "dai",
+      "color": "#F5AC37",
+      "symbol": "◈",
+      "kind": "erc20",
+      "decimals": 18,
+      "showDecimals": 4,
+      "stable": true,
+      "contract": "0x6B175474E89094C44Da98b954EedeAC495271d0F"
+    }
+  ],
+  "manualWallets": {
+    "ltc": "",
+    "btc": "",
+    "eth": "",
+    "sol": "",
+    "usdt": "",
+    "usdc": "",
+    "dai": ""
+  },
+  "middleman": {
+    "tiers": [
+      {
+        "upTo": 100,
+        "flat": 3
+      },
+      {
+        "upTo": 250,
+        "flat": 4
+      },
+      {
+        "percent": 2
+      }
+    ]
+  },
+  "tiers": [
+    {
+      "name": "Minnow",
+      "minSpendUsd": 100,
+      "roleId": "",
+      "perks": "Starter role colour"
+    },
+    {
+      "name": "Shark",
+      "minSpendUsd": 1000,
+      "roleId": "",
+      "perks": "Role colour and early restock pings"
+    },
+    {
+      "name": "Whale",
+      "minSpendUsd": 10000,
+      "roleId": "",
+      "perks": "Role colour, early pings and priority tickets"
+    },
+    {
+      "name": "Megalodon",
+      "minSpendUsd": 75000,
+      "roleId": "",
+      "perks": "Middleman deals and proxies on either side, buying or selling"
+    }
+  ],
+  "defaultProducts": [
+    {
+      "name": "Experience Cape",
+      "emoji": "✨",
+      "description": "Minecraft cape code"
+    },
+    {
+      "name": "Purple Heart Cape",
+      "emoji": "💜",
+      "description": "Minecraft cape code"
+    },
+    {
+      "name": "Menace Cape",
+      "emoji": "😈",
+      "description": "Minecraft cape code"
+    },
+    {
+      "name": "Home Cape",
+      "emoji": "🏠",
+      "description": "Minecraft cape code"
+    },
+    {
+      "name": "Copper Cape",
+      "emoji": "🟠",
+      "description": "Minecraft cape code"
+    },
+    {
+      "name": "Moonlight Trail",
+      "emoji": "🌙",
+      "description": "Minecraft cape code"
+    },
+    {
+      "name": "Crafter's Cape",
+      "emoji": "🔨",
+      "description": "Minecraft cape code"
+    },
+    {
+      "name": "Followers Cape",
+      "emoji": "👥",
+      "description": "Minecraft cape code"
+    }
+  ],
+  "brandColor": "#33BFFF",
+  "wallet": {
+    "confirmations": {
+      "eth": 12
+    },
+    "underpayTolerancePercent": 0.5,
+    "startIndex": {
+      "btc": 0,
+      "ltc": 0
+    }
+  }
+}

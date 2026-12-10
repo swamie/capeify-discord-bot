@@ -1,0 +1,81 @@
+require('dotenv').config({ quiet: true });
+const { Client, GatewayIntentBits, Events, REST, Routes, MessageFlags } = require('discord.js');
+const config = require('../config.json');
+const { t, asEdit, note } = require('./ui');
+const { suppliers } = require('./db');
+const commands = require('./commands');
+const shop = require('./features/shop');
+const supplierFeature = require('./features/suppliers');
+const tiers = require('./features/tiers');
+const panels = require('./features/panels');
+const payments = require('./payments');
+
+for (const k of ['DISCORD_TOKEN', 'CODE_SECRET']) {
+  if (!process.env[k]) {
+    console.error(`Missing ${k} in .env. Copy .env.example to .env and fill it in.`);
+    process.exit(1);
+  }
+}
+
+const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+
+client.once(Events.ClientReady, async (c) => {
+  console.log(`Logged in as ${c.user.tag}`);
+  const rest = new REST().setToken(process.env.DISCORD_TOKEN);
+  const body = commands.defs.map((d) => d.toJSON());
+  try {
+    if (process.env.GUILD_ID) await rest.put(Routes.applicationGuildCommands(c.user.id, process.env.GUILD_ID), { body });
+    else await rest.put(Routes.applicationCommands(c.user.id), { body });
+    console.log(`Registered ${body.length} commands${process.env.GUILD_ID ? ' to your server' : ' globally'}`);
+  } catch (e) {
+    console.error('Command registration failed:', e.message);
+  }
+
+  if (config.payments.provider === 'wallet') {
+    const gaps = payments.providers.wallet.missing();
+    if (gaps.length) console.warn(`Wallet setup: these coins won't work until you fill in .env:\n  ${gaps.join('\n  ')}`);
+  }
+  if (config.payments.provider === 'nowpayments') {
+    payments.providers.nowpayments.verifyCoins()
+      .then((bad) => bad.length && console.warn(`NOWPayments doesn't recognise these coin codes, fix them in config.json: ${bad.join(', ')}`))
+      .catch((e) => console.warn('Could not check NOWPayments coins:', e.message));
+  }
+
+  const safe = (fn) => () => fn().catch((e) => console.error(e));
+  setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
+  setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
+  setInterval(safe(async () => suppliers.releaseMatured()), 5 * 60 * 1000);
+  setInterval(safe(() => panels.endGiveaways(client)), 30 * 1000);
+});
+
+const ROUTES = [
+  ['shop:', shop.handle],
+  ['order:', shop.handle],
+  ['vouch:', shop.handle],
+  ['sup:', supplierFeature.handle],
+  ['tiers:', tiers.handle],
+  ['mm:', panels.handle],
+  ['tk:', panels.handle],
+  ['gw:', panels.handle],
+  ['support:', panels.handle],
+  ['funds:', require('./features/funds').handle],
+];
+
+client.on(Events.InteractionCreate, async (interaction) => {
+  try {
+    if (interaction.isAutocomplete()) return await commands.autocomplete(interaction);
+    if (interaction.isChatInputCommand()) return await commands.run(interaction);
+    if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
+      const route = ROUTES.find(([p]) => interaction.customId.startsWith(p));
+      if (route) return await route[1](interaction);
+    }
+  } catch (e) {
+    console.error(`Interaction ${interaction.customId || interaction.commandName} failed:`, e);
+    const payload = note(t('common.error'));
+    if (interaction.deferred || interaction.replied) await interaction.followUp(payload).catch(() => {});
+    else if (interaction.isRepliable()) await interaction.reply(payload).catch(() => {});
+  }
+});
+
+process.on('unhandledRejection', (e) => console.error('Unhandled:', e));
+client.login(process.env.DISCORD_TOKEN);

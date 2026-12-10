@@ -1,0 +1,207 @@
+// Info panels, middleman, trading and giveaways.
+const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder } = require('discord.js');
+const config = require('../../config.json');
+const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
+const { tickets, giveaways, setting } = require('../db');
+const guild = require('../guild');
+
+// ---------- simple text panels ----------
+const simple = (name, ...keys) => () => {
+  const c = new Card().banner(name).text(t(`${name}.title`));
+  keys.forEach((k, i) => {
+    if (i > 0) c.divider();
+    c.text(t(`${name}.${k}`));
+  });
+  return c.text(t('brand.footer'));
+};
+const rulesPanel = simple('rules', 'body');
+const tosPanel = simple('tos', 'body');
+const newsPanel = simple('news', 'body');
+const tagperksPanel = simple('tagperks', 'body');
+const giveawaysPanel = simple('giveaways', 'body');
+const guidePanel = simple('guide', 'body', 'buying', 'glossary');
+const vouchesPanel = simple('vouches', 'body');
+const faqPanel = simple('faq', 'body');
+
+// ---------- welcome (links to other panels' channels) ----------
+const chan = (name) => {
+  const id = setting.get(`panelch.${name}`);
+  return id ? `<#${id}>` : `#${name}`;
+};
+function welcomePanel() {
+  const links = Object.fromEntries(['shop', 'guide', 'payments', 'vouches', 'support', 'rules', 'faq', 'general', 'trading'].map((n) => [n, chan(n)]));
+  return new Card().banner('welcome').text(t('welcome.title')).text(t('welcome.body')).divider()
+    .text(t('welcome.channels', links)).text(t('brand.footer'));
+}
+
+// ---------- payments ----------
+function paymentsPanel() {
+  const coins = config.coins.map((c) => `**${c.label}** · ${c.name === 'ERC-20' ? 'ERC-20' : c.name}`).join('\n');
+  return new Card().banner('payments').text(t('payments.title')).text(t('payments.body')).divider()
+    .text(t('payments.coins', { coins })).gap().text(t('payments.how')).divider().text(t('payments.notes'));
+}
+
+// ---------- support ----------
+function supportPanel() {
+  return new Card().banner('support').text(t('support.title')).text(t('support.body')).divider()
+    .text(t('support.topics')).row(button('support:open', t('support.button'), ButtonStyle.Primary, '🎫')).text(t('brand.footer'));
+}
+function supportModal() {
+  const lbl = (s) => s.slice(0, 45);
+  return new ModalBuilder().setCustomId('support:modal').setTitle(lbl(t('support.modal_title'))).addLabelComponents(
+    new LabelBuilder().setLabel(lbl(t('support.modal_q1'))).setTextInputComponent(new TextInputBuilder().setCustomId('q1').setStyle(TextInputStyle.Paragraph).setMaxLength(1000)),
+    new LabelBuilder().setLabel(lbl(t('support.modal_q2'))).setTextInputComponent(new TextInputBuilder().setCustomId('q2').setStyle(TextInputStyle.Short).setMaxLength(20).setRequired(false)),
+  );
+}
+
+// ---------- middleman ----------
+function middlemanFee(cents) {
+  for (const tier of config.middleman.tiers) {
+    if (tier.upTo === undefined || cents <= tier.upTo * 100) {
+      return tier.flat !== undefined ? tier.flat * 100 : Math.round((cents * tier.percent) / 100);
+    }
+  }
+  return 0;
+}
+
+function middlemanPanel() {
+  const menu = new StringSelectMenuBuilder().setCustomId('mm:coin').setPlaceholder(t('middleman.select_placeholder'))
+    .addOptions(config.coins.map((c) => ({ label: `${c.label} · ${c.name}`, value: c.id })));
+  return new Card().banner('middleman').text(t('middleman.title')).text(t('middleman.body'))
+    .row(menu).divider().text(t('middleman.steps')).gap().text(t('middleman.fee')).divider()
+    .text(t('middleman.problem'));
+}
+
+function middlemanModal(coin) {
+  const lbl = (s) => s.slice(0, 45);
+  return new ModalBuilder().setCustomId(`mm:modal:${coin}`).setTitle(lbl(t('middleman.modal_title'))).addLabelComponents(
+    new LabelBuilder().setLabel(lbl(t('middleman.modal_other'))).setUserSelectMenuComponent(new UserSelectMenuBuilder().setCustomId('other').setRequired(true).setMaxValues(1)),
+    new LabelBuilder().setLabel(lbl(t('middleman.modal_item'))).setTextInputComponent(new TextInputBuilder().setCustomId('item').setStyle(TextInputStyle.Short).setMaxLength(200)),
+    new LabelBuilder().setLabel(lbl(t('middleman.modal_amount'))).setTextInputComponent(new TextInputBuilder().setCustomId('amount').setStyle(TextInputStyle.Short).setMaxLength(12)),
+  );
+}
+
+function ticketButtons(id) {
+  return [button(`tk:problem:${id}`, t('order.problem_button'), ButtonStyle.Danger), button(`tk:close:${id}`, t('order.close_button'), ButtonStyle.Secondary)];
+}
+
+// ---------- trading ----------
+function tradingPanel() {
+  return new Card().banner('trading').text(t('trading.title')).text(t('trading.body')).divider()
+    .text(t('trading.rules', { middleman: chan('middleman') })).text(t('brand.footer'));
+}
+
+// ---------- giveaways ----------
+function giveawayCard(g, endedWinners) {
+  const entries = giveaways.entries(g.id).length;
+  const ends = `<t:${Math.floor(g.ends_at / 1000)}:R>`;
+  const c = new Card().banner('strip-giveaway').text(t('giveaway.title', { prize: g.prize }));
+  if (endedWinners) {
+    const list = endedWinners.length ? endedWinners.map((u) => `<@${u}>`).join(', ') : t('giveaway.no_entries');
+    c.text(t('giveaway.ended_body', { ends, winnerlist: list }));
+  } else {
+    c.text(t('giveaway.body', { ends, winners: g.winners, entries, host: `<@${g.host_id}>` }))
+      .row(button(`gw:enter:${g.id}`, t('giveaway.enter_button'), ButtonStyle.Success, '🎉'));
+  }
+  return c;
+}
+
+function parseDuration(s) {
+  const m = String(s).trim().match(/^(\d+)\s*(m|h|d)$/i);
+  if (!m) return null;
+  return Number(m[1]) * { m: 60000, h: 3600000, d: 86400000 }[m[2].toLowerCase()];
+}
+
+async function startGiveaway(interaction) {
+  if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+  const ms = parseDuration(interaction.options.getString('duration'));
+  if (!ms) return interaction.reply(note('Use a duration like 30m, 12h or 3d.'));
+  const id = giveaways.add(interaction.options.getString('prize'), interaction.options.getInteger('winners') || 1, interaction.user.id, Date.now() + ms);
+  const msg = await interaction.channel.send(giveawayCard(giveaways.get(id)).payload());
+  giveaways.setMessage(id, interaction.channel.id, msg.id);
+  return interaction.reply(note('Giveaway started.'));
+}
+
+async function endGiveaways(client) {
+  for (const g of giveaways.due()) {
+    giveaways.end(g.id);
+    const pool = giveaways.entries(g.id);
+    const winners = [];
+    while (pool.length && winners.length < g.winners) winners.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    const ch = await client.channels.fetch(g.channel_id).catch(() => null);
+    const msg = ch && (await ch.messages.fetch(g.message_id).catch(() => null));
+    if (msg) await msg.edit({ ...asEdit(giveawayCard(g, winners).payload()), attachments: [] }).catch(() => {});
+    if (ch && winners.length) {
+      await ch.send({ ...asEdit(new Card().text(t('giveaway.winner_post', { winnerlist: winners.map((u) => `<@${u}>`).join(', '), prize: g.prize })).payload()), allowedMentions: { users: winners } }).catch(() => {});
+    }
+  }
+}
+
+// ---------- router ----------
+async function handle(interaction) {
+  const id = interaction.customId;
+  const uid = interaction.user.id;
+
+  if (id === 'mm:coin') return interaction.showModal(middlemanModal(interaction.values[0]));
+  if (id.startsWith('mm:modal:')) {
+    if (!guild.ready()) return interaction.reply(note(t('common.not_setup')));
+    const coin = coinById(id.split(':')[2]);
+    const other = interaction.fields.getSelectedUsers('other')?.first();
+    const amount = Number(interaction.fields.getTextInputValue('amount').replace(/[$,\s]/g, ''));
+    if (!other || other.bot || other.id === uid || !Number.isFinite(amount) || amount <= 0) return interaction.reply(note(t('common.error')));
+    await interaction.deferReply({ flags: 64 });
+    const cents = Math.round(amount * 100);
+    const item = interaction.fields.getTextInputValue('item');
+    const tid = tickets.add('middleman', uid, { other: other.id, coin: coin.id, cents, item });
+    const ch = await guild.openTicket(interaction.guild, `deal-${tid}-${interaction.user.username}`, [uid, other.id]);
+    tickets.setChannel(tid, ch.id);
+    const role = guild.get('staffRole');
+    await ch.send(new Card().banner('strip-deal').text(t('middleman.ticket_title', { id: tid }))
+      .text(t('middleman.ticket_body', { mention: `<@${uid}>`, other: `<@${other.id}>`, item, amount: usd(cents), coin: coin.label, fee: usd(middlemanFee(cents)) }))
+      .row(...ticketButtons(tid)).payload());
+    await ch.send({ content: `<@${uid}> <@${other.id}>${role ? ` <@&${role}>` : ''}`, allowedMentions: { users: [uid, other.id], roles: role ? [role] : [] } });
+    return interaction.editReply(asEdit(note(t('middleman.opened', { channel: `<#${ch.id}>` }))));
+  }
+  if (id === 'support:open') return interaction.showModal(supportModal());
+  if (id === 'support:modal') {
+    if (!guild.ready()) return interaction.reply(note(t('common.not_setup')));
+    await interaction.deferReply({ flags: 64 });
+    const q1 = interaction.fields.getTextInputValue('q1');
+    const q2 = interaction.fields.getTextInputValue('q2') || '-';
+    const tid = tickets.add('support', uid, { q1, q2 });
+    const ch = await guild.openTicket(interaction.guild, `support-${tid}-${interaction.user.username}`, [uid]);
+    tickets.setChannel(tid, ch.id);
+    const role = guild.get('staffRole');
+    await ch.send(new Card().banner('strip-support').text(t('support.ticket_body', { mention: `<@${uid}>`, q1, q2 })).row(...ticketButtons(tid)).payload());
+    if (role) await ch.send({ content: `<@&${role}>`, allowedMentions: { roles: [role] } });
+    return interaction.editReply(asEdit(note(t('support.opened', { channel: `<#${ch.id}>` }))));
+  }
+  if (id.startsWith('tk:')) {
+    const [, action] = id.split(':');
+    if (action === 'problem') {
+      const role = guild.get('staffRole');
+      await interaction.reply(note(t('order.problem_sent')));
+      return interaction.channel.send({ content: `${role ? `<@&${role}> ` : ''}<@${uid}> needs help here.`, allowedMentions: { roles: role ? [role] : [] } });
+    }
+    if (action === 'close') {
+      if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+      const tk = tickets.byChannel(interaction.channel.id);
+      if (tk) tickets.close(tk.id);
+      await interaction.reply(note(t('order.closing')));
+      setTimeout(() => interaction.channel?.delete().catch(() => {}), 10000);
+      return;
+    }
+  }
+  if (id.startsWith('gw:enter:')) {
+    const g = giveaways.get(Number(id.split(':')[2]));
+    if (!g || g.ended) return interaction.reply(note(t('common.error')));
+    const joined = giveaways.toggle(g.id, uid);
+    await interaction.reply(note(t(joined ? 'giveaway.entered' : 'giveaway.left')));
+    return interaction.message.edit({ ...asEdit(giveawayCard(g).payload()), attachments: [] }).catch(() => {});
+  }
+}
+
+module.exports = {
+  welcomePanel, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel,
+  middlemanFee, startGiveaway, endGiveaways, handle, giveawayCard, ticketButtons,
+};

@@ -1,0 +1,422 @@
+// Cape code shop: panel, ordering, payment watching, delivery, vouches.
+const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, MessageFlags } = require('discord.js');
+const config = require('../../config.json');
+const { Card, button, note, usd, usdExact, ButtonStyle, coinById, t, V2, asEdit } = require('../ui');
+const { products, orders, codes, customers, vouches, setting, db, tx } = require('../db');
+const guild = require('../guild');
+const payments = require('../payments');
+const { applyTier } = require('./tiers');
+const codecheck = require('../codecheck');
+const funds = require('./funds');
+
+const SHOP = config.shop;
+const picks = new Map(); // userId -> { pid, coin, qty }
+
+// ---------- panel ----------
+function shopPanel() {
+  const stock = products.stock();
+  const card = new Card().banner('shop').text(t('shop.title')).text(t('shop.body')).divider().text(t('shop.howitworks')).divider();
+  const inStock = stock.filter((p) => p.stock > 0);
+  if (inStock.length) {
+    card.text([t('shop.stock_header'), ...inStock.map((p) => t('shop.stock_line', { emoji: p.emoji, name: p.name, price: usd(p.min_price), stock: p.stock }))].join('\n'));
+  } else {
+    card.text(t('shop.stock_empty'));
+  }
+  const menu = new StringSelectMenuBuilder().setCustomId('shop:pick').setPlaceholder(t('shop.select_placeholder'));
+  if (inStock.length) {
+    menu.addOptions(inStock.slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), description: t('shop.select_option', { price: usd(p.min_price), stock: p.stock }).slice(0, 100), emoji: p.emoji || undefined })));
+  } else {
+    menu.addOptions({ label: 'Sold out', value: 'none' }).setDisabled(true);
+  }
+  card.row(menu).text(t('brand.footer'));
+  return card;
+}
+
+let refreshTimer = null;
+/** Re-renders the posted shop panel (debounced) so stock and prices stay live. */
+function refreshShop(client) {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(async () => {
+    const loc = setting.get('panel.shop');
+    if (!loc) return;
+    const [chId, msgId] = loc.split(':');
+    const ch = await client.channels.fetch(chId).catch(() => null);
+    const msg = ch && (await ch.messages.fetch(msgId).catch(() => null));
+    if (msg) await msg.edit({ ...asEdit(shopPanel().payload()), attachments: [] }).catch((e) => console.error('shop refresh', e.message));
+  }, 3000);
+}
+
+// ---------- choose coin + quantity (ephemeral) ----------
+function chooser(userId, pid) {
+  const p = products.get(pid);
+  const st = picks.get(userId) || {};
+  const cheapest = products.cheapest(pid, SHOP.maxQuantity);
+  if (!p || !cheapest.length) return note(t('shop.out_of_stock'));
+  const card = new Card().text(t('shop.choose_title', { name: `${p.emoji} ${p.name}`.trim() })).text(t('shop.choose_body', { price: usd(cheapest[0].price_cents) }));
+  const coinMenu = new StringSelectMenuBuilder().setCustomId(`shop:coin:${pid}`).setPlaceholder(t('shop.coin_placeholder'))
+    .addOptions(config.coins.map((c) => ({ label: `${c.label} · ${c.name}`, value: c.id, default: st.coin === c.id })));
+  let running = 0;
+  const qtyOpts = cheapest.map((c, i) => {
+    running += c.price_cents;
+    return { label: t('shop.qty_option', { qty: i + 1, total: usd(running) }).slice(0, 100), value: String(i + 1), default: st.qty === i + 1 };
+  });
+  const qtyMenu = new StringSelectMenuBuilder().setCustomId(`shop:qty:${pid}`).setPlaceholder(t('shop.qty_placeholder')).addOptions(qtyOpts);
+  const go = button(`shop:go:${pid}`, t('shop.confirm_button'), ButtonStyle.Success).setDisabled(!(st.coin && st.qty));
+  card.row(coinMenu).row(qtyMenu).row(go);
+  return card.payload({ ephemeral: true });
+}
+
+// ---------- order card ----------
+function orderCard(o, statusKey) {
+  const p = products.get(o.product_id);
+  const coin = coinById(o.coin);
+  const card = new Card().banner('strip-order').text(t('order.title', { id: o.id }))
+    .text(t('order.summary', { qty: o.quantity, product: p?.name, total: usdExact(o.total_cents), coin: coin?.label }));
+  if (o.status === 'pending') {
+    card.divider().text(t('order.pay_header')).text(t('order.pay_body', { amount: o.pay_amount, coin: coin?.label, address: o.pay_address, network: t(`order.network_${coin?.kind || 'utxo'}`, { name: coin?.name }) }));
+    if (o.provider === 'wallet' && o.last_status !== 'check_hold') card.image(payments.providers.wallet.qrFile(o.id), 'pay-qr.png').text(t('order.qr_note'));
+    if (o.pay_url) card.text(t('order.pay_link', { link: o.pay_url }));
+    card.text(t(o.provider === 'manual' ? 'order.manual_note' : 'order.pay_note', { expires: `<t:${Math.floor(o.expires_at / 1000)}:R>` }));
+  }
+  card.divider().text(`**${t(statusKey)}**`);
+  const btns = [];
+  if (o.status === 'pending') {
+    if (o.pay_address) card.row(
+      button(`order:copyaddr:${o.id}`, t('order.copy_address_button'), ButtonStyle.Primary, '📋'),
+      button(`order:copyamt:${o.id}`, t('order.copy_amount_button'), ButtonStyle.Primary, '📋'),
+    );
+    btns.push(button(`order:cancel:${o.id}`, t('order.cancel_button'), ButtonStyle.Secondary));
+    btns.push(button(`order:problem:${o.id}`, t('order.problem_button'), ButtonStyle.Danger));
+    if (o.provider === 'manual') btns.push(button(`order:paid:${o.id}`, t('order.markpaid_button'), ButtonStyle.Success));
+  } else if (o.status === 'expired' || o.status === 'cancelled') {
+    btns.push(button(`order:close:${o.id}`, t('order.close_button'), ButtonStyle.Secondary));
+  }
+  if (btns.length) card.row(...btns);
+  return card;
+}
+
+async function editOrderCard(client, o, statusKey) {
+  if (!o.channel_id || !o.message_id) return;
+  const ch = await client.channels.fetch(o.channel_id).catch(() => null);
+  const msg = ch && (await ch.messages.fetch(o.message_id).catch(() => null));
+  if (msg) await msg.edit({ ...asEdit(orderCard(o, statusKey).payload()), attachments: [] }).catch((e) => console.error('order edit', e.message));
+}
+
+// ---------- open an order ----------
+async function openOrder(interaction, pid) {
+  const st = picks.get(interaction.user.id);
+  if (!st?.coin || !st?.qty) return interaction.reply(note(t('common.error')));
+  if (!guild.ready()) return interaction.reply(note(t('common.not_setup')));
+  const open = orders.openFor(interaction.user.id);
+  if (open) return interaction.reply(note(t('shop.pending_order', { channel: `<#${open.channel_id}>` })));
+
+  await interaction.deferUpdate();
+  const coin = coinById(st.coin);
+  const provider = payments.active();
+  let o = orders.reserve(interaction.user.id, pid, st.qty, coin.id, SHOP.reserveMinutes);
+  if (!o) return interaction.editReply(asEdit(note(t('shop.out_of_stock'))));
+
+  // Check 1 of 2: make sure the codes are good before the buyer pays.
+  const first = await screenOrder(interaction.client, o, true);
+  if (!first.ok) {
+    orders.release(o.id, 'cancelled');
+    picks.delete(interaction.user.id);
+    refreshShop(interaction.client);
+    return interaction.editReply(asEdit(note(t('shop.out_of_stock'))));
+  }
+  o = orders.get(o.id);
+
+  let channel;
+  try {
+    channel = await guild.openTicket(interaction.guild, `order-${o.id}-${interaction.user.username}`, [interaction.user.id]);
+    const pay = await provider.create(o, coin);
+    orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, channel_id: channel.id });
+    const fresh = orders.get(o.id);
+    const msg = await channel.send(orderCard(fresh, 'order.status_waiting').payload());
+    orders.update(o.id, { message_id: msg.id, last_status: 'waiting' });
+    await channel.send({ content: `<@${interaction.user.id}>`, allowedMentions: { users: [interaction.user.id] } });
+  } catch (e) {
+    console.error('openOrder', e);
+    orders.release(o.id, 'cancelled');
+    if (channel) await channel.delete().catch(() => {});
+    picks.delete(interaction.user.id);
+    return interaction.editReply(asEdit(note(t('common.error'))));
+  }
+  picks.delete(interaction.user.id);
+  refreshShop(interaction.client);
+  return interaction.editReply(asEdit(note(t('shop.order_opened', { channel: `<#${channel.id}>` }))));
+}
+
+// ---------- delivery ----------
+function deliveredCard(o, lines) {
+  return new Card().banner('strip-delivered').text(t('order.delivered_title'))
+    .text(t('order.delivered_body', { qty_word: o.quantity === 1 ? 'code is' : `${o.quantity} codes are` }))
+    .divider().text(lines.join('\n')).divider().text(t('order.delivered_footer'))
+    .row(
+      button(`order:vouch:${o.id}`, t('order.vouch_button'), ButtonStyle.Success, '⭐'),
+      button(`order:problem:${o.id}`, t('order.problem_button'), ButtonStyle.Danger),
+      button(`order:close:${o.id}`, t('order.close_button'), ButtonStyle.Secondary),
+    );
+}
+
+// ---------- code checks ----------
+/**
+ * Checks an order's codes and swaps out any that fail for the next cheapest one.
+ * reprice: true before payment. Returns { ok, unknown, short }.
+ */
+async function screenOrder(client, o, reprice) {
+  for (let round = 0; round < 5; round++) {
+    const res = await codecheck.checkOrder(o.id);
+    if (!res.bad.length) return { ok: true, unknown: res.unknown };
+    for (const b of res.bad) {
+      const replacement = orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed');
+      const why = b.why === 'live' ? 'used or invalid' : 'record no longer valid';
+      await guild.log(client, new Card().text(`🚫 Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.'}`).payload());
+      if (!replacement) return { ok: false, short: true, unknown: [] };
+    }
+  }
+  return { ok: false, short: false, unknown: [] };
+}
+
+/** Puts a paid order on hold for staff when the second check can't pass. Pings staff once. */
+async function holdForStaff(client, o, reason) {
+  if (o.last_status === 'check_hold') return;
+  orders.update(o.id, { last_status: 'check_hold', expires_at: Date.now() + 7 * 86400000 });
+  await editOrderCard(client, orders.get(o.id), 'order.status_check_hold');
+  const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+  const role = guild.get('staffRole');
+  if (ch) {
+    await ch.send({
+      ...new Card().text(t('order.check_hold_staff', { staff: role ? `<@&${role}>` : '', id: o.id, reason }))
+        .row(button(`order:force:${o.id}`, t('order.force_button'), ButtonStyle.Danger)).payload(),
+      allowedMentions: { roles: role ? [role] : [] },
+    }).catch((e) => console.error('hold', e.message));
+  }
+  await guild.log(client, new Card().text(`⏸️ Order #${o.id} is paid but on hold: ${reason}. <#${o.channel_id}>`).payload());
+}
+
+async function deliver(client, orderId, { force = false } = {}) {
+  const pre = orders.get(orderId);
+  if (!pre || pre.status === 'delivered') return;
+  // Check 2 of 2: payment is in, check every code again right before it goes out.
+  if (!force) {
+    const second = await screenOrder(client, pre, false);
+    if (!second.ok) return holdForStaff(client, orders.get(orderId), second.short ? 'a code failed the check and there is no stock to swap in' : 'codes kept failing the check');
+    if (second.unknown.length) return holdForStaff(client, orders.get(orderId), "the code checker didn't answer");
+  }
+  const res = orders.fulfill(orderId);
+  if (!res) return;
+  const o = res.order;
+  const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+  if (res.short) {
+    await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid but is missing codes. Sort it out by hand.`).payload());
+    return;
+  }
+  const p = products.get(o.product_id);
+  const lines = res.codes.map((c, i) => t('order.delivered_code', { n: i + 1, code: codes.reveal(c) }));
+  await editOrderCard(client, o, 'order.status_paid');
+
+  const card = deliveredCard(o, lines);
+  if (ch) await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('deliver', e.message));
+
+  const user = await client.users.fetch(o.user_id).catch(() => null);
+  if (user) await user.send({ ...new Card().text(t('order.dm_intro', { id: o.id })).text(lines.join('\n')).payload() }).catch(() => {});
+
+  for (const s of res.shares) {
+    const sup = await client.users.fetch(s.supplierId).catch(() => null);
+    if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.name, price: usd(s.price), share: usd(s.share), hold: SHOP.supplierHoldHours })).payload()).catch(() => {});
+  }
+
+  if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
+  await guild.log(client, new Card().text(`✅ Order #${o.id} delivered · ${o.quantity}x ${p?.name} · ${usdExact(o.total_cents)} · <@${o.user_id}>`).payload());
+  refreshShop(client);
+}
+
+// ---------- background jobs ----------
+const STATUS_KEY = { waiting: 'order.status_waiting', confirming: 'order.status_confirming', partial: 'order.status_partial' };
+let polling = false;
+async function pollPayments(client) {
+  if (polling) return;
+  polling = true;
+  try {
+    for (const o of orders.watchable()) {
+      const prov = payments.providers[o.provider];
+      if (!prov || o.provider === 'manual') continue;
+      let status;
+      try {
+        status = await prov.check(o);
+      } catch (e) {
+        console.error(`check #${o.id}`, e.message);
+        continue;
+      }
+      if (status === 'paid') {
+        if (o.status === 'expired' && !orders.rereserve(o.id)) {
+          orders.update(o.id, { status: 'paid_no_stock' });
+          await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid after it expired and there's no stock left. Refund or deliver by hand. <#${o.channel_id}>`).payload());
+          continue;
+        }
+        if (o.status === 'expired') orders.update(o.id, { status: 'pending' });
+        await deliver(client, o.id);
+      } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
+        await expire(client, o);
+      } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status]) {
+        orders.update(o.id, { last_status: status });
+        // Payment seen: give it more time so confirmations can finish.
+        if (status !== 'waiting') orders.update(o.id, { expires_at: Date.now() + 6 * 3600000 });
+        await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
+      }
+    }
+  } finally {
+    polling = false;
+  }
+}
+
+async function expire(client, o) {
+  orders.release(o.id, 'expired');
+  await editOrderCard(client, orders.get(o.id), 'order.status_expired');
+  refreshShop(client);
+}
+
+async function expireOrders(client) {
+  for (const o of orders.expired()) await expire(client, o);
+}
+
+// ---------- vouch ----------
+function vouchCard(v) {
+  return new Card().banner('strip-vouch')
+    .section([
+      t('vouch.card_header', { brand: t('brand.name'), number: v.number }),
+      t('vouch.card_amount', { amount: usdExact(v.amount), qty: v.qty, product: v.product }),
+      t('vouch.card_user', { mention: `<@${v.userId}>`, username: v.username }),
+    ].join('\n'), v.avatar)
+    .divider()
+    .text(t('vouch.card_comment', { comment: v.comment.replace(/\n/g, ' ') }))
+    .text(t('vouch.card_footer', { date: `<t:${Math.floor(v.when / 1000)}:D>` }));
+}
+
+function vouchModal(orderId) {
+  return new ModalBuilder().setCustomId(`vouch:modal:${orderId}`).setTitle(t('vouch.modal_title').slice(0, 45)).addLabelComponents(
+    new LabelBuilder().setLabel(t('vouch.modal_label').slice(0, 45)).setTextInputComponent(
+      new TextInputBuilder().setCustomId('comment').setStyle(TextInputStyle.Short).setMaxLength(120).setPlaceholder(t('vouch.modal_placeholder').slice(0, 100)).setRequired(true),
+    ),
+  );
+}
+
+async function postVouch(interaction, orderId, comment) {
+  const o = orders.get(orderId);
+  if (!o || o.user_id !== interaction.user.id) return interaction.reply(note(t('order.not_yours')));
+  if (o.vouched) return interaction.reply(note(t('vouch.already')));
+  const chId = guild.get('vouches');
+  const ch = chId && (await interaction.client.channels.fetch(chId).catch(() => null));
+  if (!ch) return interaction.reply(note(t('common.not_setup')));
+  orders.update(o.id, { vouched: 1 });
+  const number = vouches.add(o.id, o.user_id, o.total_cents, comment);
+  const p = products.get(o.product_id);
+  const u = interaction.user;
+  const card = vouchCard({ number, amount: o.total_cents, qty: o.quantity, product: p?.name, userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }), comment, when: Date.now() });
+  const msg = await ch.send(card.payload());
+  vouches.setMessage(number, msg.id);
+  return interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));
+}
+
+// ---------- staff: replace a bad code ----------
+function replaceCode(orderId, n) {
+  return tx(() => {
+    const o = orders.get(orderId);
+    if (!o) return { error: 'No order with that number.' };
+    const sold = db.prepare(`SELECT * FROM codes WHERE order_id = ? ORDER BY price_cents, id`).all(orderId);
+    const bad = sold[n - 1];
+    if (!bad) return { error: 'No code with that number on this order.' };
+    db.prepare(`UPDATE codes SET status = 'bad' WHERE id = ?`).run(bad.id);
+    const clawed = db.prepare(`UPDATE ledger SET state = 'reversed' WHERE code_id = ? AND state IN ('held', 'frozen')`).run(bad.id).changes > 0;
+    const next = products.cheapest(o.product_id, 1)[0];
+    if (!next) return { error: 'Marked bad, but no stock left to replace it.', clawed, supplier: bad.supplier_id };
+    db.prepare(`UPDATE codes SET status = 'sold', order_id = ?, sold_at = ? WHERE id = ?`).run(orderId, Date.now(), next.id);
+    const row = db.prepare('SELECT * FROM codes WHERE id = ?').get(next.id);
+    if (row.supplier_id !== 'house') {
+      const share = Math.floor((row.price_cents * (100 - SHOP.houseCutPercent)) / 100);
+      db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + SHOP.supplierHoldHours * 3600000);
+    }
+    return { code: codes.reveal(row), clawed, supplier: bad.supplier_id, order: o };
+  });
+}
+
+// ---------- interaction router ----------
+async function handle(interaction) {
+  const id = interaction.customId;
+  const uid = interaction.user.id;
+
+  if (id === 'shop:pick') {
+    const pid = Number(interaction.values[0]);
+    picks.set(uid, { pid });
+    return interaction.reply(chooser(uid, pid));
+  }
+  if (id.startsWith('shop:coin:') || id.startsWith('shop:qty:')) {
+    const pid = Number(id.split(':')[2]);
+    const st = picks.get(uid)?.pid === pid ? picks.get(uid) : { pid };
+    if (id.startsWith('shop:coin:')) st.coin = interaction.values[0];
+    else st.qty = Number(interaction.values[0]);
+    picks.set(uid, st);
+    return interaction.update(asEdit(chooser(uid, pid)));
+  }
+  if (id.startsWith('shop:go:')) return openOrder(interaction, Number(id.split(':')[2]));
+
+  const [scope, action, raw] = id.split(':');
+  if (scope === 'order') {
+    const o = orders.get(Number(raw));
+    if (!o) return interaction.reply(note(t('common.error')));
+    const staff = guild.isStaff(interaction.member);
+    const owner = o.user_id === uid;
+    if (!owner && !staff) return interaction.reply(note(t('order.not_yours')));
+
+    // Copy buttons: plain text reply so it can be long-pressed / selected and copied on any device.
+    if (action === 'copyaddr' || action === 'copyamt') {
+      const value = action === 'copyaddr' ? o.pay_address : o.pay_amount;
+      return interaction.reply({ content: value || '-', flags: MessageFlags.Ephemeral });
+    }
+    if (action === 'cancel' && o.status === 'pending') {
+      orders.release(o.id, 'cancelled');
+      await interaction.deferUpdate();
+      await editOrderCard(interaction.client, orders.get(o.id), 'order.status_cancelled');
+      refreshShop(interaction.client);
+      return;
+    }
+    if (action === 'paid') {
+      if (!staff) return interaction.reply(note(t('common.no_permission')));
+      await interaction.deferUpdate();
+      return deliver(interaction.client, o.id);
+    }
+    if (action === 'force') {
+      if (!staff) return interaction.reply(note(t('common.no_permission')));
+      if (o.status === 'delivered') return interaction.reply(note(t('order.already_delivered')));
+      await interaction.deferUpdate();
+      return deliver(interaction.client, o.id, { force: true });
+    }
+    if (action === 'problem') {
+      const role = guild.get('staffRole');
+      await interaction.reply(note(t('order.problem_sent')));
+      const ping = { content: t('order.problem_staff', { staff: role ? `<@&${role}>` : '', user: `<@${o.user_id}>`, id: o.id }), allowedMentions: { roles: role ? [role] : [], users: [o.user_id] } };
+      if (o.status !== 'delivered') return interaction.channel.send(ping);
+      // Deal may have gone wrong: freeze the supplier's money on this order until staff look at it.
+      const frozeLine = await funds.holdOrder(interaction.client, o.id, 'bot', '', { quiet: true });
+      await interaction.channel.send(ping);
+      return guild.log(interaction.client, new Card().text(`🆘 <@${o.user_id}> hit Get staff on delivered order #${o.id} <#${o.channel_id}>.\n${frozeLine}`).row(funds.releaseButton(o.id), funds.freezeButton(o.id)).payload());
+    }
+    if (action === 'vouch') {
+      if (!owner) return interaction.reply(note(t('order.not_yours')));
+      if (o.vouched) return interaction.reply(note(t('vouch.already')));
+      return interaction.showModal(vouchModal(o.id));
+    }
+    if (action === 'close') {
+      await interaction.reply(note(t('order.closing')));
+      setTimeout(() => interaction.channel?.delete().catch(() => {}), 10000);
+      return;
+    }
+    return interaction.reply(note(t('common.error')));
+  }
+  if (id.startsWith('vouch:modal:')) {
+    return postVouch(interaction, Number(id.split(':')[2]), interaction.fields.getTextInputValue('comment').trim());
+  }
+}
+
+module.exports = { deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, orderCard, _screenOrder: screenOrder };

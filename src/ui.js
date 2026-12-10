@@ -1,0 +1,105 @@
+// Small helpers for building Components V2 messages.
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, MediaGalleryBuilder,
+  MediaGalleryItemBuilder, AttachmentBuilder, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  SectionBuilder, ThumbnailBuilder,
+} = require('discord.js');
+const config = require('../config.json');
+const { t } = require('./content');
+
+const THEMES = require('../scripts/themes');
+const hex = (h) => parseInt(h.replace('#', ''), 16);
+const ACCENT = hex(config.accentColor || THEMES.default.bg[1]);
+const BANNERS = path.join(__dirname, '..', 'assets', 'banners');
+const V2 = MessageFlags.IsComponentsV2;
+
+const usd = (cents) => `$${(cents / 100).toFixed(2).replace(/\.00$/, '')}`;
+const usdExact = (cents) => `$${(cents / 100).toFixed(2)}`;
+
+/** Returns a { file, item } for a banner png, or null if it hasn't been generated. */
+function banner(name) {
+  const file = path.join(BANNERS, `${name}.png`);
+  if (!fs.existsSync(file)) return null;
+  return {
+    file: new AttachmentBuilder(file, { name: `${name}.png` }),
+    gallery: new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${name}.png`)),
+  };
+}
+
+/** A container wrapper that tracks attached files. */
+class Card {
+  constructor({ accent = true } = {}) {
+    this.c = new ContainerBuilder();
+    this.accent = accent;
+    if (accent) this.c.setAccentColor(ACCENT);
+    this.files = [];
+  }
+  banner(name) {
+    // container edge colour follows the banner's theme
+    if (this.accent && THEMES[name]) this.c.setAccentColor(hex(THEMES[name].bg[1]));
+    const b = banner(name);
+    if (b) {
+      this.c.addMediaGalleryComponents(b.gallery);
+      this.files.push(b.file);
+    }
+    return this;
+  }
+  /** Adds text. A line that is just "---" becomes a divider. */
+  text(str) {
+    if (!str) return this;
+    const parts = str.split(/^\s*---\s*$/m);
+    parts.forEach((p, i) => {
+      if (i > 0) this.divider();
+      if (p.trim()) this.c.addTextDisplayComponents(new TextDisplayBuilder().setContent(p.trim()));
+    });
+    return this;
+  }
+  divider(big = false) {
+    this.c.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(big ? SeparatorSpacingSize.Large : SeparatorSpacingSize.Small));
+    return this;
+  }
+  gap() {
+    this.c.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
+    return this;
+  }
+  /** A full width image from a file on disk (eg a payment QR code). */
+  image(file, name) {
+    if (!file || !fs.existsSync(file)) return this;
+    this.c.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${name}`)));
+    this.files.push(new AttachmentBuilder(file, { name }));
+    return this;
+  }
+  /** Text with a small image on the right (eg an avatar). */
+  section(str, thumbUrl) {
+    const s = new SectionBuilder().addTextDisplayComponents(new TextDisplayBuilder().setContent(str));
+    s.setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbUrl));
+    this.c.addSectionComponents(s);
+    return this;
+  }
+  row(...components) {
+    this.c.addActionRowComponents(new ActionRowBuilder().addComponents(...components));
+    return this;
+  }
+  /** Message payload ready for send/reply/edit. */
+  payload(extra = {}) {
+    return { components: [this.c], files: this.files, flags: V2 | (extra.ephemeral ? MessageFlags.Ephemeral : 0), allowedMentions: extra.allowedMentions ?? { parse: [] } };
+  }
+}
+
+const button = (id, label, style = ButtonStyle.Secondary, emoji) => {
+  const b = new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+  if (emoji) b.setEmoji(emoji);
+  return b;
+};
+
+/** Quick ephemeral reply with plain text inside a card. */
+const note = (str) => new Card().text(str).payload({ ephemeral: true });
+
+/** Turns a payload into one safe for edits (no ephemeral flag). */
+const asEdit = (p) => ({ ...p, flags: V2 });
+
+const coinById = (id) => config.coins.find((c) => c.id === id);
+
+module.exports = { asEdit, Card, button, note, banner, usd, usdExact, ACCENT, V2, ButtonStyle, coinById, t };

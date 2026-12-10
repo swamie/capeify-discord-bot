@@ -1,0 +1,208 @@
+// Slash command definitions and handlers.
+const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require('discord.js');
+const config = require('../config.json');
+const { Card, note, usd, usdExact, t, asEdit } = require('./ui');
+const content = require('./content');
+const { products, orders, codes, setting, db } = require('./db');
+const guild = require('./guild');
+const shop = require('./features/shop');
+const suppliers = require('./features/suppliers');
+const tiers = require('./features/tiers');
+const panels = require('./features/panels');
+const funds = require('./features/funds');
+
+const PANELS = {
+  welcome: panels.welcomePanel,
+  shop: shop.shopPanel,
+  payments: panels.paymentsPanel,
+  support: panels.supportPanel,
+  faq: panels.faqPanel,
+  supplier: suppliers.supplierPanel,
+  vouches: panels.vouchesPanel,
+  rules: panels.rulesPanel,
+  tos: panels.tosPanel,
+  guide: panels.guidePanel,
+  trading: panels.tradingPanel,
+  middleman: panels.middlemanPanel,
+  news: panels.newsPanel,
+  tagperks: panels.tagperksPanel,
+  giveaways: panels.giveawaysPanel,
+};
+
+const coinChoices = config.coins.map((c) => ({ name: `${c.label} (${c.name})`, value: c.id }));
+
+const defs = [
+  new SlashCommandBuilder().setName('setup').setDescription('Set up the bot for this server')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommand((s) => s.setName('channels').setDescription('Pick channels and roles')
+      .addChannelOption((o) => o.setName('vouches').setDescription('Where vouch cards go').addChannelTypes(ChannelType.GuildText).setRequired(true))
+      .addChannelOption((o) => o.setName('tickets').setDescription('Category for order and deal tickets').addChannelTypes(ChannelType.GuildCategory).setRequired(true))
+      .addRoleOption((o) => o.setName('staff_role').setDescription('Staff role').setRequired(true))
+      .addChannelOption((o) => o.setName('staff_log').setDescription('Private staff channel for logs, applications and payouts').addChannelTypes(ChannelType.GuildText).setRequired(true))
+      .addRoleOption((o) => o.setName('supplier_role').setDescription('Role given to approved suppliers'))
+      .addChannelOption((o) => o.setName('general').setDescription('General chat (linked from the welcome panel)').addChannelTypes(ChannelType.GuildText)))
+    .addSubcommand((s) => s.setName('show').setDescription('Show current setup')),
+  new SlashCommandBuilder().setName('panel').setDescription('Post a panel in this channel')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption((o) => o.setName('name').setDescription('Which panel').setRequired(true).addChoices(...Object.keys(PANELS).map((k) => ({ name: k, value: k })))),
+  new SlashCommandBuilder().setName('reload').setDescription('Reload the text from content.md').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+  new SlashCommandBuilder().setName('supply').setDescription('Supplier tools')
+    .addSubcommand((s) => s.setName('add').setDescription('Add cape codes to the shop').addBooleanOption((o) => o.setName('house').setDescription('Staff: add as house stock (no cut)')))
+    .addSubcommand((s) => s.setName('list').setDescription('See your listed codes'))
+    .addSubcommand((s) => s.setName('balance').setDescription('See your balance'))
+    .addSubcommand((s) => s.setName('price').setDescription('Change the price of your codes')
+      .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true))
+      .addNumberOption((o) => o.setName('price').setDescription('New price per code in USD').setRequired(true)))
+    .addSubcommand((s) => s.setName('remove').setDescription('Pull your codes from the shop')
+      .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true)))
+    .addSubcommand((s) => s.setName('payout').setDescription('Cash out your balance')
+      .addStringOption((o) => o.setName('coin').setDescription('Coin').setRequired(true).addChoices(...coinChoices))
+      .addStringOption((o) => o.setName('address').setDescription('Your wallet address').setRequired(true))),
+  new SlashCommandBuilder().setName('product').setDescription('Manage capes for sale').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand((s) => s.setName('add').setDescription('Add a cape type')
+      .addStringOption((o) => o.setName('name').setDescription('Name, eg Migrator cape').setRequired(true))
+      .addStringOption((o) => o.setName('emoji').setDescription('Emoji')))
+    .addSubcommand((s) => s.setName('hide').setDescription('Hide a cape type')
+      .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true)))
+    .addSubcommand((s) => s.setName('stock').setDescription('Stock overview')),
+  new SlashCommandBuilder().setName('order').setDescription('Staff order tools').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addSubcommand((s) => s.setName('info').setDescription('Look up an order').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
+    .addSubcommand((s) => s.setName('deliver').setDescription('Mark paid and deliver now').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
+    .addSubcommand((s) => s.setName('replace').setDescription('Swap a bad code for a fresh one')
+      .addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true))
+      .addIntegerOption((o) => o.setName('code').setDescription('Which code on the order (1, 2, ...)').setRequired(true))),
+  new SlashCommandBuilder().setName('funds').setDescription('Staff: freeze or pause supplier money').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addSubcommand((s) => s.setName('hold').setDescription("Freeze one order's supplier money (deal gone wrong)")
+      .addIntegerOption((o) => o.setName('order').setDescription('Order number').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Why (shows in the staff log)')))
+    .addSubcommand((s) => s.setName('release').setDescription("Unfreeze one order's supplier money")
+      .addIntegerOption((o) => o.setName('order').setDescription('Order number').setRequired(true)))
+    .addSubcommand((s) => s.setName('freeze').setDescription("Freeze all of one supplier's money and payouts")
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Why (shows in the staff log)')))
+    .addSubcommand((s) => s.setName('unfreeze').setDescription('Unfreeze a supplier')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
+    .addSubcommand((s) => s.setName('pause').setDescription('Pause every supplier payout')
+      .addStringOption((o) => o.setName('reason').setDescription('Why (shows in the staff log)')))
+    .addSubcommand((s) => s.setName('resume').setDescription('Resume supplier payouts'))
+    .addSubcommand((s) => s.setName('status').setDescription('What is held, frozen or paused')),
+  new SlashCommandBuilder().setName('giveaway').setDescription('Giveaways').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addSubcommand((s) => s.setName('start').setDescription('Start a giveaway here')
+      .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
+      .addStringOption((o) => o.setName('duration').setDescription('eg 30m, 12h, 3d').setRequired(true))
+      .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))),
+];
+
+async function run(interaction) {
+  const name = interaction.commandName;
+  const staff = guild.isStaff(interaction.member);
+
+  if (name === 'setup') {
+    if (interaction.options.getSubcommand() === 'show') {
+      const lines = guild.KEYS.map((k) => `**${k}**: ${guild.get(k) ? (k.endsWith('Role') ? `<@&${guild.get(k)}>` : `<#${guild.get(k)}>`) : 'not set'}`);
+      return interaction.reply(note(lines.join('\n')));
+    }
+    guild.set('vouches', interaction.options.getChannel('vouches').id);
+    guild.set('tickets', interaction.options.getChannel('tickets').id);
+    guild.set('staffRole', interaction.options.getRole('staff_role').id);
+    guild.set('staffLog', interaction.options.getChannel('staff_log').id);
+    const sr = interaction.options.getRole('supplier_role');
+    if (sr) guild.set('supplierRole', sr.id);
+    const gen = interaction.options.getChannel('general');
+    if (gen) setting.set('panelch.general', gen.id);
+    return interaction.reply(note('Saved. Now post panels with `/panel`.'));
+  }
+
+  if (name === 'panel') {
+    const key = interaction.options.getString('name');
+    await interaction.deferReply({ flags: 64 });
+    const msg = await interaction.channel.send(PANELS[key]().payload());
+    if (key === 'shop') setting.set('panel.shop', `${interaction.channel.id}:${msg.id}`);
+    setting.set(`panelch.${key}`, interaction.channel.id);
+    return interaction.editReply(asEdit(note(`Posted the **${key}** panel.`)));
+  }
+
+  if (name === 'reload') {
+    const n = content.load();
+    shop.refreshShop(interaction.client);
+    return interaction.reply(note(`${t('common.reloaded')} (${n} entries)`));
+  }
+
+  if (name === 'supply') return suppliers.command(interaction);
+  if (name === 'funds') return funds.command(interaction);
+
+  if (name === 'product') {
+    if (!staff) return interaction.reply(note(t('common.no_permission')));
+    const sub = interaction.options.getSubcommand();
+    if (sub === 'add') {
+      try {
+        products.add(interaction.options.getString('name'), interaction.options.getString('emoji'), '');
+      } catch {
+        return interaction.reply(note('A cape with that name already exists.'));
+      }
+      shop.refreshShop(interaction.client);
+      return interaction.reply(note('Cape added.'));
+    }
+    if (sub === 'hide') {
+      products.setActive(Number(interaction.options.getString('cape')), false);
+      shop.refreshShop(interaction.client);
+      return interaction.reply(note('Cape hidden.'));
+    }
+    if (sub === 'stock') {
+      const rows = db.prepare(`SELECT p.name, c.supplier_id, COUNT(*) n, MIN(c.price_cents) lo, MAX(c.price_cents) hi
+        FROM codes c JOIN products p ON p.id = c.product_id WHERE c.status = 'available'
+        GROUP BY p.id, c.supplier_id ORDER BY p.name, lo`).all();
+      const body = rows.length
+        ? rows.map((r) => `**${r.name}** · ${r.supplier_id === 'house' ? 'House' : `<@${r.supplier_id}>`} · ${r.n} codes · ${usd(r.lo)}${r.hi !== r.lo ? `-${usd(r.hi)}` : ''}`).join('\n')
+        : 'No stock.';
+      return interaction.reply(note(body));
+    }
+  }
+
+  if (name === 'order') {
+    if (!staff) return interaction.reply(note(t('common.no_permission')));
+    const sub = interaction.options.getSubcommand();
+    const id = interaction.options.getInteger('id');
+    const o = orders.get(id);
+    if (!o) return interaction.reply(note('No order with that number.'));
+    if (sub === 'info') {
+      const cs = codes.forOrder(id);
+      return interaction.reply(note([
+        `### Order #${o.id}`,
+        `Buyer: <@${o.user_id}> · Status: **${o.status}**`,
+        `${o.quantity}x ${products.get(o.product_id)?.name} · ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
+        `Payment: ${o.provider || '-'} ${o.payment_id || ''}`,
+        o.channel_id ? `Ticket: <#${o.channel_id}>` : '',
+        cs.map((c, i) => `${i + 1}. ${c.status} · ${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
+      ].filter(Boolean).join('\n')));
+    }
+    if (sub === 'deliver') {
+      if (o.status === 'delivered') return interaction.reply(note('Already delivered.'));
+      if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order.'));
+      if (o.status !== 'pending') orders.update(id, { status: 'pending' });
+      await interaction.reply(note('Delivering.'));
+      return shop.deliver(interaction.client, id);
+    }
+    if (sub === 'replace') {
+      const r = shop.replaceCode(id, interaction.options.getInteger('code'));
+      if (r.error) return interaction.reply(note(`${r.error}${r.clawed ? ' Supplier share was clawed back.' : ''}`));
+      const ch = o.channel_id && (await interaction.client.channels.fetch(o.channel_id).catch(() => null));
+      const card = new Card().text('### Replacement code').text(t('order.delivered_code', { n: 1, code: r.code }));
+      if (ch) await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).catch(() => {});
+      const u = await interaction.client.users.fetch(o.user_id).catch(() => null);
+      if (u) await u.send(card.payload()).catch(() => {});
+      shop.refreshShop(interaction.client);
+      return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : "The bad code's supplier share was already paid out, so sort that one by hand."}`));
+    }
+  }
+
+  if (name === 'giveaway') return panels.startGiveaway(interaction);
+}
+
+async function autocomplete(interaction) {
+  const q = String(interaction.options.getFocused() || '').toLowerCase();
+  const list = products.all().filter((p) => p.name.toLowerCase().includes(q)).slice(0, 25);
+  return interaction.respond(list.map((p) => ({ name: p.name, value: String(p.id) })));
+}
+
+module.exports = { defs, run, autocomplete, PANELS };

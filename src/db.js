@@ -1,0 +1,355 @@
+// SQLite storage (built into Node 22+, no install needed).
+process.removeAllListeners('warning');
+const path = require('node:path');
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+const config = require('../config.json');
+
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'capeify.db');
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS products (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, emoji TEXT DEFAULT '',
+  description TEXT DEFAULT '', active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS suppliers (
+  user_id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at INTEGER NOT NULL,
+  balance_cents INTEGER DEFAULT 0, sold_count INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS codes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id),
+  supplier_id TEXT NOT NULL, price_cents INTEGER NOT NULL, code_enc TEXT NOT NULL,
+  code_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'available',
+  order_id INTEGER, created_at INTEGER NOT NULL, sold_at INTEGER);
+CREATE INDEX IF NOT EXISTS codes_pick ON codes(product_id, status, price_cents, id);
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, product_id INTEGER NOT NULL,
+  quantity INTEGER NOT NULL, total_cents INTEGER NOT NULL, coin TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', provider TEXT, payment_id TEXT, pay_address TEXT,
+  pay_amount TEXT, pay_url TEXT, channel_id TEXT, message_id TEXT, created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL, paid_at INTEGER, vouched INTEGER DEFAULT 0, last_status TEXT);
+CREATE TABLE IF NOT EXISTS ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, order_id INTEGER NOT NULL,
+  code_id INTEGER NOT NULL, amount_cents INTEGER NOT NULL, release_at INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'held');
+CREATE TABLE IF NOT EXISTS payouts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, amount_cents INTEGER NOT NULL,
+  coin TEXT NOT NULL, address TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'requested',
+  created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS vouches (
+  number INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER, user_id TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL, comment TEXT, message_id TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS customers (
+  user_id TEXT PRIMARY KEY, spent_cents INTEGER DEFAULT 0, orders INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, user_id TEXT NOT NULL,
+  channel_id TEXT, data TEXT, status TEXT DEFAULT 'open', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS giveaways (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id TEXT, message_id TEXT, prize TEXT NOT NULL,
+  winners INTEGER NOT NULL, host_id TEXT, ends_at INTEGER NOT NULL, ended INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS giveaway_entries (
+  giveaway_id INTEGER NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (giveaway_id, user_id));
+`);
+
+// Seed default products on first run.
+if (db.prepare('SELECT COUNT(*) c FROM products').get().c === 0) {
+  const ins = db.prepare('INSERT INTO products (name, emoji, description) VALUES (?, ?, ?)');
+  for (const p of config.defaultProducts || []) ins.run(p.name, p.emoji || '', p.description || '');
+}
+
+const now = () => Date.now();
+
+function tx(fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const r = fn();
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+// ---------- code encryption (codes are stored encrypted) ----------
+function key() {
+  const k = process.env.CODE_SECRET;
+  if (!k || k.length < 16) throw new Error('Set CODE_SECRET in .env (any long random string).');
+  return crypto.createHash('sha256').update(k).digest();
+}
+function encrypt(text) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
+  const enc = Buffer.concat([c.update(text, 'utf8'), c.final()]);
+  return [iv, c.getAuthTag(), enc].map((b) => b.toString('base64')).join('.');
+}
+function decrypt(blob) {
+  const [iv, tag, enc] = blob.split('.').map((s) => Buffer.from(s, 'base64'));
+  const d = crypto.createDecipheriv('aes-256-gcm', key(), iv);
+  d.setAuthTag(tag);
+  return Buffer.concat([d.update(enc), d.final()]).toString('utf8');
+}
+const hashCode = (code) => crypto.createHmac('sha256', key()).update(code.trim().toUpperCase()).digest('hex');
+
+// ---------- settings ----------
+// Added after v0.1: lets staff freeze one supplier's money.
+try { db.exec('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0'); } catch {}
+
+const setting = {
+  get: (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null,
+  set: (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v == null ? null : String(v)),
+};
+
+// ---------- products & stock ----------
+const products = {
+  all: () => db.prepare('SELECT * FROM products WHERE active = 1 ORDER BY id').all(),
+  get: (id) => db.prepare('SELECT * FROM products WHERE id = ?').get(id),
+  add: (name, emoji, description) => db.prepare('INSERT INTO products (name, emoji, description) VALUES (?, ?, ?)').run(name, emoji || '', description || '').lastInsertRowid,
+  setActive: (id, active) => db.prepare('UPDATE products SET active = ? WHERE id = ?').run(active ? 1 : 0, id),
+  /** Products with stock count and cheapest price. */
+  stock: () =>
+    db.prepare(`SELECT p.*, COUNT(c.id) AS stock, MIN(c.price_cents) AS min_price
+      FROM products p LEFT JOIN codes c ON c.product_id = p.id AND c.status = 'available'
+      WHERE p.active = 1 GROUP BY p.id ORDER BY p.id`).all(),
+  /** The N cheapest available prices (cheapest first, oldest first on ties). */
+  cheapest: (productId, n) =>
+    db.prepare(`SELECT id, price_cents FROM codes WHERE product_id = ? AND status = 'available'
+      ORDER BY price_cents ASC, id ASC LIMIT ?`).all(productId, n),
+};
+
+// ---------- codes ----------
+const codes = {
+  /** Adds codes; returns { added, skipped }. */
+  add(productId, supplierId, priceCents, list) {
+    let added = 0;
+    let skipped = 0;
+    const ins = db.prepare(`INSERT OR IGNORE INTO codes (product_id, supplier_id, price_cents, code_enc, code_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`);
+    tx(() => {
+      for (const raw of list) {
+        const code = raw.trim();
+        if (!code) continue;
+        const r = ins.run(productId, supplierId, priceCents, encrypt(code), hashCode(code), now());
+        if (r.changes) added++;
+        else skipped++;
+      }
+    });
+    return { added, skipped };
+  },
+  listingsFor: (supplierId) =>
+    db.prepare(`SELECT p.name AS product, c.product_id, c.price_cents, COUNT(*) AS count FROM codes c
+      JOIN products p ON p.id = c.product_id WHERE c.supplier_id = ? AND c.status = 'available'
+      GROUP BY c.product_id, c.price_cents ORDER BY p.name, c.price_cents`).all(supplierId),
+  reprice: (supplierId, productId, priceCents) =>
+    db.prepare(`UPDATE codes SET price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(priceCents, supplierId, productId).changes,
+  pull: (supplierId, productId) =>
+    db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(supplierId, productId).changes,
+  forOrder: (orderId) => db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY price_cents, id').all(orderId),
+  reveal: (row) => decrypt(row.code_enc),
+};
+
+// ---------- orders ----------
+const orders = {
+  get: (id) => db.prepare('SELECT * FROM orders WHERE id = ?').get(id),
+  byChannel: (channelId) => db.prepare('SELECT * FROM orders WHERE channel_id = ?').get(channelId),
+  openFor: (userId) => db.prepare(`SELECT * FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId),
+  update: (id, fields) => {
+    const keys = Object.keys(fields);
+    db.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
+  },
+  /** Reserves the cheapest N codes and creates the order. Returns order or null if not enough stock. */
+  reserve(userId, productId, qty, coin, holdMinutes) {
+    return tx(() => {
+      const picks = products.cheapest(productId, qty);
+      if (picks.length < qty) return null;
+      const total = picks.reduce((s, c) => s + c.price_cents, 0);
+      const t = now();
+      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, coin, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(userId, productId, qty, total, coin, t, t + holdMinutes * 60000).lastInsertRowid;
+      const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
+      for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
+      return orders.get(id);
+    });
+  },
+  /** Releases reserved codes back to the shelf. */
+  release(id, status) {
+    tx(() => {
+      db.prepare(`UPDATE codes SET status = 'available', order_id = NULL WHERE order_id = ? AND status = 'reserved'`).run(id);
+      db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status, id);
+    });
+  },
+  /** Re-reserve fresh codes for an order whose hold expired but which got paid late. */
+  rereserve(id) {
+    return tx(() => {
+      const o = orders.get(id);
+      const picks = products.cheapest(o.product_id, o.quantity);
+      if (picks.length < o.quantity) return false;
+      const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ?`);
+      for (const p of picks) upd.run(id, p.id);
+      return true;
+    });
+  },
+  /**
+   * Takes a reserved code off sale ('bad' or 'removed') and reserves the next cheapest one in its place.
+   * reprice: true before payment (order total follows the new code), false after (buyer paid what they paid).
+   * Returns the replacement code id, or null if there's no stock left.
+   */
+  swapBad(id, codeId, reprice, status = 'bad') {
+    return tx(() => {
+      const o = orders.get(id);
+      db.prepare(`UPDATE codes SET status = ? WHERE id = ?`).run(status, codeId);
+      const next = products.cheapest(o.product_id, 1)[0];
+      if (!next) return null;
+      db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ?`).run(id, next.id);
+      if (reprice) {
+        const total = db.prepare(`SELECT COALESCE(SUM(price_cents),0) s FROM codes WHERE order_id = ? AND status = 'reserved'`).get(id).s;
+        db.prepare('UPDATE orders SET total_cents = ? WHERE id = ?').run(total, id);
+      }
+      return next.id;
+    });
+  },
+  /** Marks paid, sells codes, books supplier shares. Returns { order, codes, shares } or null if already done. */
+  fulfill(id) {
+    const cutPct = config.shop.houseCutPercent;
+    const holdMs = config.shop.supplierHoldHours * 3600000;
+    return tx(() => {
+      const o = orders.get(id);
+      if (!o || o.status === 'delivered') return null;
+      const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved'`).all(id);
+      if (rows.length < o.quantity) return { order: o, codes: rows, short: true };
+      const t = now();
+      const shares = [];
+      for (const c of rows) {
+        db.prepare(`UPDATE codes SET status = 'sold', sold_at = ? WHERE id = ?`).run(t, c.id);
+        if (c.supplier_id !== 'house') {
+          const share = Math.floor((c.price_cents * (100 - cutPct)) / 100);
+          db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + holdMs);
+          db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
+          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share });
+        }
+      }
+      db.prepare(`UPDATE orders SET status = 'delivered', paid_at = ? WHERE id = ?`).run(t, id);
+      db.prepare(`INSERT INTO customers (user_id, spent_cents, orders) VALUES (?, ?, 1)
+        ON CONFLICT(user_id) DO UPDATE SET spent_cents = spent_cents + excluded.spent_cents, orders = orders + 1`).run(o.user_id, o.total_cents);
+      return { order: orders.get(id), codes: rows, shares };
+    });
+  },
+  watchable: () =>
+    db.prepare(`SELECT * FROM orders WHERE payment_id IS NOT NULL AND (status = 'pending'
+      OR (status = 'expired' AND created_at > ?))`).all(now() - 6 * 3600000),
+  expired: () => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND expires_at < ?`).all(now()),
+};
+
+// ---------- suppliers, ledger, payouts ----------
+const suppliers = {
+  get: (id) => db.prepare('SELECT * FROM suppliers WHERE user_id = ?').get(id),
+  setStatus: (id, status) =>
+    db.prepare(`INSERT INTO suppliers (user_id, status, created_at) VALUES (?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET status = excluded.status`).run(id, status, now()),
+  pendingCents: (id) => db.prepare(`SELECT COALESCE(SUM(amount_cents),0) s FROM ledger WHERE supplier_id = ? AND state IN ('held', 'frozen')`).get(id).s,
+  /** Moves matured ledger entries into balances. Returns count. */
+  releaseMatured() {
+    return tx(() => {
+      if (funds.paused()) return 0;
+      const rows = db.prepare(`SELECT l.* FROM ledger l JOIN suppliers s ON s.user_id = l.supplier_id
+        WHERE l.state = 'held' AND l.release_at <= ? AND COALESCE(s.frozen, 0) = 0`).all(now());
+      for (const r of rows) {
+        db.prepare(`UPDATE ledger SET state = 'released' WHERE id = ?`).run(r.id);
+        db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(r.amount_cents, r.supplier_id);
+      }
+      return rows.length;
+    });
+  },
+  /** Claws back a held share for a bad code. Returns true if it was still held. */
+  reverseCode(codeId) {
+    return tx(() => {
+      db.prepare(`UPDATE codes SET status = 'bad' WHERE id = ?`).run(codeId);
+      const r = db.prepare(`UPDATE ledger SET state = 'reversed' WHERE code_id = ? AND state IN ('held', 'frozen')`).run(codeId);
+      return r.changes > 0;
+    });
+  },
+  requestPayout(id, cents, coin, address) {
+    return tx(() => {
+      const s = suppliers.get(id);
+      if (!s || s.balance_cents < cents) return null;
+      db.prepare('UPDATE suppliers SET balance_cents = balance_cents - ? WHERE user_id = ?').run(cents, id);
+      return db.prepare(`INSERT INTO payouts (supplier_id, amount_cents, coin, address, created_at) VALUES (?, ?, ?, ?, ?)`).run(id, cents, coin, address, now()).lastInsertRowid;
+    });
+  },
+  payout: (pid) => db.prepare('SELECT * FROM payouts WHERE id = ?').get(pid),
+  resolvePayout(pid, paid) {
+    return tx(() => {
+      const p = suppliers.payout(pid);
+      if (!p || p.status !== 'requested') return null;
+      db.prepare('UPDATE payouts SET status = ? WHERE id = ?').run(paid ? 'paid' : 'rejected', pid);
+      if (!paid) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(p.amount_cents, p.supplier_id);
+      return p;
+    });
+  },
+};
+
+// ---------- staff money controls ----------
+const funds = {
+  /** Global pause: nothing moves into balances and no payouts can be requested or marked paid. */
+  paused: () => setting.get('funds.paused') === '1',
+  setPaused: (on) => setting.set('funds.paused', on ? '1' : '0'),
+  /** Is this supplier's money blocked, either by the global pause or a freeze on them? */
+  blocked: (supplierId) => funds.paused() || Boolean(suppliers.get(supplierId)?.frozen),
+  freezeSupplier: (id, on) => db.prepare('UPDATE suppliers SET frozen = ? WHERE user_id = ?').run(on ? 1 : 0, id).changes > 0,
+  /** Freezes the supplier money from one order that is still on its 24h hold. Returns { frozen, cents }. */
+  holdOrder(orderId) {
+    return tx(() => {
+      const cents = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) s FROM ledger WHERE order_id = ? AND state = 'held'`).get(orderId).s;
+      const n = db.prepare(`UPDATE ledger SET state = 'frozen' WHERE order_id = ? AND state = 'held'`).run(orderId).changes;
+      return { frozen: n, cents };
+    });
+  },
+  releaseOrder: (orderId) => db.prepare(`UPDATE ledger SET state = 'held' WHERE order_id = ? AND state = 'frozen'`).run(orderId).changes,
+  releasedForOrder: (orderId) => db.prepare(`SELECT COUNT(*) n FROM ledger WHERE order_id = ? AND state = 'released'`).get(orderId).n,
+  summary: () => ({
+    paused: funds.paused(),
+    heldCents: db.prepare(`SELECT COALESCE(SUM(amount_cents),0) s FROM ledger WHERE state = 'held'`).get().s,
+    frozenOrders: db.prepare(`SELECT order_id, SUM(amount_cents) cents FROM ledger WHERE state = 'frozen' GROUP BY order_id ORDER BY order_id`).all(),
+    frozenSuppliers: db.prepare(`SELECT user_id, balance_cents FROM suppliers WHERE frozen = 1`).all(),
+    openPayouts: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) s FROM payouts WHERE status = 'requested'`).get(),
+  }),
+};
+
+// ---------- vouches, customers ----------
+const vouches = {
+  add: (orderId, userId, cents, comment) =>
+    db.prepare('INSERT INTO vouches (order_id, user_id, amount_cents, comment, created_at) VALUES (?, ?, ?, ?, ?)').run(orderId, userId, cents, comment, now()).lastInsertRowid,
+  setMessage: (n, mid) => db.prepare('UPDATE vouches SET message_id = ? WHERE number = ?').run(mid, n),
+};
+const customers = {
+  get: (id) => db.prepare('SELECT * FROM customers WHERE user_id = ?').get(id) || { user_id: id, spent_cents: 0, orders: 0 },
+};
+
+// ---------- tickets, giveaways ----------
+const tickets = {
+  add: (type, userId, data) =>
+    db.prepare('INSERT INTO tickets (type, user_id, data, created_at) VALUES (?, ?, ?, ?)').run(type, userId, JSON.stringify(data || {}), now()).lastInsertRowid,
+  setChannel: (id, ch) => db.prepare('UPDATE tickets SET channel_id = ? WHERE id = ?').run(ch, id),
+  byChannel: (ch) => db.prepare('SELECT * FROM tickets WHERE channel_id = ?').get(ch),
+  close: (id) => db.prepare(`UPDATE tickets SET status = 'closed' WHERE id = ?`).run(id),
+};
+const giveaways = {
+  add: (prize, winners, hostId, endsAt) =>
+    db.prepare('INSERT INTO giveaways (prize, winners, host_id, ends_at) VALUES (?, ?, ?, ?)').run(prize, winners, hostId, endsAt).lastInsertRowid,
+  setMessage: (id, ch, mid) => db.prepare('UPDATE giveaways SET channel_id = ?, message_id = ? WHERE id = ?').run(ch, mid, id),
+  get: (id) => db.prepare('SELECT * FROM giveaways WHERE id = ?').get(id),
+  due: () => db.prepare('SELECT * FROM giveaways WHERE ended = 0 AND ends_at <= ?').all(now()),
+  toggle(id, userId) {
+    const has = db.prepare('SELECT 1 FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?').get(id, userId);
+    if (has) db.prepare('DELETE FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?').run(id, userId);
+    else db.prepare('INSERT INTO giveaway_entries (giveaway_id, user_id) VALUES (?, ?)').run(id, userId);
+    return !has;
+  },
+  entries: (id) => db.prepare('SELECT user_id FROM giveaway_entries WHERE giveaway_id = ?').all(id).map((r) => r.user_id),
+  end: (id) => db.prepare('UPDATE giveaways SET ended = 1 WHERE id = ?').run(id),
+};
+
+module.exports = { db, tx, setting, products, codes, orders, suppliers, funds, vouches, customers, tickets, giveaways, hashCode };
