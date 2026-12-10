@@ -1,0 +1,119 @@
+{
+  "_help": "The channels /maintenance off builds. Edit names freely. panel = which bot panel gets posted there. chat: true lets members type (otherwise read-only). link = which welcome-panel link points here. private: true = staff and the bot only. setup = saved as that bot setting (tickets, vouches, staffLog).",
+  "archiveName": "archive",
+  "maintenanceChannel": "maintenance",
+  "categories": [
+    {
+      "name": "start here",
+      "channels": [
+        {
+          "name": "welcome",
+          "panel": "welcome"
+        },
+        {
+          "name": "rules",
+          "panel": "rules"
+        },
+        {
+          "name": "terms",
+          "panel": "tos"
+        },
+        {
+          "name": "new-here",
+          "panel": "guide"
+        },
+        {
+          "name": "faq",
+          "panel": "faq"
+        },
+        {
+          "name": "news",
+          "panel": "news"
+        }
+      ]
+    },
+    {
+      "name": "shop",
+      "channels": [
+        {
+          "name": "cape-codes",
+          "panel": "shop"
+        },
+        {
+          "name": "payments",
+          "panel": "payments"
+        },
+        {
+          "name": "vouches",
+          "panel": "vouches",
+          "setup": "vouches"
+        }
+      ]
+    },
+    {
+      "name": "services",
+      "channels": [
+        {
+          "name": "become-a-supplier",
+          "panel": "supplier"
+        },
+        {
+          "name": "middleman",
+          "panel": "middleman"
+        },
+        {
+          "name": "trading",
+          "panel": "trading",
+          "chat": true
+        }
+      ]
+    },
+    {
+      "name": "community",
+      "channels": [
+        {
+          "name": "general",
+          "chat": true,
+          "link": "general"
+        },
+        {
+          "name": "giveaways",
+          "panel": "giveaways"
+        },
+        {
+          "name": "tag-perks",
+          "panel": "tagperks"
+        }
+      ]
+    },
+    {
+      "name": "help",
+      "channels": [
+        {
+          "name": "support",
+          "panel": "support"
+        }
+      ]
+    },
+    {
+      "name": "tickets",
+      "private": true,
+      "setup": "tickets",
+      "channels": []
+    },
+    {
+      "name": "staff",
+      "private": true,
+      "channels": [
+        {
+          "name": "staff-log",
+          "setup": "staffLog"
+        },
+        {
+          "name": "staff-chat",
+          "chat": true
+        }
+      ]
+    }
+  ]
+}

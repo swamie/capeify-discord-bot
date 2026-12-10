@@ -10,6 +10,7 @@ const suppliers = require('./features/suppliers');
 const tiers = require('./features/tiers');
 const panels = require('./features/panels');
 const funds = require('./features/funds');
+const maintenance = require('./features/maintenance');
 
 const PANELS = {
   welcome: panels.welcomePanel,
@@ -91,6 +92,7 @@ const defs = [
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
       .addStringOption((o) => o.setName('duration').setDescription('eg 30m, 12h, 3d').setRequired(true))
       .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))),
+  maintenance.def,
 ];
 
 async function run(interaction) {
@@ -130,6 +132,7 @@ async function run(interaction) {
 
   if (name === 'supply') return suppliers.command(interaction);
   if (name === 'funds') return funds.command(interaction);
+  if (name === 'maintenance') return maintenance.command(interaction);
 
   if (name === 'product') {
     if (!staff) return interaction.reply(note(t('common.no_permission')));

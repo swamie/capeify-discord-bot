@@ -70,6 +70,15 @@ Put the bot's role **above** the tier and supplier roles so it can hand them out
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |
 | `/funds pause/resume`, `/funds status` | Staff | Pause every payout, see what's held or frozen |
 | `/supply add/list/balance/price/remove/payout` | Suppliers | Manage listings and cash out |
+| `/maintenance on/off/status` | Admin | Hide the old server behind one maintenance channel, then build the new layout. See below |
+
+## Maintenance mode
+
+For turning an existing server into Capeify without deleting anything.
+
+- `/maintenance on`: asks to confirm, then moves every channel into a hidden **archive** category (admins only, `archive-2` and up past 50 channels) and shows members one read-only **#maintenance** channel. Each channel's old category and permissions are saved in the database.
+- `/maintenance off staff_role:@Staff`: builds the channels in `layout.json`, posts every panel (welcome last), saves the `/setup` values, deletes #maintenance and drops the archive to the bottom. If anything fails it stays in maintenance and lists what broke. Run it again and it picks up where it stopped.
+- Edit `layout.json` first to rename channels. Give the bot Administrator while you run this. Open tickets get archived too, so finish live orders first.
 
 ## Payments
 
