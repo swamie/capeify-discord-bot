@@ -237,6 +237,12 @@ Mark paid (staff)
 ## order.delivered_dm_closed
 🔒 Only you can see your codes. Your DMs are closed, so press **Reveal my codes** to see them.
 
+## order.delivered_ticket_only
+🔒 Only you can see your codes. Press **Reveal my codes** to see them, any time.
+
+## order.delivered_dm_only
+📬 We've sent your codes to your DMs. Only you can see them.
+
 ## order.reveal_button
 Reveal my codes
 

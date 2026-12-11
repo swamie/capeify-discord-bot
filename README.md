@@ -79,6 +79,7 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 - Staff stock: `/supply add house:true` (no cut).
 - Bad code? Staff run `/order replace id:<order> code:<n>`. The bot marks it bad, takes back the supplier's share if it's still held, and delivers a fresh code.
 - **Codes are buyer-only.** They're DMed to the buyer, and the ticket only gets an "Order delivered" card with a **Reveal my codes** button that answers privately to the buyer (staff pressing it get nothing). Replacements work the same way. The staff log says who got which order, never the codes, and transcripts hide any code.
+- Admins pick where codes go with `/setup delivery mode:`: **both** (default, DM + Reveal button), **ticket** (Reveal button only, no DM) or **dm** (DMs only, with a Reveal button as backup when DMs are closed). The ticket always gets a delivery message without codes. `/setup show` shows the current mode.
 - Need to prove what was delivered? On the server: `sudo node scripts/order-codes.js <order number>` prints the exact codes, suppliers and times for that order. It only prints to that terminal.
 - After delivery the buyer gets a **Leave a vouch** button. The vouch card goes to the vouch channel with a running vouch number, amount, avatar and comment.
 - If a buyer hits **Get staff** on a delivered order, the supplier's money for that order is frozen automatically. Staff get Release/Freeze buttons in the staff log.

@@ -46,7 +46,13 @@ const defs = [
       .addRoleOption((o) => o.setName('supplier_role').setDescription('Role given to approved suppliers'))
       .addChannelOption((o) => o.setName('general').setDescription('General chat (linked from the welcome panel)').addChannelTypes(ChannelType.GuildText))
       .addChannelOption((o) => o.setName('transcripts').setDescription('Where closed ticket transcripts are posted').addChannelTypes(ChannelType.GuildText)))
-    .addSubcommand((s) => s.setName('show').setDescription('Show current setup')),
+    .addSubcommand((s) => s.setName('show').setDescription('Show current setup'))
+    .addSubcommand((s) => s.setName('delivery').setDescription('Choose how buyers get their codes')
+      .addStringOption((o) => o.setName('mode').setDescription('Where the codes go').setRequired(true).addChoices(
+        { name: 'Both: DM + Reveal button in the ticket', value: 'both' },
+        { name: 'Ticket: Reveal button only, no DM', value: 'ticket' },
+        { name: 'DM: DMs only (Reveal button if DMs are closed)', value: 'dm' },
+      ))),
   new SlashCommandBuilder().setName('panel').setDescription('Post a panel in this channel')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addStringOption((o) => o.setName('name').setDescription('Which panel').setRequired(true).addChoices(...Object.keys(PANELS).map((k) => ({ name: k, value: k })))),
@@ -148,9 +154,17 @@ async function run(interaction) {
   const staff = guild.isStaff(interaction.member);
 
   if (name === 'setup') {
+    const DELIVERY = { both: 'DM + Reveal button in the ticket', ticket: 'Reveal button in the ticket only', dm: 'DMs only (Reveal button if DMs are closed)' };
     if (interaction.options.getSubcommand() === 'show') {
       const lines = guild.KEYS.map((k) => `**${k}**: ${guild.get(k) ? (k.endsWith('Role') ? `<@&${guild.get(k)}>` : `<#${guild.get(k)}>`) : 'not set'}`);
+      lines.push(`**delivery**: ${shop.deliveryMode()} (${DELIVERY[shop.deliveryMode()]})`);
       return interaction.reply(note(lines.join('\n')));
+    }
+    if (interaction.options.getSubcommand() === 'delivery') {
+      const mode = interaction.options.getString('mode');
+      if (!shop.DELIVERY_MODES.includes(mode)) return interaction.reply(note(t('common.error')));
+      setting.set('delivery.mode', mode);
+      return interaction.reply(note(`Saved. From now on codes go: **${DELIVERY[mode]}**. The ticket always gets a delivery message without the codes. Staff never see codes either way.`));
     }
     guild.set('vouches', interaction.options.getChannel('vouches').id);
     guild.set('tickets', interaction.options.getChannel('tickets').id);
