@@ -56,13 +56,19 @@ The bot asks Microsoft what each code is, without redeeming it (the same call as
 | Step | What happens |
 | --- | --- |
 | Tokens | One per line in `data/ms-tokens.txt` (file is `600`, gitignored). Add them in Discord with `/tokens add` or edit the file, it reloads by itself |
-| Check | `tokenState` Active = unused. The cape name in the reply must match the listed cape, so an Aurora code can't be sold as Experience |
+| Check | `tokenState` Active = unused |
+| Which cape | Learned product ids first (`/tokens learn`, or `productIds` in config), then a cape name in the reply or Microsoft's store catalog. It must be the cape it's listed as. **If the bot can't tell, the code is never passed**: listings go to staff review and orders wait for staff |
 | Pace | One check at a time, `spacingSeconds` (7.5) between uses of the same token. A 429 rests that token |
 | Token dies | Staff log gets a 🔑 message once. The bot also tests every token every `healthCheckHours` (3) |
 | No working tokens | New listings go to staff review instead of on sale. Paid orders wait for staff. Nothing is skipped |
 | First reply | Saved to `data/ms-sample.json` with the code masked, so you can see what Microsoft sends back |
 
+Teach it each cape once: `/tokens learn code:<a code> cape:<the cape>`. Used codes work too, so you don't waste fresh ones.
+
 Settings: `config.json` > `codeCheck.microsoft`. If the cape name is read from the wrong field, set `itemPath` (eg `"products.0.title"`). If Microsoft's name for a cape differs from the shop's, use `/product checkname`. Use `/tokens test code:` to see what a code unlocks.
+
+### Cape emojis
+Cape names use the server's own emojis, matched by name (Purple Heart Cape uses `:purpleheart:`, Followers Cape uses `:follower:`). To pick a different one, set `capeEmojis` in `config.json`, eg `{ "Experience Cape": "experience" }`. A cape with no matching emoji shows none. New emojis are picked up within 10 minutes or on `/reload`.
 
 ### Stopping fake listings
 - **New suppliers** (`config.json` > `trust`): every listing waits for staff to Approve it in the staff log, they can only have `newSupplierMaxListed` codes live, and their money is held `newSupplierHoldHours` instead of `supplierHoldHours`. After `trustedAfterSales` sales that made it through the hold with no strikes, they're trusted automatically (or `/vet trust`).
@@ -89,10 +95,12 @@ Settings: `config.json` > `codeCheck.microsoft`. If the cape name is read from t
 | `/funds hold/release` | Staff | Freeze one order's supplier money (deal gone wrong). It won't release after 24h until staff release it |
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |
 | `/funds pause/resume`, `/funds status` | Staff | Pause every payout, see what's held or frozen |
+| `/stealemoji emoji: name:` | Staff | Copy emojis into the server: paste up to 10, or an emoji ID or image link. Animated works. Shows slots left |
 | `/tokens status` | Admin | Test every Microsoft token, shows working / expired / rate limited (only the last 4 characters) |
 | `/tokens add` | Admin | Private form to paste fresh tokens. Saved to the server, never shown again |
 | `/tokens remove which:expired` | Admin | Remove dead tokens (or one by number, or all) |
-| `/tokens test code:` | Admin | Check one code without redeeming it, shows what cape it unlocks |
+| `/tokens test code:` | Admin | Check one code without redeeming it. Always says which cape it is (or that it can't tell) and shows Microsoft's reply |
+| `/tokens learn code: cape:` | Admin | Teach the checker which cape a code's product id is |
 | `/supply add/list/balance/price/remove/payout` | Suppliers | Manage listings and cash out |
 | `/maintenance on/off/status` | Admin | Hide the old server behind one maintenance channel, then build the new layout. See below |
 

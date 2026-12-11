@@ -90,6 +90,71 @@ function findItem(data) {
   return found.find((s) => /cape/i.test(s)) || found[0] || null;
 }
 
+/** Every title-like string in the reply (a cape name, if Microsoft sends one). */
+function findNames(data) {
+  const found = [];
+  const walk = (o, depth) => {
+    if (!o || typeof o !== 'object' || depth > 6) return;
+    for (const [k, v] of Object.entries(o)) {
+      if (typeof v === 'string' && /title|productname|skuname|^name$/i.test(k) && v.length < 120) found.push(v);
+      else if (typeof v === 'object') walk(v, depth + 1);
+    }
+  };
+  walk(data, 0);
+  return [...new Set(found)];
+}
+
+/** The product and SKU ids in the reply, eg { productId: '9NXXXXXXXXXX', skuId: '0010' }. */
+function findIds(data) {
+  let found = null;
+  const walk = (o, depth) => {
+    if (found || !o || typeof o !== 'object' || depth > 6) return;
+    if (!Array.isArray(o)) {
+      const keys = Object.keys(o);
+      const pk = keys.find((k) => /^(productid|bigid)$/i.test(k));
+      if (pk && typeof o[pk] === 'string' && o[pk]) {
+        const sk = keys.find((k) => /^skuid$/i.test(k));
+        found = { productId: o[pk], skuId: sk && typeof o[sk] === 'string' && o[sk] ? o[sk] : null };
+        return;
+      }
+    }
+    for (const v of Object.values(o)) walk(v, depth + 1);
+  };
+  walk(data, 0);
+  return found;
+}
+
+// Store catalog lookup: product id -> name. Public, no token needed. Cached for the life of the bot.
+const catalog = new Map();
+async function catalogName(ids) {
+  if (!ids?.productId || MS.catalogLookup === false) return null;
+  const key = `${ids.productId}/${ids.skuId || ''}`;
+  if (catalog.has(key)) return catalog.get(key);
+  let name = null;
+  try {
+    const res = await fetchImpl(`https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=${encodeURIComponent(ids.productId)}&market=${MS.market || 'US'}&languages=${MS.language || 'en-US'}`, { signal: AbortSignal.timeout(15000) });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const prod = data?.Products?.[0];
+    const sku = ids.skuId && prod?.DisplaySkuAvailabilities?.find((d) => d?.Sku?.SkuId === ids.skuId)?.Sku;
+    const names = [sku?.LocalizedProperties?.[0]?.SkuTitle, prod?.LocalizedProperties?.[0]?.ProductTitle].filter(Boolean);
+    name = names.find((n) => /cape/i.test(n)) || names[0] || null;
+  } catch {
+    return null;
+  }
+  catalog.set(key, name);
+  return name;
+}
+
+/** Everything the reply tells us about what the code is: { item, names, ids }. */
+async function describe(data) {
+  const ids = findIds(data);
+  const names = findNames(data);
+  const fromCatalog = await catalogName(ids);
+  if (fromCatalog) names.push(fromCatalog);
+  return { item: findItem(data), names: [...new Set(names)], ids, catalogName: fromCatalog };
+}
+
 let sampled = false;
 function saveSample(code, data) {
   if (sampled) return;
@@ -146,9 +211,9 @@ async function checkNow(code) {
     if (!data) return { state: 'unknown', reason: 'unreadable reply' };
     saveSample(code, data);
     const state = String(data.tokenState || 'Unknown');
-    const item = findItem(data);
-    if (state === 'Active') return { state: 'ok', item, raw: data };
-    return { state: 'bad', reason: state.toLowerCase() === 'redeemed' ? 'already redeemed' : `state ${state}`, item, raw: data };
+    const what = { ...(await describe(data)), raw: data };
+    if (state === 'Active') return { state: 'ok', ...what };
+    return { state: 'bad', reason: state.toLowerCase() === 'redeemed' ? 'already redeemed' : `state ${state}`, ...what };
   }
   return { state: 'unknown', reason: 'rate limited' };
 }
@@ -231,6 +296,8 @@ module.exports = {
   tokenCount: () => loadTokens().length,
   tokenFile: TOKEN_FILE,
   findItem,
+  findIds,
+  findNames,
   testAll,
   summary,
   addTokens,
@@ -238,6 +305,6 @@ module.exports = {
   setAlert: (fn) => { onAlert = fn; },
   _test: {
     setFetch: (f) => { fetchImpl = f; },
-    reset: () => { pool = []; poolStamp = 0; sampled = false; reported.clear(); lastNoneAlert = 0; TEST_GAP = 0; },
+    reset: () => { pool = []; poolStamp = 0; sampled = false; catalog.clear(); reported.clear(); lastNoneAlert = 0; TEST_GAP = 0; },
   },
 };

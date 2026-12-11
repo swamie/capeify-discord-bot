@@ -109,6 +109,10 @@ const defs = [
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
       .addStringOption((o) => o.setName('duration').setDescription('eg 30m, 12h, 3d').setRequired(true))
       .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))),
+  new SlashCommandBuilder().setName('stealemoji').setDescription('Staff: copy emojis into this server')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuildExpressions)
+    .addStringOption((o) => o.setName('emoji').setDescription('Paste emojis (up to 10), an emoji ID, or an image link').setRequired(true))
+    .addStringOption((o) => o.setName('name').setDescription('New name (only when adding one emoji)').setMaxLength(32)),
   new SlashCommandBuilder().setName('tokens').setDescription('Admin: Microsoft tokens for the code checker').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addSubcommand((s) => s.setName('status').setDescription('Test every token and show which still work'))
     .addSubcommand((s) => s.setName('add').setDescription('Add fresh tokens (opens a private form)'))
@@ -118,7 +122,10 @@ const defs = [
       .addIntegerOption((o) => o.setName('number').setDescription('Token number from /tokens status').setMinValue(1)))
     .addSubcommand((s) => s.setName('test').setDescription('Check one code without redeeming it')
       .addStringOption((o) => o.setName('code').setDescription('The cape code').setRequired(true))
-      .addStringOption((o) => o.setName('cape').setDescription('Cape it should be (optional)').setAutocomplete(true))),
+      .addStringOption((o) => o.setName('cape').setDescription('Cape it should be (optional)').setAutocomplete(true)))
+    .addSubcommand((s) => s.setName('learn').setDescription('Teach the checker which cape a code is (used codes work too)')
+      .addStringOption((o) => o.setName('code').setDescription('A code you know the cape of').setRequired(true))
+      .addStringOption((o) => o.setName('cape').setDescription('Which cape it is').setRequired(true).setAutocomplete(true))),
   maintenance.def,
 ];
 
@@ -153,6 +160,7 @@ async function run(interaction) {
 
   if (name === 'reload') {
     const n = content.load();
+    await require('./capes').sync(interaction.client).catch(() => {});
     shop.refreshShop(interaction.client);
     return interaction.reply(note(`${t('common.reloaded')} (${n} entries)`));
   }
@@ -161,6 +169,7 @@ async function run(interaction) {
   if (name === 'funds') return funds.command(interaction);
   if (name === 'vet') return vet.command(interaction);
   if (name === 'tokens') return tokens.command(interaction);
+  if (name === 'stealemoji') return require('./features/emoji').command(interaction);
   if (name === 'maintenance') return maintenance.command(interaction);
 
   if (name === 'product') {
@@ -186,14 +195,14 @@ async function run(interaction) {
       if (!p) return interaction.reply(note('No cape with that name.'));
       const name = interaction.options.getString('name').trim();
       db.prepare('UPDATE products SET check_name = ? WHERE id = ?').run(name, pid);
-      return interaction.reply(note(`Codes listed as **${p.name}** must now unlock **${name}** when checked.`));
+      return interaction.reply(note(`Codes listed as **${p.label}** must now unlock **${name}** when checked.`));
     }
     if (sub === 'stock') {
-      const rows = db.prepare(`SELECT p.name, c.supplier_id, COUNT(*) n, MIN(c.price_cents) lo, MAX(c.price_cents) hi
+      const rows = db.prepare(`SELECT p.id AS pid, p.name, c.supplier_id, COUNT(*) n, MIN(c.price_cents) lo, MAX(c.price_cents) hi
         FROM codes c JOIN products p ON p.id = c.product_id WHERE c.status = 'available'
         GROUP BY p.id, c.supplier_id ORDER BY p.name, lo`).all();
       const body = rows.length
-        ? rows.map((r) => `**${r.name}** · ${r.supplier_id === 'house' ? 'House' : `<@${r.supplier_id}>`} · ${r.n} codes · ${usd(r.lo)}${r.hi !== r.lo ? `-${usd(r.hi)}` : ''}`).join('\n')
+        ? rows.map((r) => `**${products.get(r.pid)?.label || r.name}** · ${r.supplier_id === 'house' ? 'House' : `<@${r.supplier_id}>`} · ${r.n} codes · ${usd(r.lo)}${r.hi !== r.lo ? `-${usd(r.hi)}` : ''}`).join('\n')
         : 'No stock.';
       return interaction.reply(note(body));
     }

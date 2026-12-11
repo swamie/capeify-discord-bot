@@ -1,6 +1,7 @@
 // Cape code shop: panel, ordering, payment watching, delivery, vouches.
 const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
+const capes = require('../capes');
 const { Card, button, note, usd, usdExact, ButtonStyle, coinById, t, V2, asEdit } = require('../ui');
 const { products, orders, codes, customers, vouches, setting, db, tx, trust } = require('../db');
 const guild = require('../guild');
@@ -24,7 +25,7 @@ function shopPanel() {
   }
   const menu = new StringSelectMenuBuilder().setCustomId('shop:pick').setPlaceholder(t('shop.select_placeholder'));
   if (inStock.length) {
-    menu.addOptions(inStock.slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), description: t('shop.select_option', { price: usd(p.min_price), stock: p.stock }).slice(0, 100), emoji: p.emoji || undefined })));
+    menu.addOptions(inStock.slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), description: t('shop.select_option', { price: usd(p.min_price), stock: p.stock }).slice(0, 100), emoji: capes.selectEmoji(p) })));
   } else {
     menu.addOptions({ label: 'Sold out', value: 'none' }).setDisabled(true);
   }
@@ -52,7 +53,7 @@ function chooser(userId, pid) {
   const st = picks.get(userId) || {};
   const cheapest = products.cheapest(pid, SHOP.maxQuantity);
   if (!p || !cheapest.length) return note(t('shop.out_of_stock'));
-  const card = new Card().text(t('shop.choose_title', { name: `${p.emoji} ${p.name}`.trim() })).text(t('shop.choose_body', { price: usd(cheapest[0].price_cents) }));
+  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usd(cheapest[0].price_cents) }));
   const coinMenu = new StringSelectMenuBuilder().setCustomId(`shop:coin:${pid}`).setPlaceholder(t('shop.coin_placeholder'))
     .addOptions(config.coins.map((c) => ({ label: `${c.label} · ${c.name}`, value: c.id, default: st.coin === c.id })));
   let running = 0;
@@ -71,7 +72,7 @@ function orderCard(o, statusKey) {
   const p = products.get(o.product_id);
   const coin = coinById(o.coin);
   const card = new Card().banner('strip-order').text(t('order.title', { id: o.id }))
-    .text(t('order.summary', { qty: o.quantity, product: p?.name, total: usdExact(o.total_cents), coin: coin?.label }));
+    .text(t('order.summary', { qty: o.quantity, product: p?.label, total: usdExact(o.total_cents), coin: coin?.label }));
   if (o.status === 'pending') {
     card.divider().text(t('order.pay_header')).text(t('order.pay_body', { amount: o.pay_amount, coin: coin?.label, address: o.pay_address, network: t(`order.network_${coin?.kind || 'utxo'}`, { name: coin?.name }) }));
     if (o.provider === 'wallet' && o.last_status !== 'check_hold') card.image(payments.providers.wallet.qrFile(o.id), 'pay-qr.png').text(t('order.qr_note'));
@@ -224,11 +225,11 @@ async function deliver(client, orderId, { force = false } = {}) {
 
   for (const s of res.shares) {
     const sup = await client.users.fetch(s.supplierId).catch(() => null);
-    if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.name, price: usd(s.price), share: usd(s.share), hold: s.hold })).payload()).catch(() => {});
+    if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.label, price: usd(s.price), share: usd(s.share), hold: s.hold })).payload()).catch(() => {});
   }
 
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
-  await guild.log(client, new Card().text(`✅ Order #${o.id} delivered · ${o.quantity}x ${p?.name} · ${usdExact(o.total_cents)} · <@${o.user_id}>`).payload());
+  await guild.log(client, new Card().text(`✅ Order #${o.id} delivered · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · <@${o.user_id}>`).payload());
   refreshShop(client);
 }
 
@@ -313,7 +314,7 @@ async function postVouch(interaction, orderId, comment) {
   const number = vouches.add(o.id, o.user_id, o.total_cents, comment);
   const p = products.get(o.product_id);
   const u = interaction.user;
-  const card = vouchCard({ number, amount: o.total_cents, qty: o.quantity, product: p?.name, userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }), comment, when: Date.now() });
+  const card = vouchCard({ number, amount: o.total_cents, qty: o.quantity, product: p?.label, userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }), comment, when: Date.now() });
   const msg = await ch.send(card.payload());
   vouches.setMessage(number, msg.id);
   return interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));

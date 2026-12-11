@@ -446,3 +446,6 @@ const giveaways = {
 };
 
 module.exports = { db, tx, setting, products, codes, orders, suppliers, funds, trust, vouches, customers, tickets, giveaways, hashCode };
+
+// Adds server cape emojis to product rows (p.emoji, p.label). Loaded last to avoid a require loop.
+require('./capes');

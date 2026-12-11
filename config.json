@@ -13,6 +13,7 @@
     "url": "",
     "command": [],
     "timeoutSeconds": 10,
+    "requireCape": true,
     "microsoft": {
       "enabled": true,
       "tokenFile": "",
@@ -20,6 +21,8 @@
       "market": "US",
       "language": "en-US",
       "itemPath": "",
+      "catalogLookup": true,
+      "productIds": {},
       "healthCheckHours": 3
     }
   },
@@ -167,6 +170,7 @@
       "perks": "Middleman deals and proxies on either side, buying or selling"
     }
   ],
+  "capeEmojis": {},
   "defaultProducts": [
     {
       "name": "Experience Cape",
