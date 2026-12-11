@@ -1,54 +1,119 @@
 {
-  "_help": "The channels /maintenance off builds. Edit names freely. panel = which bot panel gets posted there. chat: true lets members type (otherwise read-only). link = which welcome-panel link points here. private: true = staff and the bot only. setup = saved as that bot setting (tickets, vouches, staffLog).",
+  "_help": "The channels /maintenance off builds. Edit names freely. panel = which bot panel gets posted there. chat: true lets members type (otherwise read-only). link = which welcome-panel link points here. private: true = staff and the bot only. setup = saved as that bot setting (tickets, vouches, staffLog). aliases = other names /layout sync and /maintenance off accept for an existing channel (emoji, separators and case are ignored).",
   "archiveName": "archive",
   "maintenanceChannel": "maintenance",
   "categories": [
     {
       "name": "start here",
+      "aliases": [
+        "start",
+        "info",
+        "information",
+        "welcome",
+        "important"
+      ],
       "channels": [
         {
           "name": "welcome",
+          "aliases": [
+            "welcome-here",
+            "hello"
+          ],
           "panel": "welcome"
         },
         {
           "name": "rules",
+          "aliases": [
+            "server-rules",
+            "rule"
+          ],
           "panel": "rules"
         },
         {
           "name": "terms",
+          "aliases": [
+            "tos",
+            "terms-of-service",
+            "terms-of-sale"
+          ],
           "panel": "tos"
         },
         {
           "name": "new-here",
+          "aliases": [
+            "guide",
+            "how-to-buy",
+            "getting-started"
+          ],
           "panel": "guide"
         },
         {
           "name": "faq",
+          "aliases": [
+            "questions",
+            "faqs"
+          ],
           "panel": "faq"
         },
         {
           "name": "news",
+          "aliases": [
+            "announcements",
+            "updates",
+            "announcement"
+          ],
           "panel": "news"
         },
         {
           "name": "pick-your-pings",
+          "aliases": [
+            "roles",
+            "ping-roles",
+            "pings",
+            "self-roles",
+            "notifications",
+            "reaction-roles"
+          ],
           "panel": "roles"
         }
       ]
     },
     {
       "name": "shop",
+      "aliases": [
+        "store",
+        "buy",
+        "market"
+      ],
       "channels": [
         {
           "name": "cape-codes",
+          "aliases": [
+            "buy-cape-codes",
+            "buy-your-cape",
+            "buy-capes",
+            "capes",
+            "shop",
+            "store"
+          ],
           "panel": "shop"
         },
         {
           "name": "payments",
+          "aliases": [
+            "payment",
+            "payment-methods",
+            "pay"
+          ],
           "panel": "payments"
         },
         {
           "name": "vouches",
+          "aliases": [
+            "vouch",
+            "reviews",
+            "feedback"
+          ],
           "panel": "vouches",
           "setup": "vouches"
         }
@@ -56,17 +121,36 @@
     },
     {
       "name": "services",
+      "aliases": [
+        "service"
+      ],
       "channels": [
         {
           "name": "become-a-supplier",
+          "aliases": [
+            "supplier",
+            "suppliers",
+            "sell",
+            "sell-codes",
+            "become-supplier"
+          ],
           "panel": "supplier"
         },
         {
           "name": "middleman",
+          "aliases": [
+            "mm",
+            "middleman-service",
+            "middle-man"
+          ],
           "panel": "middleman"
         },
         {
           "name": "trading",
+          "aliases": [
+            "trade",
+            "trades"
+          ],
           "panel": "trading",
           "chat": true
         }
@@ -74,47 +158,98 @@
     },
     {
       "name": "community",
+      "aliases": [
+        "chat",
+        "social"
+      ],
       "channels": [
         {
           "name": "general",
+          "aliases": [
+            "general-chat",
+            "chat",
+            "main-chat",
+            "lounge"
+          ],
           "chat": true,
           "link": "general"
         },
         {
           "name": "giveaways",
+          "aliases": [
+            "giveaway",
+            "gws"
+          ],
           "panel": "giveaways"
         },
         {
           "name": "tag-perks",
+          "aliases": [
+            "perks",
+            "tag-perk",
+            "server-tag"
+          ],
           "panel": "tagperks"
         }
       ]
     },
     {
       "name": "help",
+      "aliases": [
+        "support",
+        "help-desk"
+      ],
       "channels": [
         {
           "name": "support",
+          "aliases": [
+            "tickets",
+            "help",
+            "open-ticket",
+            "create-ticket",
+            "get-help"
+          ],
           "panel": "support"
         }
       ]
     },
     {
       "name": "tickets",
+      "aliases": [
+        "ticket",
+        "orders",
+        "open-tickets"
+      ],
       "private": true,
       "setup": "tickets",
       "channels": []
     },
     {
       "name": "staff",
+      "aliases": [
+        "staff-only",
+        "admin",
+        "mod"
+      ],
       "private": true,
       "channels": [
         {
           "name": "staff-log",
+          "aliases": [
+            "logs",
+            "log",
+            "bot-logs",
+            "staff-logs"
+          ],
           "setup": "staffLog"
         },
         {
           "name": "staff-chat",
+          "aliases": [
+            "staff-talk",
+            "mod-chat",
+            "admin-chat"
+          ],
           "chat": true
         }
       ]

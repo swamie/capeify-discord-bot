@@ -174,9 +174,21 @@ async function disable(guild, { staffRole, supplierRole } = {}, progress = async
     built[k] = id;
     S.setJson('built', built);
   };
-  const made = async (k, opts) => {
+  const archives = new Set(S.json('archives', []));
+  const made = async (k, opts, def) => {
     const have = await fetchCh(guild, built[k]);
     if (have) return have;
+    // A visible channel with this name or an alias already exists (eg made by hand during maintenance): use it, don't duplicate.
+    const taken = new Set(Object.values(built));
+    const cat = opts.type === ChannelType.GuildCategory;
+    const existing = def && [...guild.channels.cache.values()].find((c) => !taken.has(c.id) && c.id !== S.get('channel')
+      && !archives.has(c.id) && !archives.has(c.parentId) && (c.type === ChannelType.GuildCategory) === cat && score(c.name, def) >= 2);
+    if (existing) {
+      if (!cat && existing.parentId !== opts.parent) await existing.setParent(opts.parent, { lockPermissions: false, reason: REASON });
+      await existing.permissionOverwrites.set(opts.permissionOverwrites, REASON);
+      remember(k, existing.id);
+      return existing;
+    }
     const ch = await guild.channels.create({ ...opts, reason: REASON });
     remember(k, ch.id);
     return ch;
@@ -192,7 +204,7 @@ async function disable(guild, { staffRole, supplierRole } = {}, progress = async
   for (const cat of LAYOUT.categories) {
     let parent;
     try {
-      parent = await made(`cat:${cat.name}`, { name: cat.name, type: ChannelType.GuildCategory, permissionOverwrites: categoryOverwrites(guild, cat, staff) });
+      parent = await made(`cat:${cat.name}`, { name: cat.name, type: ChannelType.GuildCategory, permissionOverwrites: categoryOverwrites(guild, cat, staff)  }, cat);
       if (cat.setup) guildCfg.set(cat.setup, parent.id);
     } catch (e) {
       failed.push(`category ${cat.name}: ${e.message}`);
@@ -205,7 +217,7 @@ async function disable(guild, { staffRole, supplierRole } = {}, progress = async
           type: c.voice ? ChannelType.GuildVoice : ChannelType.GuildText,
           parent: parent.id,
           permissionOverwrites: channelOverwrites(guild, cat, c, staff),
-        });
+        }, c);
         if (c.setup) guildCfg.set(c.setup, ch.id);
         if (c.link) setting.set(`panelch.${c.link}`, ch.id);
         if (c.panel) panelChannels.push([c.panel, ch]);
@@ -255,23 +267,68 @@ async function disable(guild, { staffRole, supplierRole } = {}, progress = async
 }
 
 // ---------- sync: tidy an existing server to match layout.json ----------
-// Finds each layout channel by name (emoji or prefixes like "📜・rules" are fine), moves it into its category,
-// puts categories and channels in layout order, and fixes the permissions the bot manages (@everyone, staff role,
-// the bot). Other role overwrites are left alone. Missing channels and categories are created and missing panels
-// posted. Nothing is deleted or renamed. Channels that aren't in layout.json are listed, not touched.
-const key = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-// Exact name, or the same name with a decorative prefix like "📜・" or "┃".
-// Words before the name ("old-rules", "staff-chat") do not count.
-const matches = (have, want) => {
-  const b = key(want);
-  if (!b) return false;
-  if (key(have) === b) return true;
-  const raw = String(have || '').toLowerCase();
-  const m = raw.match(/[a-z0-9][a-z0-9-_]*$/);
-  return Boolean(m) && !/[a-z0-9]/.test(raw.slice(0, m.index)) && key(m[0]) === b;
+// Finds each layout channel among the channels you already have, moves it into its category, puts categories and
+// channels in layout order, and fixes the permissions the bot manages (@everyone, staff role, the bot). Other role
+// overwrites are left alone. Only what has no match at all gets created. Nothing is deleted or renamed.
+//
+// Matching ignores emoji, separators ("🏦 | buy-cape-codes"), fancy fonts and case:
+//   exact   the layout name ("rules")
+//   alias   one of its aliases in layout.json ("tos" for terms)
+//   close   contains a 2+ word layout name or alias ("buy-cape-codes" has "cape-codes")
+// Exact matches are handed out first for every entry, then aliases, then close ones, so a close match never steals
+// a channel that is exactly another entry. Channels hidden in the maintenance archive count too (yours come first).
+const words = (s) => String(s || '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+const same = (a, b) => a.length === b.length && a.every((w, i) => w === b[i]);
+const contains = (hay, n) => {
+  for (let i = 0; i + n.length <= hay.length; i++) if (n.every((w, j) => hay[i + j] === w)) return true;
+  return false;
 };
+/** 3 exact, 2 alias, 1 close, 0 no match. */
+function score(name, def) {
+  const have = words(name);
+  if (!have.length) return 0;
+  const own = words(def.name);
+  if (same(have, own)) return 3;
+  const al = (def.aliases || []).map(words);
+  if (al.some((a) => same(have, a))) return 2;
+  if ([own, ...al].some((n) => n.length >= 2 && contains(have, n))) return 1;
+  return 0;
+}
+const matches = (have, want) => score(have, typeof want === 'string' ? { name: want } : want) > 0;
+const HOW = { 3: 'exact', 2: 'alias', 1: 'close' };
+const isVoice = (c) => c.type === ChannelType.GuildVoice || c.type === ChannelType.GuildStageVoice;
 const bits = (list) => Object.fromEntries(list.map((f) => [Object.keys(P).find((k) => P[k] === f), true]));
 const nulls = (list) => Object.fromEntries(list.map((f) => [Object.keys(P).find((k) => P[k] === f), null]));
+
+/** Which existing channel each layout entry gets. Pure, changes nothing. */
+function plan(guild) {
+  const archives = new Set(S.json('archives', []));
+  const pool = [...guild.channels.cache.values()].filter((c) => !c.isThread?.() && c.id !== S.get('channel') && !archives.has(c.id));
+  const entries = [];
+  for (const cat of LAYOUT.categories) {
+    entries.push({ kind: 'cat', cat, def: cat });
+    for (const c of cat.channels) entries.push({ kind: 'ch', cat, def: c });
+  }
+  const fits = (e, c) => (e.kind === 'cat' ? c.type === ChannelType.GuildCategory
+    : c.type !== ChannelType.GuildCategory && (e.def.voice ? isVoice(c) : !isVoice(c)));
+  const used = new Set();
+  for (const level of [3, 2, 1]) {
+    for (const e of entries) {
+      if (e.match) continue;
+      const hit = pool.filter((c) => !used.has(c.id) && fits(e, c) && score(c.name, e.def) === level)
+        .sort((a, b) => archives.has(a.parentId) - archives.has(b.parentId) || (a.rawPosition ?? 0) - (b.rawPosition ?? 0))[0];
+      if (hit) {
+        used.add(hit.id);
+        e.match = hit;
+        e.how = HOW[level];
+        e.archived = archives.has(hit.parentId);
+      }
+    }
+  }
+  const ticketsCat = entries.find((e) => e.kind === 'cat' && e.def.setup === 'tickets')?.match?.id || guildCfg.get('tickets');
+  const extra = pool.filter((c) => !used.has(c.id) && c.type !== ChannelType.GuildCategory && !archives.has(c.parentId) && !(ticketsCat && c.parentId === ticketsCat));
+  return { entries, extra };
+}
 
 /** Sets only the overwrites the bot manages on a channel or category. */
 async function applyManaged(guild, target, cat, ch, staff) {
@@ -296,66 +353,83 @@ async function applyManaged(guild, target, cat, ch, staff) {
   }
 }
 
-async function sync(guild, { postPanels = true } = {}, progress = async () => {}) {
+/** Puts back the permissions an archived channel had before /maintenance on. */
+async function restoreSnapshot(ch) {
+  const snap = S.json('snapshot', {})[ch.id];
+  if (!snap?.overwrites) return;
+  await ch.permissionOverwrites.set(snap.overwrites.map((o) => ({ id: o.id, type: o.type, allow: BigInt(o.allow), deny: BigInt(o.deny) })), REASON);
+}
+
+/** The shop panel message already in a channel, so the live stock refresh edits it. */
+async function findShopPanel(ch, botId) {
+  const recent = await ch.messages.fetch({ limit: 30 }).catch(() => null);
+  return recent && [...recent.values()].find((m) => m.author.id === botId && JSON.stringify(m.components).includes('shop:pick'));
+}
+
+async function sync(guild, { postPanels = true, preview = false } = {}, progress = async () => {}) {
   const { PANELS } = require('../commands');
   await guild.channels.fetch();
   const staff = guildCfg.get('staffRole');
-  const archives = new Set(S.json('archives', []));
-  const all = () => [...guild.channels.cache.values()].filter((c) => !c.isThread?.() && !archives.has(c.id) && !archives.has(c.parentId) && c.id !== S.get('channel'));
-  const used = new Set();
-  const find = (want, type) => {
-    const list = all().filter((c) => !used.has(c.id) && (type === 'cat' ? c.type === ChannelType.GuildCategory : c.type !== ChannelType.GuildCategory));
-    const hit = list.find((c) => key(c.name) === key(want)) || list.find((c) => matches(c.name, want));
-    if (hit) used.add(hit.id);
-    return hit;
-  };
-  const r = { moved: 0, created: 0, fixed: 0, panels: 0, failed: [], extra: [] };
+  const { entries, extra } = plan(guild);
+  const r = { moved: 0, created: 0, fixed: 0, panels: 0, failed: [], extra: extra.map((c) => `#${c.name}`), matched: [], made: [] };
+  for (const e of entries) {
+    const label = e.kind === 'cat' ? `category ${e.def.name}` : `#${e.def.name}`;
+    if (e.match) r.matched.push({ label, got: e.kind === 'cat' ? e.match.name : `#${e.match.name}`, how: e.how, archived: e.archived });
+    else r.made.push(label);
+  }
+  if (preview) return r;
+
   const panelChannels = [];
   let catPos = 0;
+  let parent = null;
+  let pos = 0;
   let n = 0;
-  for (const cat of LAYOUT.categories) {
-    let parent = find(cat.name, 'cat');
+  for (const e of entries) {
     try {
-      if (!parent) {
-        parent = await guild.channels.create({ name: cat.name, type: ChannelType.GuildCategory, permissionOverwrites: categoryOverwrites(guild, cat, staff), reason: REASON });
-        used.add(parent.id);
-        r.created++;
-      } else {
-        await applyManaged(guild, parent, cat, null, staff);
-      }
-      await parent.setPosition(catPos++, { reason: REASON }).catch(() => {});
-      if (cat.setup) guildCfg.set(cat.setup, parent.id);
-    } catch (e) {
-      r.failed.push(`category ${cat.name}: ${e.message}`);
-      continue;
-    }
-    let pos = 0;
-    for (const c of cat.channels) {
-      try {
-        let ch = find(c.name, 'ch');
-        if (!ch) {
-          ch = await guild.channels.create({ name: c.name, type: c.voice ? ChannelType.GuildVoice : ChannelType.GuildText, parent: parent.id, permissionOverwrites: channelOverwrites(guild, cat, c, staff), reason: REASON });
-          used.add(ch.id);
+      if (e.kind === 'cat') {
+        parent = e.match;
+        pos = 0;
+        if (!parent) {
+          parent = await guild.channels.create({ name: e.def.name, type: ChannelType.GuildCategory, permissionOverwrites: categoryOverwrites(guild, e.cat, staff), reason: REASON });
           r.created++;
         } else {
-          if (ch.parentId !== parent.id) {
-            await ch.setParent(parent.id, { lockPermissions: false, reason: REASON });
-            r.moved++;
-          }
-          await applyManaged(guild, ch, cat, c, staff);
-          r.fixed++;
+          await applyManaged(guild, parent, e.cat, null, staff);
         }
-        await ch.setPosition(pos++, { reason: REASON }).catch(() => {});
-        if (c.setup) guildCfg.set(c.setup, ch.id);
-        if (c.link) setting.set(`panelch.${c.link}`, ch.id);
-        if (c.panel) panelChannels.push([c.panel, ch]);
-      } catch (e) {
-        r.failed.push(`#${c.name}: ${e.message}`);
+        await parent.setPosition(catPos++, { reason: REASON }).catch(() => {});
+        if (e.def.setup) guildCfg.set(e.def.setup, parent.id);
+        continue;
       }
-      await progress(`Sorting channels (${++n})`);
+      if (!parent) throw new Error(`its category ${e.cat.name} could not be set up`);
+      const c = e.def;
+      let ch = e.match;
+      if (!ch) {
+        ch = await guild.channels.create({ name: c.name, type: c.voice ? ChannelType.GuildVoice : ChannelType.GuildText, parent: parent.id, permissionOverwrites: channelOverwrites(guild, e.cat, c, staff), reason: REASON });
+        r.created++;
+      } else {
+        if (e.archived) await restoreSnapshot(ch);
+        if (ch.parentId !== parent.id) {
+          await ch.setParent(parent.id, { lockPermissions: false, reason: REASON });
+          r.moved++;
+        }
+        await applyManaged(guild, ch, e.cat, c, staff);
+        r.fixed++;
+      }
+      await ch.setPosition(pos++, { reason: REASON }).catch(() => {});
+      if (c.setup) guildCfg.set(c.setup, ch.id);
+      if (c.link) setting.set(`panelch.${c.link}`, ch.id);
+      if (c.panel) panelChannels.push([c.panel, ch]);
+    } catch (err) {
+      r.failed.push(`${e.kind === 'cat' ? 'category ' : '#'}${e.def.name}: ${err.message}`);
+      if (e.kind === 'cat') parent = null;
     }
+    if (e.kind === 'ch') await progress(`Sorting channels (${++n})`);
   }
   for (const [k, ch] of panelChannels) setting.set(`panelch.${k}`, ch.id);
+  for (const [k, ch] of panelChannels) {
+    if (k !== 'shop' || !ch.isTextBased?.()) continue;
+    const msg = await findShopPanel(ch, guild.client.user.id);
+    if (msg) setting.set('panel.shop', `${ch.id}:${msg.id}`);
+  }
   if (postPanels) {
     panelChannels.sort(([a], [b]) => (a === 'welcome') - (b === 'welcome'));
     for (const [k, ch] of panelChannels) {
@@ -365,37 +439,52 @@ async function sync(guild, { postPanels = true } = {}, progress = async () => {}
       try {
         const card = PANELS[k]();
         const msg = await ch.send(card.payload());
-        for (const extra of card.followUps || []) await ch.send(extra.payload());
+        for (const more of card.followUps || []) await ch.send(more.payload());
         if (k === 'shop') setting.set('panel.shop', `${ch.id}:${msg.id}`);
         r.panels++;
-      } catch (e) {
-        r.failed.push(`panel ${k}: ${e.message}`);
+      } catch (err) {
+        r.failed.push(`panel ${k}: ${err.message}`);
       }
     }
   }
-  // Anything left that isn't a layout channel, an archive or a ticket
-  const tickets = guildCfg.get('tickets');
-  r.extra = all().filter((c) => !used.has(c.id) && c.parentId !== tickets && c.type !== ChannelType.GuildCategory).map((c) => `#${c.name}`);
   return r;
 }
 
 const layoutDef = new SlashCommandBuilder().setName('layout').setDescription('Admin: tidy the server to match layout.json')
   .setDefaultMemberPermissions(P.Administrator)
-  .addSubcommand((s) => s.setName('sync').setDescription('Put every channel in its category with the right permissions. Deletes nothing')
+  .addSubcommand((s) => s.setName('sync').setDescription('Use your existing channels: right categories, right permissions. Deletes nothing')
+    .addBooleanOption((o) => o.setName('preview').setDescription('Only show which channel it would use for each one, change nothing'))
     .addBooleanOption((o) => o.setName('post_panels').setDescription('Post panels in channels that have none (default yes)')));
+
+const cut = (list, max = 30) => `${list.slice(0, max).join('\n')}${list.length > max ? `\n- and ${list.length - max} more` : ''}`;
+function syncReport(r, preview) {
+  const special = r.matched.filter((m) => m.how !== 'exact' || m.archived);
+  const exact = r.matched.length - special.length;
+  const out = [preview ? '### Preview, nothing changed yet' : '### Layout synced'];
+  out.push(`Using **${r.matched.length}** of your channels (${exact} with the exact name).`);
+  if (special.length) out.push(`**Matched by a different name:**\n${cut(special.map((m) => `- ${m.label} → ${m.got} (${m.how}${m.archived ? ', from the archive' : ''})`))}`);
+  out.push(r.made.length ? `**${preview ? 'Would create' : 'Created'} (no match found):**\n${cut(r.made.map((x) => `- ${x}`))}` : 'Nothing needs creating.');
+  if (!preview) out.push(`Moved **${r.moved}**, fixed permissions on **${r.fixed}**, posted **${r.panels}** missing panels. Nothing was deleted or renamed.`);
+  if (r.extra.length) out.push(`**Not in layout.json, left alone:** ${r.extra.slice(0, 25).join(', ')}${r.extra.length > 25 ? ` and ${r.extra.length - 25} more` : ''}`);
+  if (preview) out.push('-# Wrong pick? Rename that channel or add its name to `aliases` in layout.json, then preview again. Run `/layout sync` without preview to apply.');
+  else out.push('-# Anything still pointing at the wrong place can be set by hand with `/setup channels`. Check with `/setup show`.');
+  return `${out.join('\n\n')}${failList(r.failed)}`.slice(0, 3900);
+}
 
 async function layoutCommand(interaction) {
   const g = interaction.guild;
   if (!interaction.member?.permissions?.has(P.Administrator)) return interaction.reply(note('Only admins can use this.'));
-  const missing = missingBotPerms(g);
-  if (missing.length) return interaction.reply(note(`The bot needs **${missing.join('** and **')}** first. Giving its role Administrator is simplest for this.`));
-  if (!guildCfg.get('staffRole')) return interaction.reply(note('Set the staff role first with `/setup channels`, so private channels let staff in.'));
-  if ((S.get('state') || 'off') === 'on') return interaction.reply(note('Maintenance mode is on. Use `/maintenance off` instead, it builds the layout.'));
+  const preview = interaction.options.getBoolean('preview') ?? false;
+  if (!preview) {
+    const missing = missingBotPerms(g);
+    if (missing.length) return interaction.reply(note(`The bot needs **${missing.join('** and **')}** first. Giving its role Administrator is simplest for this.`));
+    if (!guildCfg.get('staffRole')) return interaction.reply(note('Set the staff role first with `/setup channels`, so private channels let staff in.'));
+    if ((S.get('state') || 'off') === 'on') return interaction.reply(note('Maintenance mode is on. Use `/maintenance off` instead, it builds the layout.'));
+  }
   await interaction.deferReply({ flags: 64 });
   const show = (s) => interaction.editReply(asEdit(new Card().text(s).payload())).catch(() => {});
-  const r = await sync(g, { postPanels: interaction.options.getBoolean('post_panels') ?? true }, show);
-  const extra = r.extra.length ? `\n\n**Not in layout.json (left as they are):** ${r.extra.slice(0, 25).join(', ')}${r.extra.length > 25 ? ` and ${r.extra.length - 25} more` : ''}` : '';
-  return show(`### Layout synced\nMoved **${r.moved}** channels into their categories, fixed permissions on **${r.fixed}**, created **${r.created}** missing, posted **${r.panels}** missing panels. Nothing was deleted or renamed.${extra}${failList(r.failed)}`);
+  const r = await sync(g, { preview, postPanels: interaction.options.getBoolean('post_panels') ?? true }, show);
+  return show(syncReport(r, preview));
 }
 
 // ---------- command ----------
@@ -461,4 +550,4 @@ async function command(interaction) {
   }
 }
 
-module.exports = { def, command, enable, disable, sync, layoutDef, layoutCommand, _matches: matches };
+module.exports = { def, command, enable, disable, sync, layoutDef, layoutCommand, _matches: matches, _plan: plan, _score: score };
