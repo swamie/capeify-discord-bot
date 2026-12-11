@@ -104,8 +104,27 @@ function findNames(data) {
   return [...new Set(found)];
 }
 
-/** The product and SKU ids in the reply, eg { productId: '9NXXXXXXXXXX', skuId: '0010' }. */
+/** Splits "9NXCM2N25KB0/0010" into { productId, skuId }. */
+function splitSku(v) {
+  if (typeof v !== 'string') return null;
+  const m = /^([0-9A-Z]{12})(?:\/([0-9A-Z]{4}))?$/i.exec(v.trim());
+  return m ? { productId: m[1].toUpperCase(), skuId: m[2] ? m[2].toUpperCase() : null } : null;
+}
+
+/**
+ * The product and SKU ids in the reply, eg { productId: '9NXCM2N25KB0', skuId: '0010' }.
+ * Microsoft's tokenDescriptions reply looks like:
+ *   { "assetId": "9NXCM2N25KB0/0010", "universalStoreSkuId": "9NXCM2N25KB0/0010", "universalStoreBigIds": [], "tokenState": "Active", ... }
+ */
 function findIds(data) {
+  if (data && typeof data === 'object') {
+    for (const k of ['universalStoreSkuId', 'assetId']) {
+      const ids = splitSku(data[k]);
+      if (ids) return ids;
+    }
+    const big = Array.isArray(data.universalStoreBigIds) ? data.universalStoreBigIds.map(splitSku).find(Boolean) : null;
+    if (big) return big;
+  }
   let found = null;
   const walk = (o, depth) => {
     if (found || !o || typeof o !== 'object' || depth > 6) return;
@@ -135,7 +154,7 @@ async function catalogName(ids) {
     const res = await fetchImpl(`https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=${encodeURIComponent(ids.productId)}&market=${MS.market || 'US'}&languages=${MS.language || 'en-US'}`, { signal: AbortSignal.timeout(15000) });
     if (!res.ok) return null;
     const data = await res.json();
-    const prod = data?.Products?.[0];
+    const prod = data?.Products?.[0] || data?.Product;
     const sku = ids.skuId && prod?.DisplaySkuAvailabilities?.find((d) => d?.Sku?.SkuId === ids.skuId)?.Sku;
     const names = [sku?.LocalizedProperties?.[0]?.SkuTitle, prod?.LocalizedProperties?.[0]?.ProductTitle].filter(Boolean);
     name = names.find((n) => /cape/i.test(n)) || names[0] || null;
@@ -162,7 +181,7 @@ function saveSample(code, data) {
   const masked = JSON.parse(JSON.stringify(data).split(code).join('XXXXX'));
   try {
     fs.writeFileSync(SAMPLE_FILE, JSON.stringify(masked, null, 2), { mode: 0o600 });
-    console.log(`Code checker: saved the first Microsoft response to ${SAMPLE_FILE} (code masked). Item read as: ${findItem(data) ?? 'nothing'}`);
+    console.log(`Code checker: saved the first Microsoft response to ${SAMPLE_FILE} (code masked). Product id: ${findIds(data) ? `${findIds(data).productId}/${findIds(data).skuId || ''}` : 'none'}`);
   } catch {}
 }
 
@@ -297,6 +316,7 @@ module.exports = {
   tokenFile: TOKEN_FILE,
   findItem,
   findIds,
+  splitSku,
   findNames,
   testAll,
   summary,
