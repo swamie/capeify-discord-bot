@@ -96,6 +96,7 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |
 | `/funds pause/resume`, `/funds status` | Staff | Pause every payout, see what's held or frozen |
 | `/stealemoji emoji: name:` | Staff | Copy emojis into the server: paste up to 10, or an emoji ID or image link. Animated works. Shows slots left |
+| `/codes lookup code:`, `/codes forget code:` | Staff | See where a code is (on sale, sold, flagged, who listed it), or clear its record so it can be listed again |
 | `/tokens status` | Admin | Test every Microsoft token, shows working / expired / rate limited (only the last 4 characters) |
 | `/tokens add` | Admin | Private form to paste fresh tokens. Saved to the server, never shown again |
 | `/tokens remove which:expired` | Admin | Remove dead tokens (or one by number, or all) |

@@ -167,6 +167,10 @@ const codes = {
     db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(supplierId, productId).changes,
   forOrder: (orderId) => db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY price_cents, id').all(orderId),
   reveal: (row) => decrypt(row.code_enc),
+  /** The stored row for a code, if it's ever been listed. */
+  find: (code) => db.prepare('SELECT * FROM codes WHERE code_hash = ?').get(hashCode(code)),
+  /** Deletes a code record so it can be listed again. Never touches reserved codes (an open order). */
+  forget: (id) => db.prepare(`DELETE FROM codes WHERE id = ? AND status != 'reserved'`).run(id).changes,
 };
 
 // ---------- orders ----------

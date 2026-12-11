@@ -111,6 +111,12 @@ const defs = [
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
       .addStringOption((o) => o.setName('duration').setDescription('eg 30m, 12h, 3d').setRequired(true))
       .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))),
+  new SlashCommandBuilder().setName('codes').setDescription('Staff: look up or clear a cape code')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addSubcommand((s) => s.setName('lookup').setDescription('Where a code is: on sale, sold, flagged, who listed it')
+      .addStringOption((o) => o.setName('code').setDescription('The cape code').setRequired(true)))
+    .addSubcommand((s) => s.setName('forget').setDescription('Delete a code record so it can be listed again (eg after a test)')
+      .addStringOption((o) => o.setName('code').setDescription('The cape code').setRequired(true))),
   new SlashCommandBuilder().setName('stealemoji').setDescription('Staff: copy emojis into this server')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuildExpressions)
     .addStringOption((o) => o.setName('emoji').setDescription('Paste emojis (up to 10), an emoji ID, or an image link').setRequired(true))
@@ -175,6 +181,31 @@ async function run(interaction) {
   if (name === 'funds') return funds.command(interaction);
   if (name === 'vet') return vet.command(interaction);
   if (name === 'tokens') return tokens.command(interaction);
+  if (name === 'codes') {
+    if (!staff) return interaction.reply(note(t('common.no_permission')));
+    const code = interaction.options.getString('code').trim();
+    const row = codes.find(code);
+    const masked = `…${code.slice(-5)}`;
+    if (!row) return interaction.reply(note(`\`${masked}\` has never been listed.`));
+    const p = products.get(row.product_id);
+    const who = row.supplier_id === 'house' ? 'house stock' : `<@${row.supplier_id}>`;
+    if (interaction.options.getSubcommand() === 'forget') {
+      if (row.status === 'reserved') return interaction.reply(note(`\`${masked}\` is in open order #${row.order_id}. Close or expire that order first.`));
+      codes.forget(row.id);
+      require('./features/shop').refreshShop(interaction.client);
+      await guild.log(interaction.client, new Card().text(`🗑️ <@${interaction.user.id}> cleared code #${row.id} (\`${masked}\`, ${p?.label}, ${row.status}, from ${who}). It can be listed again.`).payload());
+      return interaction.reply(note(`🗑️ Cleared \`${masked}\` (was ${row.status}, ${p?.label}). It can be listed again.`));
+    }
+    const lines = [
+      `**Code:** \`${masked}\` (#${row.id})`,
+      `**Status:** ${row.status}`,
+      `**Listed as:** ${p?.label || 'unknown'} at ${usd(row.price_cents)}`,
+      `**From:** ${who}`,
+      row.order_id ? `**Order:** #${row.order_id}` : null,
+      `**Listed:** <t:${Math.floor(row.created_at / 1000)}:f>`,
+    ].filter(Boolean);
+    return interaction.reply(note(lines.join('\n')));
+  }
   if (name === 'stealemoji') return require('./features/emoji').command(interaction);
   if (name === 'maintenance') return maintenance.command(interaction);
 
