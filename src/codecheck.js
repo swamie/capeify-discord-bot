@@ -10,6 +10,8 @@
 // Either way it expects JSON back:
 //   {"ok": true, "item": "Experience Cape"}   unused code, and what it unlocks
 //   {"ok": false, "reason": "redeemed"}       used, invalid or expired
+// Or Microsoft directly: set codeCheck.microsoft.enabled to true and put your account tokens in
+// data/ms-tokens.txt (or add them with /tokens add). See src/checkers/microsoft.js.
 // "item" is optional. When it's there, the bot makes sure it matches the cape the code is listed as,
 // so nobody can sell an Aurora Cape code as an Experience Cape. Anything else (timeout, error, odd reply)
 // counts as "unknown" and is left to staff.
@@ -18,7 +20,9 @@ const config = require('../config.json');
 const { db, codes, products } = require('./db');
 
 const CC = config.codeCheck || {};
-const enabled = () => Boolean(CC.url || (Array.isArray(CC.command) && CC.command.length));
+const useMicrosoft = () => Boolean(CC.microsoft?.enabled);
+const enabled = () => Boolean(useMicrosoft() || CC.url || (Array.isArray(CC.command) && CC.command.length));
+const microsoft = () => require('./checkers/microsoft');
 
 function parse(body) {
   if (body?.ok === true) return { state: 'ok', item: typeof body.item === 'string' ? body.item : null };
@@ -54,6 +58,7 @@ async function callUrl(code) {
 
 /** Asks the plugged in checker about one code. Returns { state: 'ok'|'bad'|'unknown'|'skipped', item?, reason? }. */
 async function liveCheck(code) {
+  if (useMicrosoft()) return microsoft().check(code);
   if (CC.url) return callUrl(code);
   if (Array.isArray(CC.command) && CC.command.length) return runCommand(code);
   return { state: 'skipped' };
@@ -76,7 +81,7 @@ async function checkOne(code, product) {
   const r = await liveCheck(code);
   if (r.state === 'bad') return { state: 'bad', why: r.reason || 'used or invalid' };
   if (r.state === 'ok' && !itemMatches(product, r.item)) return { state: 'bad', why: `unlocks "${r.item}", not ${product.name}`, item: r.item, wrongItem: true };
-  return { state: r.state, item: r.item };
+  return { state: r.state, item: r.item, reason: r.reason };
 }
 
 function recordOk(row, orderId) {
@@ -107,18 +112,22 @@ async function checkOrder(orderId) {
   return out;
 }
 
-/** Checks codes a supplier is about to list. Returns { good: [code], bad: [{ code, why, wrongItem }], unknown: [code] }. */
+/**
+ * Checks codes a supplier is about to list.
+ * Returns { good: [code], bad: [{ code, why, wrongItem }], unknown: [code], unknownWhy }.
+ * Unknown codes (checker down, no working tokens) are not put on sale. The caller sends them to staff review.
+ */
 async function checkListing(productId, list) {
   const product = products.get(productId);
-  const out = { good: [], bad: [], unknown: [] };
+  const out = { good: [], bad: [], unknown: [], unknownWhy: '' };
   if (!enabled()) return { good: list, bad: [], unknown: [] };
   for (const code of list) {
     const r = await checkOne(code, product);
     if (r.state === 'bad') out.bad.push({ code, why: r.why, wrongItem: r.wrongItem });
-    else if (r.state === 'unknown') out.unknown.push(code);
+    else if (r.state === 'unknown') { out.unknown.push(code); out.unknownWhy ||= r.reason || "the checker didn't answer"; }
     else out.good.push(code);
   }
   return out;
 }
 
-module.exports = { checkOrder, checkListing, liveCheck, itemMatches, enabled };
+module.exports = { checkOrder, checkListing, checkOne, liveCheck, itemMatches, enabled, useMicrosoft };

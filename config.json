@@ -12,7 +12,16 @@
   "codeCheck": {
     "url": "",
     "command": [],
-    "timeoutSeconds": 10
+    "timeoutSeconds": 10,
+    "microsoft": {
+      "enabled": true,
+      "tokenFile": "",
+      "spacingSeconds": 7.5,
+      "market": "US",
+      "language": "en-US",
+      "itemPath": "",
+      "healthCheckHours": 3
+    }
   },
   "payments": {
     "provider": "wallet",

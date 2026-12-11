@@ -144,7 +144,7 @@ async function handle(interaction) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     // Check each code before it goes anywhere: used codes and codes for a different cape are refused.
     const chk = await codecheck.checkListing(pid, raw);
-    const list = [...chk.good, ...chk.unknown];
+    const list = chk.good;
     const p = products.get(pid);
     if (chk.bad.length) {
       const wrong = chk.bad.filter((b) => b.wrongItem);
@@ -152,10 +152,13 @@ async function handle(interaction) {
     }
     const { added, skipped } = list.length ? codes.add(pid, owner, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
     await vet.afterAdd(interaction.client, g, added);
+    // Codes the checker couldn't check are never put on sale. They wait in their own staff review.
+    const held = chk.unknown.length ? await vet.holdUnchecked(interaction.client, owner, pid, cents, chk.unknown, chk.unknownWhy) : 0;
     refreshShop(interaction.client);
     const skippedTxt = skipped ? t('supply.skipped', { count: skipped }) : '';
     const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: chk.bad.map((b) => `- ${b.why}`).join('\n') })}` : '';
-    return interaction.editReply(asEdit(note(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt)));
+    const heldTxt = held ? `\n${t('supply.check_held', { count: held })}` : '';
+    return interaction.editReply(asEdit(note(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt + heldTxt)));
   }
   if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {
     if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));

@@ -42,6 +42,17 @@ client.once(Events.ClientReady, async (c) => {
       .catch((e) => console.warn('Could not check NOWPayments coins:', e.message));
   }
 
+  const codecheck = require('./codecheck');
+  if (codecheck.useMicrosoft()) {
+    const ms = require('./checkers/microsoft');
+    const n = ms.tokenCount();
+    console.log(`Code checker: Microsoft, ${n} token(s) in ${ms.tokenFile}`);
+    if (!n) console.warn('Code checker: no Microsoft tokens yet. Add them with /tokens add. Until then new listings go to staff review and paid orders wait for staff.');
+    const tokens = require('./features/tokens');
+    tokens.wireAlerts(client, guild.log);
+    tokens.startHealthChecks();
+  }
+
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
@@ -65,6 +76,7 @@ const ROUTES = [
   ['funds:', require('./features/funds').handle],
   ['rep:', require('./features/trust').handle],
   ['vet:', require('./features/trust').handle],
+  ['tokens:', require('./features/tokens').handle],
 ];
 
 client.on(Events.InteractionCreate, async (interaction) => {

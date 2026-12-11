@@ -13,23 +13,23 @@ const {
 } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit } = require('../ui');
-const { db, trust, suppliers, orders, products, funds } = require('../db');
+const { db, trust, suppliers, orders, products, funds, codes } = require('../db');
 const guild = require('../guild');
 
 const TR = config.trust || {};
 
 // ---------- listing review ----------
 /** Staff log card for a listing waiting on review. */
-function reviewCard(r, added) {
+function reviewCard(r, added, extra = '') {
   const s = suppliers.get(r.supplier_id);
   const p = products.get(r.product_id);
   const lowest = db.prepare(`SELECT MIN(price_cents) m FROM codes WHERE product_id = ? AND status = 'available'`).get(r.product_id).m;
   return new Card().text(`### 📝 Listing review #${r.id}`)
     .text([
-      `<@${r.supplier_id}> wants to list **${added}x ${p?.name}** at **${usd(r.price_cents)}** each.`,
-      `Supplier: ${s?.strikes || 0} strikes · ${trust.cleanSales(r.supplier_id)} clean sales · not trusted yet`,
+      `${r.supplier_id === 'house' ? 'Staff' : `<@${r.supplier_id}>`} wants to list **${added}x ${p?.name}** at **${usd(r.price_cents)}** each.`,
+      r.supplier_id === 'house' ? 'House stock' : `Supplier: ${s?.strikes || 0} strikes · ${trust.cleanSales(r.supplier_id)} clean sales · ${trust.isTrusted(r.supplier_id) ? 'trusted' : 'not trusted yet'}`,
       `Cheapest ${p?.name} on the shelf now: ${lowest ? usd(lowest) : 'none'}`,
-      '-# A price far below the rest is a red flag. Approving puts the codes on sale. Their money is held for ' + `${trust.holdHours(r.supplier_id)} hours after each sale.`,
+      extra || ('-# A price far below the rest is a red flag. Approving puts the codes on sale. Their money is held for ' + `${trust.holdHours(r.supplier_id)} hours after each sale.`),
     ].join('\n'))
     .row(button(`vet:ok:${r.id}`, 'Approve listing', ButtonStyle.Success), button(`vet:no:${r.id}`, 'Reject listing', ButtonStyle.Danger))
     .payload();
@@ -53,6 +53,20 @@ async function afterAdd(client, g, added) {
   if (!added) return trust.dropReview(g.reviewId);
   trust.setReviewCount(g.reviewId, added);
   await guild.log(client, reviewCard(trust.review(g.reviewId), added));
+}
+
+/**
+ * Codes the checker couldn't check (no working tokens, checker down) go into their own review,
+ * so they never go on sale unchecked. Returns how many were held.
+ */
+async function holdUnchecked(client, supplierId, productId, priceCents, list, why) {
+  const rid = trust.openReview(supplierId, productId, priceCents);
+  const { added } = codes.add(productId, supplierId, priceCents, list, 'review', rid);
+  if (!added) { trust.dropReview(rid); return 0; }
+  trust.setReviewCount(rid, added);
+  const extra = `⚠️ **Not checked:** ${why}. Fix the checker (\`/tokens status\`), then approve. Approved codes are still checked again when someone orders them and before delivery.`;
+  await guild.log(client, reviewCard(trust.review(rid), added, extra));
+  return added;
 }
 
 // ---------- strikes ----------
@@ -263,8 +277,8 @@ async function handle(interaction) {
     const u = await interaction.client.users.fetch(r.supplier_id).catch(() => null);
     if (u) await u.send(asEdit(note(t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.name, price: usd(r.price_cents) })))).catch(() => {});
     require('./shop').refreshShop(interaction.client);
-    return interaction.update(asEdit(new Card().text(`${action === 'ok' ? '✅ Approved' : '❌ Rejected'} listing #${r.id}: ${r.count}x ${p?.name} at ${usd(r.price_cents)} from <@${r.supplier_id}> · by <@${interaction.user.id}>`).payload()));
+    return interaction.update(asEdit(new Card().text(`${action === 'ok' ? '✅ Approved' : '❌ Rejected'} listing #${r.id}: ${r.count}x ${p?.name} at ${usd(r.price_cents)} from ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>`} · by <@${interaction.user.id}>`).payload()));
   }
 }
 
-module.exports = { gate, afterAdd, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };
+module.exports = { gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };

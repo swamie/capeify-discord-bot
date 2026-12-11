@@ -436,6 +436,9 @@ Pulled {count} of your {product} codes from the shop.
 ## supply.payout_sent
 Payout request for **{amount}** in {coin} sent. Staff will pay it shortly.
 
+## supply.check_held
+**{count}** code(s) couldn't be checked right now, so staff will look at them before they go on sale.
+
 ## supply.check_failed
 **{count}** code(s) didn't pass the check and weren't listed:
 {list}

@@ -11,6 +11,7 @@ const tiers = require('./features/tiers');
 const panels = require('./features/panels');
 const funds = require('./features/funds');
 const vet = require('./features/trust');
+const tokens = require('./features/tokens');
 
 const PANELS = {
   welcome: panels.welcomePanel,
@@ -107,6 +108,16 @@ const defs = [
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
       .addStringOption((o) => o.setName('duration').setDescription('eg 30m, 12h, 3d').setRequired(true))
       .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))),
+  new SlashCommandBuilder().setName('tokens').setDescription('Admin: Microsoft tokens for the code checker').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommand((s) => s.setName('status').setDescription('Test every token and show which still work'))
+    .addSubcommand((s) => s.setName('add').setDescription('Add fresh tokens (opens a private form)'))
+    .addSubcommand((s) => s.setName('remove').setDescription('Remove tokens')
+      .addStringOption((o) => o.setName('which').setDescription('Which ones').setRequired(true)
+        .addChoices({ name: 'Expired ones', value: 'expired' }, { name: 'One by number', value: 'number' }, { name: 'All of them', value: 'all' }))
+      .addIntegerOption((o) => o.setName('number').setDescription('Token number from /tokens status').setMinValue(1)))
+    .addSubcommand((s) => s.setName('test').setDescription('Check one code without redeeming it')
+      .addStringOption((o) => o.setName('code').setDescription('The cape code').setRequired(true))
+      .addStringOption((o) => o.setName('cape').setDescription('Cape it should be (optional)').setAutocomplete(true))),
 ];
 
 async function run(interaction) {
@@ -147,6 +158,7 @@ async function run(interaction) {
   if (name === 'supply') return suppliers.command(interaction);
   if (name === 'funds') return funds.command(interaction);
   if (name === 'vet') return vet.command(interaction);
+  if (name === 'tokens') return tokens.command(interaction);
 
   if (name === 'product') {
     if (!staff) return interaction.reply(note(t('common.no_permission')));
