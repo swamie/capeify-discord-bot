@@ -67,6 +67,8 @@ const defs = [
     .addSubcommand((s) => s.setName('add').setDescription('Add a cape type')
       .addStringOption((o) => o.setName('name').setDescription('Name, eg Migrator cape').setRequired(true))
       .addStringOption((o) => o.setName('emoji').setDescription('Emoji')))
+    .addSubcommand((s) => s.setName('remove').setDescription('Remove a cape from the shop and give its codes back to suppliers')
+      .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true)))
     .addSubcommand((s) => s.setName('hide').setDescription('Hide a cape type')
       .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true)))
     .addSubcommand((s) => s.setName('stock').setDescription('Stock overview'))
@@ -78,7 +80,10 @@ const defs = [
     .addSubcommand((s) => s.setName('deliver').setDescription('Mark paid and deliver now').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
     .addSubcommand((s) => s.setName('replace').setDescription('Swap a bad code for a fresh one')
       .addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true))
-      .addIntegerOption((o) => o.setName('code').setDescription('Which code on the order (1, 2, ...)').setRequired(true))),
+      .addIntegerOption((o) => o.setName('code').setDescription('Which code on the order (1, 2, ...)').setRequired(true)))
+    .addSubcommand((s) => s.setName('cancel').setDescription('Cancel an unpaid order and put its codes back on sale')
+      .addIntegerOption((o) => o.setName('id').setDescription('Order number'))
+      .addUserOption((o) => o.setName('buyer').setDescription('Or: cancel this buyer\'s open order'))),
   new SlashCommandBuilder().setName('funds').setDescription('Staff: freeze or pause supplier money').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('hold').setDescription("Freeze one order's supplier money (deal gone wrong)")
       .addIntegerOption((o) => o.setName('order').setDescription('Order number').setRequired(true))
@@ -213,13 +218,32 @@ async function run(interaction) {
     if (!staff) return interaction.reply(note(t('common.no_permission')));
     const sub = interaction.options.getSubcommand();
     if (sub === 'add') {
-      try {
-        products.add(interaction.options.getString('name'), interaction.options.getString('emoji'), '');
-      } catch {
-        return interaction.reply(note('A cape with that name already exists.'));
-      }
+      const newName = interaction.options.getString('name').trim();
+      const same = db.prepare('SELECT * FROM products WHERE name = ? COLLATE NOCASE').get(newName);
+      if (same?.active) return interaction.reply(note(`**${same.name}** is already in the shop.`));
+      if (same) products.setActive(same.id, true); // removed or hidden before: bring it back
+      else products.add(newName, interaction.options.getString('emoji'), '');
       shop.refreshShop(interaction.client);
-      return interaction.reply(note('Cape added.'));
+      return interaction.reply(note(same ? `**${same.name}** is back in the shop.` : `Added **${newName}** to the shop.`));
+    }
+    if (sub === 'remove') {
+      const pid = Number(interaction.options.getString('cape'));
+      const p = products.get(pid);
+      if (!p) return interaction.reply(note('No cape with that name.'));
+      const busy = db.prepare(`SELECT COUNT(DISTINCT order_id) n FROM codes WHERE product_id = ? AND status = 'reserved'`).get(pid).n;
+      if (busy) return interaction.reply(note(`Can't remove **${p.label}** yet: it's in ${busy} open order(s). Wait for them to finish, or cancel them with \`/order cancel\`.`));
+      const pulled = db.prepare(`SELECT supplier_id, COUNT(*) n FROM codes WHERE product_id = ? AND status IN ('available', 'review') GROUP BY supplier_id`).all(pid);
+      db.prepare(`UPDATE codes SET status = 'removed' WHERE product_id = ? AND status IN ('available', 'review')`).run(pid);
+      db.prepare(`UPDATE reviews SET status = 'rejected' WHERE product_id = ? AND status = 'open'`).run(pid);
+      products.setActive(pid, false);
+      shop.refreshShop(interaction.client);
+      const total = pulled.reduce((a, r) => a + r.n, 0);
+      for (const r of pulled.filter((x) => x.supplier_id !== 'house')) {
+        const u = await interaction.client.users.fetch(r.supplier_id).catch(() => null);
+        if (u) await u.send(asEdit(note(t('supply.cape_removed_dm', { count: r.n, product: p.name })))).catch(() => {});
+      }
+      await guild.log(interaction.client, new Card().text(`🗑️ <@${interaction.user.id}> removed **${p.label}** from the shop. ${total} unsold code(s) went back to their suppliers.`).payload());
+      return interaction.reply(note(`🗑️ Removed **${p.label}** from the shop. ${total ? `${total} unsold code(s) went back to their suppliers (they can list them again if you bring the cape back with \`/product add\`).` : 'It had no unsold codes.'}`));
     }
     if (sub === 'hide') {
       products.setActive(Number(interaction.options.getString('cape')), false);
@@ -248,9 +272,28 @@ async function run(interaction) {
   if (name === 'order') {
     if (!staff) return interaction.reply(note(t('common.no_permission')));
     const sub = interaction.options.getSubcommand();
-    const id = interaction.options.getInteger('id');
+    let id = interaction.options.getInteger('id');
+    if (sub === 'cancel' && !id) {
+      const buyer = interaction.options.getUser('buyer');
+      if (!buyer) return interaction.reply(note('Give an order number or a buyer.'));
+      const open = orders.openFor(buyer.id);
+      if (!open) return interaction.reply(note(`<@${buyer.id}> has no open order.`));
+      id = open.id;
+    }
     const o = orders.get(id);
     if (!o) return interaction.reply(note('No order with that number.'));
+    if (sub === 'cancel') {
+      if (o.status !== 'pending') return interaction.reply(note(`Order #${o.id} is ${o.status}, only unpaid open orders can be cancelled.`));
+      orders.release(o.id, 'cancelled');
+      shop.refreshShop(interaction.client);
+      const ch = o.channel_id && (await interaction.client.channels.fetch(o.channel_id).catch(() => null));
+      if (ch && o.message_id) {
+        const msg = await ch.messages.fetch(o.message_id).catch(() => null);
+        if (msg) await msg.edit({ ...asEdit(shop.orderCard(orders.get(o.id), 'order.status_cancelled').payload()), attachments: [] }).catch(() => {});
+      }
+      await guild.log(interaction.client, new Card().text(`🚫 <@${interaction.user.id}> cancelled order #${o.id} for <@${o.user_id}>. Its codes are back on sale.`).payload());
+      return interaction.reply(note(`🚫 Cancelled order #${o.id}. Its codes are back on sale and <@${o.user_id}> can open a new one.`));
+    }
     if (sub === 'info') {
       const cs = codes.forOrder(id);
       return interaction.reply(note([

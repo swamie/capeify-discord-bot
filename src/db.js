@@ -177,6 +177,8 @@ const codes = {
 const orders = {
   get: (id) => db.prepare('SELECT * FROM orders WHERE id = ?').get(id),
   byChannel: (channelId) => db.prepare('SELECT * FROM orders WHERE channel_id = ?').get(channelId),
+  /** Pending orders that never got a ticket channel, created before `before`. */
+  halfOpened: (before) => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND channel_id IS NULL AND created_at < ?`).all(before),
   openFor: (userId) => db.prepare(`SELECT * FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId),
   update: (id, fields) => {
     const keys = Object.keys(fields);

@@ -58,6 +58,8 @@ client.once(Events.ClientReady, async (c) => {
     tokens.startHealthChecks();
   }
 
+  shop.clearHalfOpened(client);
+
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
