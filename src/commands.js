@@ -140,6 +140,7 @@ const defs = [
       .addStringOption((o) => o.setName('code').setDescription('A code you know the cape of').setRequired(true))
       .addStringOption((o) => o.setName('cape').setDescription('Which cape it is').setRequired(true).setAutocomplete(true))),
   maintenance.def,
+  maintenance.layoutDef,
 ];
 
 async function run(interaction) {
@@ -213,6 +214,7 @@ async function run(interaction) {
   }
   if (name === 'stealemoji') return require('./features/emoji').command(interaction);
   if (name === 'maintenance') return maintenance.command(interaction);
+  if (name === 'layout') return maintenance.layoutCommand(interaction);
 
   if (name === 'product') {
     if (!staff) return interaction.reply(note(t('common.no_permission')));

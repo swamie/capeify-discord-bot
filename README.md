@@ -104,6 +104,7 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 | `/tokens learn code: cape:` | Admin | Teach the checker which cape a code's product id is |
 | `/supply add/list/balance/price/remove/payout` | Suppliers | Manage listings and cash out |
 | `/maintenance on/off/status` | Admin | Hide the old server behind one maintenance channel, then build the new layout. See below |
+| `/layout sync` | Admin | Tidy the live server to match `layout.json`: moves channels into their categories, fixes bot/@everyone/staff permissions, creates missing ones, posts missing panels. Deletes and renames nothing |
 
 ## Maintenance mode
 
@@ -111,6 +112,7 @@ For turning an existing server into Capeify without deleting anything.
 
 - `/maintenance on`: asks to confirm, then moves every channel into a hidden **archive** category (admins only, `archive-2` and up past 50 channels) and shows members one read-only **#maintenance** channel. Each channel's old category and permissions are saved in the database.
 - `/maintenance off staff_role:@Staff`: builds the channels in `layout.json`, posts every panel (welcome last), saves the `/setup` values, deletes #maintenance and drops the archive to the bottom. If anything fails it stays in maintenance and lists what broke. Run it again and it picks up where it stopped.
+- `/layout sync` (no maintenance needed): finds each layout channel by name (decorations like `📜・rules` count, `old-rules` does not), moves it into the right category, sets only the bot, @everyone and staff overwrites, and creates anything missing. Channels not in `layout.json` are listed and left alone. Needs the staff role set in `/setup channels`.
 - Edit `layout.json` first to rename channels. Give the bot Administrator while you run this. Open tickets get archived too, so finish live orders first.
 
 ## Payments
