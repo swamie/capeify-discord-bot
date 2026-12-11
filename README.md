@@ -127,6 +127,7 @@ For turning an existing server into Capeify without deleting anything.
   - Prices come from CoinGecko (USDT/USDC/DAI count as $1). Optional `COINGECKO_API_KEY`.
   - Wrong amount or wrong coin: no automatic match. The buyer hits **Get staff** and staff use `/order deliver` once they've checked the wallet. Refunds are sent by hand from your wallet.
   - On start the bot lists any coin it can't take yet because something is missing in `.env`. Drop a coin from `config.json` > `coins` if you don't want it.
+- Buyers pick 1 to `maxQuantity` codes from the dropdown, or **Custom amount** to type any number up to `maxCustomQuantity` (config.json, default 25, capped at stock). Every code is checked before payment, so big orders take longer to open.
 - Unpaid orders expire after `reserveMinutes` and the codes go straight back into the supplier's stock.
 - Supplier payouts are never automatic: `/supply payout` creates a request in the staff log and nothing is paid until staff press **Paid** (after sending it from the wallet).
 - `"nowpayments"`: hosted gateway, about 0.5% per payment. Needs `NOWPAYMENTS_API_KEY`. On start the bot checks the coin codes in `config.json` against NOWPayments and warns about any it doesn't recognise. Set `nowpaymentsSandbox: true` to test with fake money.

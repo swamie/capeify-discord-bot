@@ -48,23 +48,43 @@ function refreshShop(client) {
 }
 
 // ---------- choose coin + quantity (ephemeral) ----------
+const maxCustom = () => Math.max(SHOP.maxCustomQuantity || 25, SHOP.maxQuantity);
+
 function chooser(userId, pid) {
   const p = products.get(pid);
   const st = picks.get(userId) || {};
-  const cheapest = products.cheapest(pid, SHOP.maxQuantity);
-  if (!p || !cheapest.length) return note(t('shop.out_of_stock'));
-  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usd(cheapest[0].price_cents) }));
+  const avail = products.cheapest(pid, maxCustom());
+  if (!p || !avail.length) return note(t('shop.out_of_stock'));
+  if (st.qty > avail.length) st.qty = undefined; // stock dropped below the custom amount
+  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usd(avail[0].price_cents) }));
   const coinMenu = new StringSelectMenuBuilder().setCustomId(`shop:coin:${pid}`).setPlaceholder(t('shop.coin_placeholder'))
     .addOptions(config.coins.map((c) => ({ label: `${c.label} · ${c.name}`, value: c.id, default: st.coin === c.id })));
-  let running = 0;
-  const qtyOpts = cheapest.map((c, i) => {
-    running += c.price_cents;
-    return { label: t('shop.qty_option', { qty: i + 1, total: usd(running) }).slice(0, 100), value: String(i + 1), default: st.qty === i + 1 };
-  });
+  const totalFor = (n) => avail.slice(0, n).reduce((sum, c) => sum + c.price_cents, 0);
+  const preset = Math.min(SHOP.maxQuantity, avail.length);
+  const qtyOpts = [];
+  for (let i = 1; i <= preset; i++) {
+    qtyOpts.push({ label: t('shop.qty_option', { qty: i, total: usd(totalFor(i)) }).slice(0, 100), value: String(i), default: st.qty === i && !st.custom });
+  }
+  // A typed amount above the presets shows as its own picked option, so "Custom amount" can be picked again to change it.
+  if (st.custom && st.qty > preset) {
+    qtyOpts.push({ label: t('shop.qty_custom_chosen', { qty: st.qty, total: usd(totalFor(st.qty)) }).slice(0, 100), value: String(st.qty), default: true });
+  }
+  if (avail.length > preset) {
+    qtyOpts.push({ label: t('shop.qty_custom').slice(0, 100), description: t('shop.qty_custom_desc', { max: avail.length }).slice(0, 100), value: 'custom', emoji: '✏️' });
+  }
   const qtyMenu = new StringSelectMenuBuilder().setCustomId(`shop:qty:${pid}`).setPlaceholder(t('shop.qty_placeholder')).addOptions(qtyOpts);
   const go = button(`shop:go:${pid}`, t('shop.confirm_button'), ButtonStyle.Success).setDisabled(!(st.coin && st.qty));
   card.row(coinMenu).row(qtyMenu).row(go);
   return card.payload({ ephemeral: true });
+}
+
+function qtyModal(pid, max) {
+  return new ModalBuilder().setCustomId(`shop:qtymodal:${pid}`).setTitle(t('shop.qty_modal_title').slice(0, 45)).addLabelComponents(
+    new LabelBuilder().setLabel(t('shop.qty_modal_label').slice(0, 45)).setTextInputComponent(
+      new TextInputBuilder().setCustomId('qty').setStyle(TextInputStyle.Short).setMinLength(1).setMaxLength(4)
+        .setPlaceholder(t('shop.qty_modal_placeholder', { max }).slice(0, 100)).setRequired(true),
+    ),
+  );
 }
 
 // ---------- order card ----------
@@ -144,7 +164,7 @@ function clearHalfOpened(client) {
 
 async function openOrder(interaction, pid) {
   const st = picks.get(interaction.user.id);
-  if (!st?.coin || !st?.qty) return interaction.reply(note(t('common.error')));
+  if (!st?.coin || !st?.qty || st.qty > maxCustom()) return interaction.reply(note(t('common.error')));
   if (!guild.ready()) return interaction.reply(note(t('common.not_setup')));
   const open = await liveOpenOrder(interaction.client, interaction.user.id);
   if (open?.setup) return interaction.reply(note(t('shop.order_setting_up')));
@@ -433,10 +453,31 @@ async function handle(interaction) {
   if (id.startsWith('shop:coin:') || id.startsWith('shop:qty:')) {
     const pid = Number(id.split(':')[2]);
     const st = picks.get(uid)?.pid === pid ? picks.get(uid) : { pid };
-    if (id.startsWith('shop:coin:')) st.coin = interaction.values[0];
-    else st.qty = Number(interaction.values[0]);
     picks.set(uid, st);
+    if (id.startsWith('shop:coin:')) st.coin = interaction.values[0];
+    else if (interaction.values[0] === 'custom') {
+      const max = products.cheapest(pid, maxCustom()).length;
+      if (!max) return interaction.update(asEdit(note(t('shop.out_of_stock'))));
+      return interaction.showModal(qtyModal(pid, max));
+    } else {
+      st.qty = Number(interaction.values[0]);
+      st.custom = st.qty > SHOP.maxQuantity;
+    }
     return interaction.update(asEdit(chooser(uid, pid)));
+  }
+  if (id.startsWith('shop:qtymodal:')) {
+    const pid = Number(id.split(':')[2]);
+    const max = products.cheapest(pid, maxCustom()).length;
+    const raw = interaction.fields.getTextInputValue('qty').trim();
+    const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (!max) return interaction.reply(note(t('shop.out_of_stock')));
+    if (!(n >= 1 && n <= max)) return interaction.reply(note(t('shop.qty_bad', { max })));
+    const st = picks.get(uid)?.pid === pid ? picks.get(uid) : { pid };
+    st.qty = n;
+    st.custom = n > SHOP.maxQuantity;
+    picks.set(uid, st);
+    if (interaction.isFromMessage?.()) return interaction.update(asEdit(chooser(uid, pid)));
+    return interaction.reply(chooser(uid, pid));
   }
   if (id.startsWith('shop:go:')) return openOrder(interaction, Number(id.split(':')[2]));
 
