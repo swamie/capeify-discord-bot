@@ -254,6 +254,150 @@ async function disable(guild, { staffRole, supplierRole } = {}, progress = async
   return { panels: panelChannels.length, failed, done: true, built: Object.keys(built).filter((k) => !k.startsWith('post:')).length };
 }
 
+// ---------- sync: tidy an existing server to match layout.json ----------
+// Finds each layout channel by name (emoji or prefixes like "📜・rules" are fine), moves it into its category,
+// puts categories and channels in layout order, and fixes the permissions the bot manages (@everyone, staff role,
+// the bot). Other role overwrites are left alone. Missing channels and categories are created and missing panels
+// posted. Nothing is deleted or renamed. Channels that aren't in layout.json are listed, not touched.
+const key = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// Exact name, or the same name with a decorative prefix like "📜・" or "┃".
+// Words before the name ("old-rules", "staff-chat") do not count.
+const matches = (have, want) => {
+  const b = key(want);
+  if (!b) return false;
+  if (key(have) === b) return true;
+  const raw = String(have || '').toLowerCase();
+  const m = raw.match(/[a-z0-9][a-z0-9-_]*$/);
+  return Boolean(m) && !/[a-z0-9]/.test(raw.slice(0, m.index)) && key(m[0]) === b;
+};
+const bits = (list) => Object.fromEntries(list.map((f) => [Object.keys(P).find((k) => P[k] === f), true]));
+const nulls = (list) => Object.fromEntries(list.map((f) => [Object.keys(P).find((k) => P[k] === f), null]));
+
+/** Sets only the overwrites the bot manages on a channel or category. */
+async function applyManaged(guild, target, cat, ch, staff) {
+  const everyone = guild.roles.everyone.id;
+  await target.permissionOverwrites.edit(guild.client.user.id, bits(botAllow), { reason: REASON });
+  if (cat.private) {
+    await target.permissionOverwrites.edit(everyone, { ViewChannel: false }, { reason: REASON });
+    if (staff) await target.permissionOverwrites.edit(staff, bits([P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks]), { reason: REASON });
+    return;
+  }
+  if (!ch) {
+    // public category: clear anything that hides it from members
+    await target.permissionOverwrites.edit(everyone, { ViewChannel: null }, { reason: REASON });
+    return;
+  }
+  if (ch.chat) {
+    // members can talk here: undo any read-only deny the bot set before
+    await target.permissionOverwrites.edit(everyone, { ViewChannel: null, ...nulls(noTalk) }, { reason: REASON });
+  } else {
+    await target.permissionOverwrites.edit(everyone, { ViewChannel: true, ReadMessageHistory: true, ...Object.fromEntries(Object.keys(bits(noTalk)).map((k) => [k, false])) }, { reason: REASON });
+    if (staff) await target.permissionOverwrites.edit(staff, { SendMessages: true }, { reason: REASON });
+  }
+}
+
+async function sync(guild, { postPanels = true } = {}, progress = async () => {}) {
+  const { PANELS } = require('../commands');
+  await guild.channels.fetch();
+  const staff = guildCfg.get('staffRole');
+  const archives = new Set(S.json('archives', []));
+  const all = () => [...guild.channels.cache.values()].filter((c) => !c.isThread?.() && !archives.has(c.id) && !archives.has(c.parentId) && c.id !== S.get('channel'));
+  const used = new Set();
+  const find = (want, type) => {
+    const list = all().filter((c) => !used.has(c.id) && (type === 'cat' ? c.type === ChannelType.GuildCategory : c.type !== ChannelType.GuildCategory));
+    const hit = list.find((c) => key(c.name) === key(want)) || list.find((c) => matches(c.name, want));
+    if (hit) used.add(hit.id);
+    return hit;
+  };
+  const r = { moved: 0, created: 0, fixed: 0, panels: 0, failed: [], extra: [] };
+  const panelChannels = [];
+  let catPos = 0;
+  let n = 0;
+  for (const cat of LAYOUT.categories) {
+    let parent = find(cat.name, 'cat');
+    try {
+      if (!parent) {
+        parent = await guild.channels.create({ name: cat.name, type: ChannelType.GuildCategory, permissionOverwrites: categoryOverwrites(guild, cat, staff), reason: REASON });
+        used.add(parent.id);
+        r.created++;
+      } else {
+        await applyManaged(guild, parent, cat, null, staff);
+      }
+      await parent.setPosition(catPos++, { reason: REASON }).catch(() => {});
+      if (cat.setup) guildCfg.set(cat.setup, parent.id);
+    } catch (e) {
+      r.failed.push(`category ${cat.name}: ${e.message}`);
+      continue;
+    }
+    let pos = 0;
+    for (const c of cat.channels) {
+      try {
+        let ch = find(c.name, 'ch');
+        if (!ch) {
+          ch = await guild.channels.create({ name: c.name, type: c.voice ? ChannelType.GuildVoice : ChannelType.GuildText, parent: parent.id, permissionOverwrites: channelOverwrites(guild, cat, c, staff), reason: REASON });
+          used.add(ch.id);
+          r.created++;
+        } else {
+          if (ch.parentId !== parent.id) {
+            await ch.setParent(parent.id, { lockPermissions: false, reason: REASON });
+            r.moved++;
+          }
+          await applyManaged(guild, ch, cat, c, staff);
+          r.fixed++;
+        }
+        await ch.setPosition(pos++, { reason: REASON }).catch(() => {});
+        if (c.setup) guildCfg.set(c.setup, ch.id);
+        if (c.link) setting.set(`panelch.${c.link}`, ch.id);
+        if (c.panel) panelChannels.push([c.panel, ch]);
+      } catch (e) {
+        r.failed.push(`#${c.name}: ${e.message}`);
+      }
+      await progress(`Sorting channels (${++n})`);
+    }
+  }
+  for (const [k, ch] of panelChannels) setting.set(`panelch.${k}`, ch.id);
+  if (postPanels) {
+    panelChannels.sort(([a], [b]) => (a === 'welcome') - (b === 'welcome'));
+    for (const [k, ch] of panelChannels) {
+      if (!PANELS[k] || !ch.isTextBased?.()) continue;
+      const recent = await ch.messages.fetch({ limit: 30 }).catch(() => null);
+      if (recent?.some((m) => m.author.id === guild.client.user.id)) continue; // already has a bot panel
+      try {
+        const card = PANELS[k]();
+        const msg = await ch.send(card.payload());
+        for (const extra of card.followUps || []) await ch.send(extra.payload());
+        if (k === 'shop') setting.set('panel.shop', `${ch.id}:${msg.id}`);
+        r.panels++;
+      } catch (e) {
+        r.failed.push(`panel ${k}: ${e.message}`);
+      }
+    }
+  }
+  // Anything left that isn't a layout channel, an archive or a ticket
+  const tickets = guildCfg.get('tickets');
+  r.extra = all().filter((c) => !used.has(c.id) && c.parentId !== tickets && c.type !== ChannelType.GuildCategory).map((c) => `#${c.name}`);
+  return r;
+}
+
+const layoutDef = new SlashCommandBuilder().setName('layout').setDescription('Admin: tidy the server to match layout.json')
+  .setDefaultMemberPermissions(P.Administrator)
+  .addSubcommand((s) => s.setName('sync').setDescription('Put every channel in its category with the right permissions. Deletes nothing')
+    .addBooleanOption((o) => o.setName('post_panels').setDescription('Post panels in channels that have none (default yes)')));
+
+async function layoutCommand(interaction) {
+  const g = interaction.guild;
+  if (!interaction.member?.permissions?.has(P.Administrator)) return interaction.reply(note('Only admins can use this.'));
+  const missing = missingBotPerms(g);
+  if (missing.length) return interaction.reply(note(`The bot needs **${missing.join('** and **')}** first. Giving its role Administrator is simplest for this.`));
+  if (!guildCfg.get('staffRole')) return interaction.reply(note('Set the staff role first with `/setup channels`, so private channels let staff in.'));
+  if ((S.get('state') || 'off') === 'on') return interaction.reply(note('Maintenance mode is on. Use `/maintenance off` instead, it builds the layout.'));
+  await interaction.deferReply({ flags: 64 });
+  const show = (s) => interaction.editReply(asEdit(new Card().text(s).payload())).catch(() => {});
+  const r = await sync(g, { postPanels: interaction.options.getBoolean('post_panels') ?? true }, show);
+  const extra = r.extra.length ? `\n\n**Not in layout.json (left as they are):** ${r.extra.slice(0, 25).join(', ')}${r.extra.length > 25 ? ` and ${r.extra.length - 25} more` : ''}` : '';
+  return show(`### Layout synced\nMoved **${r.moved}** channels into their categories, fixed permissions on **${r.fixed}**, created **${r.created}** missing, posted **${r.panels}** missing panels. Nothing was deleted or renamed.${extra}${failList(r.failed)}`);
+}
+
 // ---------- command ----------
 const failList = (f) => (f.length ? `\n\n**Could not do ${f.length}:**\n${f.slice(0, 15).map((x) => `- ${x}`).join('\n')}${f.length > 15 ? `\n- and ${f.length - 15} more` : ''}` : '');
 
@@ -317,4 +461,4 @@ async function command(interaction) {
   }
 }
 
-module.exports = { def, command, enable, disable };
+module.exports = { def, command, enable, disable, sync, layoutDef, layoutCommand, _matches: matches };
