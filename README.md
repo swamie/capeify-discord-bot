@@ -85,6 +85,23 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 - If a buyer hits **Get staff** on a delivered order, the supplier's money for that order is frozen automatically. Staff get Release/Freeze buttons in the staff log.
 - Tier roles update by themselves after every order based on total spend (`config.json` > `tiers`, add the role IDs).
 
+## Website store
+
+A buy-only shop for capeify.com, built into the bot. Same process, same database, same stock.
+
+| | |
+|---|---|
+| Prices | Always the cheapest code on the shelf, same as the Discord panel. Live, refreshes every 20s. |
+| Double sales | Impossible. Website and Discord both reserve through one SQLite transaction, and database triggers refuse to reserve or sell a code another order holds. Tested with two processes racing for the same codes (`npm test`). |
+| Buyers | No account. Each order gets a private link (`/order#...`). Codes only ever show on that page. Only a hash of the link is stored. |
+| Payments | Same wallet watcher, QR, 30 min timer that stops once a payment is seen, codes checked before payment and before delivery. |
+| Staff | Website orders show in the staff log as "Website order #N". `/order info`, `/order cancel`, `/order deliver`, `/order replace` all work on them. |
+| Copy | `web.*` keys in content.md. `/reload` updates the site too. |
+
+Turn it on: set `STORE_PORT=8080` and `STORE_TRUST_PROXY=1` in `.env`, restart the bot, then point nginx or Caddy at `127.0.0.1:8080` (see DEPLOY-STORE.md).
+
+Look at it locally with fake stock: `npm run store:preview`, then open http://127.0.0.1:8090.
+
 ## Commands
 
 | Command | Who | What |

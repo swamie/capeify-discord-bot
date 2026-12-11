@@ -1,0 +1,352 @@
+// Website store: a buy-only shop on the same server and database as the bot.
+//
+// Why it can never double sell: the website calls the exact same orders.reserve() the Discord shop uses. That is one
+// SQLite transaction that picks the cheapest codes and marks them reserved, and database triggers (src/db.js) refuse
+// to reserve or sell a code another order already holds. Prices come from the same shelf, so the website always shows
+// the same lowest price as Discord.
+//
+// Buyers don't log in. Each order gets a long random private link (/order#<token>). The token sits after the #, so it
+// never reaches the server's logs or any proxy; the page sends it in a header. Only a hash of it is stored, so nobody
+// reading the database or the staff log can open the page. Codes only ever show on that page.
+//
+// Plain node:http, no framework. Only listens on localhost by default: put nginx or Caddy in front for HTTPS.
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const QRCode = require('qrcode');
+const config = require('../../config.json');
+const content = require('../content');
+const { products, orders, codes, db } = require('../db');
+
+const S = { port: 8080, host: '127.0.0.1', maxOpenPerIp: 2, maxOpenOrders: 60, checkoutPerTenMinutes: 6, ...(config.store || {}) };
+const SHOP = config.shop;
+const PUBLIC = path.join(__dirname, 'public');
+const FONTS = path.join(__dirname, '..', '..', 'assets', 'fonts');
+const TEXTURES = require('../../scripts/capes.json');
+const maxQty = () => Math.max(SHOP.maxCustomQuantity || 25, SHOP.maxQuantity);
+
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const ipHash = (ip) => crypto.createHmac('sha256', process.env.CODE_SECRET || 'capeify').update(`ip:${ip}`).digest('hex');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// ---------- rate limiting (in memory, per IP) ----------
+const buckets = new Map();
+function limited(ip, kind, max, windowMs) {
+  const k = `${kind}:${ip}`;
+  const t = Date.now();
+  const b = buckets.get(k);
+  if (!b || t - b.start > windowMs) {
+    buckets.set(k, { start: t, n: 1 });
+    return false;
+  }
+  b.n++;
+  return b.n > max;
+}
+setInterval(() => {
+  const t = Date.now();
+  for (const [k, b] of buckets) if (t - b.start > 15 * 60000) buckets.delete(k);
+}, 5 * 60000).unref();
+
+// ---------- helpers ----------
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  'cross-origin-opener-policy': 'same-origin',
+  'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+};
+
+function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+  res.writeHead(status, { ...SECURITY_HEADERS, 'content-type': type, 'content-length': buf.length, ...extra });
+  res.end(buf);
+}
+const json = (res, status, obj) => send(res, status, obj, 'application/json; charset=utf-8', { 'cache-control': 'no-store' });
+
+function clientIp(req) {
+  if (process.env.STORE_TRUST_PROXY === '1') {
+    const real = req.headers['x-real-ip'];
+    if (real) return String(real).trim();
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (fwd.length) return fwd[fwd.length - 1];
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function readJson(req, limit = 4096) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(Object.assign(new Error('too big'), { status: 413 }));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+      } catch {
+        reject(Object.assign(new Error('bad json'), { status: 400 }));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+/** POSTs must be JSON from our own pages. No cookies are used at all, so there is nothing for CSRF to ride on. */
+function sameOrigin(req) {
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) return false;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  const allowed = (process.env.STORE_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (allowed.length) return allowed.includes(origin);
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+function textureFor(p) {
+  const n = String(p.name).toLowerCase().replace(/minecraft|cape|[^a-z]/g, '');
+  const key = Object.keys(TEXTURES).find((k) => k !== '_note' && (n.startsWith(k) || k.startsWith(n)));
+  return key ? TEXTURES[key] : null;
+}
+
+const coinsPublic = () => config.coins.map((c) => ({ id: c.id, label: c.label, name: c.name, color: c.color }));
+
+/** Same shelf, same rule as the Discord panel: cheapest code first. prices[i] is the price of the (i+1)th cheapest code. */
+function catalog() {
+  return products.stock().map((p) => ({
+    id: p.id,
+    name: p.name,
+    stock: p.stock,
+    minPrice: p.min_price,
+    prices: p.stock ? products.cheapest(p.id, maxQty()).map((c) => c.price_cents) : [],
+    texture: textureFor(p),
+  }));
+}
+
+// ---------- order view (what the buyer's private page shows) ----------
+function viewOrder(o) {
+  const p = products.get(o.product_id);
+  const coin = config.coins.find((c) => c.id === o.coin);
+  let state;
+  if (o.status === 'delivered') state = 'delivered';
+  else if (o.status === 'pending' && o.last_status === 'check_hold') state = 'held';
+  else if (o.status === 'pending' && !o.payment_id) state = 'preparing';
+  else if (o.status === 'pending' && o.pay_seen_at) state = o.last_status === 'partial' ? 'partial' : 'confirming';
+  else if (o.status === 'pending') state = 'waiting';
+  else if (o.status === 'paid_no_stock') state = 'held';
+  else state = o.status; // expired, cancelled
+  const v = {
+    ref: o.id,
+    state,
+    product: p?.name,
+    texture: p ? textureFor(p) : null,
+    quantity: o.quantity,
+    totalCents: o.total_cents,
+    coin: coin ? { id: coin.id, label: coin.label, name: coin.name, network: content.t(`order.network_${coin.kind || 'utxo'}`, { name: coin.name }) } : null,
+    createdAt: o.created_at,
+    expiresAt: o.expires_at,
+    timerStopped: Boolean(o.pay_seen_at),
+    canCancel: o.status === 'pending' && !o.pay_seen_at,
+    reason: o.status === 'cancelled' && ['out_of_stock', 'setup_failed'].includes(o.last_status) ? o.last_status : null,
+  };
+  if (o.status === 'pending' && o.payment_id && state !== 'held') {
+    v.address = o.pay_address;
+    v.amount = o.pay_amount;
+  }
+  if (o.status === 'delivered') {
+    // Codes leave the database decrypted only here, only for the holder of the private link.
+    const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status IN ('sold', 'bad') ORDER BY sold_at, id`).all(o.id);
+    v.codes = rows.map((c) => (c.status === 'sold' ? { code: codes.reveal(c) } : { replaced: true }));
+  }
+  return v;
+}
+
+async function qrFor(o, provider) {
+  if (!o.payment_id || o.status !== 'pending' || o.last_status === 'check_hold') return null;
+  const file = provider?.qrFile?.(o.id);
+  if (file && fs.existsSync(file)) return `data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;
+  return QRCode.toDataURL(o.pay_address || '', { width: 360, margin: 2 });
+}
+
+// ---------- pages ----------
+// Read on every request so /reload (content.md) changes show straight away.
+function page(name) {
+  return fs.readFileSync(path.join(PUBLIC, name), 'utf8').replace(/\{\{([a-z0-9_.]+)\}\}/g, (_, k) => esc(content.t(k)));
+}
+const STATIC = { '/app.js': 'application/javascript', '/order.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
+
+function copyStrings() {
+  const out = {};
+  for (const [k, v] of Object.entries(content.all())) if (k.startsWith('web.')) out[k.slice(4)] = v;
+  return out;
+}
+
+// ---------- the store ----------
+/**
+ * hooks (wired to the bot in src/index.js, stubbed in tests):
+ *   screen(order)  -> Promise<{ ok }>   check 1 of 2: checks the codes before the buyer pays (swaps bad ones)
+ *   provider       -> payment provider ({ name, create(order, coin), qrFile })
+ *   refresh()      -> re-render the Discord shop panel after stock changes
+ *   log(text)      -> staff log line (never includes codes or tokens)
+ */
+function createStore(hooks) {
+  const { screen, provider, refresh = () => {}, log = () => {} } = hooks;
+
+  /** Runs after the order is reserved: checks codes, then makes the payment address. */
+  async function prepare(o) {
+    try {
+      const first = await screen(o);
+      if (!first.ok) {
+        orders.release(o.id, 'cancelled');
+        orders.update(o.id, { last_status: 'out_of_stock' });
+        refresh();
+        return;
+      }
+      const fresh = orders.get(o.id);
+      if (fresh.status !== 'pending') return; // cancelled while checking
+      const coin = config.coins.find((c) => c.id === o.coin);
+      const pay = await provider.create(fresh, coin);
+      orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, last_status: 'waiting' });
+      refresh();
+    } catch (e) {
+      console.error(`store prepare #${o.id}:`, e.message);
+      orders.release(o.id, 'cancelled');
+      orders.update(o.id, { last_status: 'setup_failed' });
+      refresh();
+    }
+  }
+
+  async function checkout(req, res, ip) {
+    if (limited(ip, 'checkout', S.checkoutPerTenMinutes, 10 * 60000)) return json(res, 429, { error: 'slow_down' });
+    const body = await readJson(req);
+    const pid = Number(body.productId);
+    const qty = Number(body.quantity);
+    const coin = config.coins.find((c) => c.id === body.coin);
+    const expected = Number(body.expectedTotalCents);
+    if (!Number.isInteger(pid) || !Number.isInteger(qty) || qty < 1 || qty > maxQty() || !coin || !Number.isInteger(expected) || expected < 1) {
+      return json(res, 400, { error: 'bad_request' });
+    }
+    const p = products.get(pid);
+    if (!p || !p.active) return json(res, 404, { error: 'not_found' });
+    // Stop one visitor (or a bot) from holding the whole shelf with unpaid orders.
+    const ih = ipHash(ip);
+    if (orders.openWebCount(ih) >= S.maxOpenPerIp) return json(res, 429, { error: 'too_many_open' });
+    if (orders.openWebCount() >= S.maxOpenOrders) return json(res, 503, { error: 'busy' });
+
+    const token = crypto.randomBytes(32).toString('base64url');
+    const ref = crypto.randomBytes(9).toString('base64url');
+    let o;
+    try {
+      o = orders.reserve(`web:${ref}`, pid, qty, coin.id, SHOP.reserveMinutes, { source: 'web', webTokenHash: sha(token), webIpHash: ih, maxTotalCents: expected });
+    } catch (e) {
+      if (/race|not available|another order/.test(e.message)) o = null;
+      else throw e;
+    }
+    if (!o) return json(res, 409, { error: 'out_of_stock', catalog: catalog() });
+    if (o.priceChanged) return json(res, 409, { error: 'price_changed', totalCents: o.total_cents, catalog: catalog() });
+    refresh();
+    log(`🌐 Website order #${o.id} opened · ${qty}x ${p.name} · $${(o.total_cents / 100).toFixed(2)} · ${coin.label}`);
+    prepare(o); // runs in the background, the page polls
+    return json(res, 201, { token, ref: o.id });
+  }
+
+  function orderFromReq(req) {
+    const token = String(req.headers['x-order-token'] || '');
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+    return orders.byWebToken(sha(token)) || null;
+  }
+
+  async function route(req, res) {
+    const ip = clientIp(req);
+    const url = new URL(req.url, 'http://store');
+    const p = url.pathname;
+
+    if (limited(ip, 'all', 240, 60000)) return json(res, 429, { error: 'slow_down' });
+
+    if (req.method === 'GET') {
+      if (p === '/' || p === '/index.html') return send(res, 200, page('index.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-cache' });
+      if (p === '/order') return send(res, 200, page('order.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-store' });
+      if (STATIC[p]) return send(res, 200, fs.readFileSync(path.join(PUBLIC, p.slice(1))), STATIC[p], { 'cache-control': 'public, max-age=300' });
+      if (p.startsWith('/fonts/')) {
+        const f = path.basename(p);
+        if (!/^[\w.-]+\.(woff2|otf|ttf)$/.test(f) || !fs.existsSync(path.join(FONTS, f))) return json(res, 404, { error: 'not_found' });
+        return send(res, 200, fs.readFileSync(path.join(FONTS, f)), f.endsWith('woff2') ? 'font/woff2' : 'font/otf', { 'cache-control': 'public, max-age=86400' });
+      }
+      if (p === '/api/catalog') return json(res, 200, { products: catalog(), coins: coinsPublic(), maxQuantity: maxQty(), reserveMinutes: SHOP.reserveMinutes });
+      if (p === '/api/copy') return json(res, 200, copyStrings());
+      if (p === '/api/order') {
+        if (limited(ip, 'order', 60, 60000)) return json(res, 429, { error: 'slow_down' });
+        const o = orderFromReq(req);
+        if (!o) return json(res, 404, { error: 'not_found' });
+        const v = viewOrder(o);
+        v.qr = await qrFor(o, provider);
+        return json(res, 200, v);
+      }
+      if (p === '/healthz') return json(res, 200, { ok: true });
+      return json(res, 404, { error: 'not_found' });
+    }
+
+    if (req.method === 'POST') {
+      if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
+      if (p === '/api/checkout') return checkout(req, res, ip);
+      if (p === '/api/order/cancel') {
+        if (limited(ip, 'cancel', 10, 60000)) return json(res, 429, { error: 'slow_down' });
+        const o = orderFromReq(req);
+        if (!o) return json(res, 404, { error: 'not_found' });
+        if (o.status !== 'pending' || o.pay_seen_at) return json(res, 409, { error: 'cannot_cancel' });
+        orders.release(o.id, 'cancelled');
+        refresh();
+        log(`🌐 Website order #${o.id} was cancelled by the buyer. Its codes are back on sale.`);
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 404, { error: 'not_found' });
+    }
+    return json(res, 405, { error: 'method' });
+  }
+
+  // Orders whose setup never finished (eg the bot restarted mid check) go back on the shelf.
+  const sweep = () => {
+    const stuck = db.prepare(`SELECT * FROM orders WHERE source = 'web' AND status = 'pending' AND payment_id IS NULL AND created_at < ?`).all(Date.now() - 5 * 60000);
+    for (const o of stuck) {
+      orders.release(o.id, 'cancelled');
+      orders.update(o.id, { last_status: 'setup_failed' });
+    }
+    if (stuck.length) refresh();
+  };
+  sweep();
+  const sweeper = setInterval(sweep, 60000);
+  sweeper.unref();
+
+  const server = http.createServer((req, res) => {
+    route(req, res).catch((e) => {
+      // Never log request bodies, headers or codes. Just the message.
+      console.error('store:', e.message);
+      if (!res.headersSent) json(res, e.status || 500, { error: e.status ? 'bad_request' : 'server_error' });
+    });
+  });
+  server.headersTimeout = 15000;
+  server.requestTimeout = 20000;
+  server._prepare = prepare;
+  server.on('close', () => clearInterval(sweeper));
+  return server;
+}
+
+/** Starts the store if STORE_PORT is set or config.store.enabled is true. */
+function start(hooks) {
+  const port = Number(process.env.STORE_PORT || (S.enabled ? S.port : 0));
+  if (!port) return null;
+  const host = process.env.STORE_HOST || S.host;
+  const server = createStore(hooks);
+  server.listen(port, host, () => console.log(`Website store on http://${host}:${port}`));
+  return server;
+}
+
+module.exports = { createStore, start, catalog, viewOrder, _test: { resetLimits: () => buckets.clear() } };

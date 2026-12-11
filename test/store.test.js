@@ -1,0 +1,229 @@
+// Website store tests: shared stock with Discord, no double sales, private order pages.
+// Run: npm test
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capeify-store-'));
+process.env.DB_PATH = path.join(dir, 'test.db');
+process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
+delete process.env.STORE_ORIGIN;
+
+const dbm = require('../src/db');
+const { products, orders, codes, db } = dbm;
+const store = require('../src/store/server');
+
+let server;
+let base;
+let logs = [];
+const provider = {
+  name: 'wallet',
+  qrFile: () => path.join(dir, 'none.png'),
+  async create(o) {
+    return { paymentId: `ltc:${o.id}:1000`, address: `ltc1qtest${o.id}`, amount: '0.01', url: null };
+  },
+};
+const screenResult = { ok: true };
+
+before(async () => {
+  server = store.createStore({ screen: async () => screenResult, provider, log: (s) => logs.push(s) });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => {
+  server.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+let seq = 0;
+/** A fresh product with the given code prices, so tests don't share stock. */
+function shelf(prices) {
+  const id = products.add(`Test Cape ${++seq}`, '', '');
+  prices.forEach((p, i) => codes.add(id, `sup${i % 3}`, p, [`CODE-${seq}-${i}-${Math.random().toString(36).slice(2)}`]));
+  return id;
+}
+const post = (p, body, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+const getOrder = (token) => fetch(`${base}/api/order`, { headers: { 'x-order-token': token } });
+let ipN = 0;
+/** Each test pretends to be a different visitor so the per-IP limits don't leak between tests. */
+function asVisitor() {
+  process.env.STORE_TRUST_PROXY = '1';
+  return { 'x-real-ip': `10.0.0.${++ipN}` };
+}
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+test('website shows the same lowest price and stock as the Discord shop', async () => {
+  const pid = shelf([500, 300, 300, 900]);
+  const res = await fetch(`${base}/api/catalog`).then((r) => r.json());
+  const p = res.products.find((x) => x.id === pid);
+  const discord = products.stock().find((x) => x.id === pid);
+  assert.equal(p.minPrice, discord.min_price);
+  assert.equal(p.minPrice, 300);
+  assert.equal(p.stock, discord.stock);
+  assert.deepEqual(p.prices, products.cheapest(pid, 25).map((c) => c.price_cents));
+});
+
+test('last code: a website order blocks a Discord order', async () => {
+  const pid = shelf([250]);
+  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 250 }, asVisitor());
+  assert.equal(r.status, 201);
+  assert.equal(orders.reserve('discord-user-1', pid, 1, 'ltc', 30), null, 'Discord must not get the code the website holds');
+  const cat = await fetch(`${base}/api/catalog`).then((x) => x.json());
+  assert.equal(cat.products.find((x) => x.id === pid).stock, 0);
+});
+
+test('last code: a Discord order blocks a website order', async () => {
+  const pid = shelf([250]);
+  assert.ok(orders.reserve('discord-user-2', pid, 1, 'ltc', 30));
+  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 250 }, asVisitor());
+  assert.equal(r.status, 409);
+  assert.equal((await r.json()).error, 'out_of_stock');
+});
+
+test('website and Discord racing from separate processes never share a code', async () => {
+  const N = 40;
+  const pid = shelf(Array.from({ length: N }, (_, i) => 100 + (i % 7)));
+  const worker = (who) => new Worker(`
+    const { workerData, parentPort } = require('node:worker_threads');
+    const { orders } = require(${JSON.stringify(path.join(__dirname, '..', 'src', 'db.js'))});
+    let won = 0, lost = 0;
+    for (let i = 0; i < 200; i++) {
+      let o = null;
+      try {
+        o = orders.reserve(workerData.who + ':' + i, workerData.pid, 1, 'ltc', 30, workerData.who === 'web' ? { source: 'web' } : {});
+      } catch (e) { if (!/race|not available|busy|locked/.test(e.message)) throw e; }
+      if (o) won++; else lost++;
+    }
+    parentPort.postMessage({ won, lost });`, { eval: true, workerData: { who, pid }, env: process.env });
+  const run = (w) => new Promise((res, rej) => { w.on('message', res); w.on('error', rej); });
+  const [web, discord] = await Promise.all([run(worker('web')), run(worker('discord'))]);
+  assert.equal(web.won + discord.won, N, 'every code reserved exactly once in total');
+  const rows = db.prepare(`SELECT id, order_id FROM codes WHERE product_id = ?`).all(pid);
+  assert.ok(rows.every((r) => r.order_id), 'all codes reserved');
+  assert.equal(new Set(rows.map((r) => r.order_id)).size, N, 'no two codes in one single-code order');
+  const perOrder = db.prepare(`SELECT o.id, COUNT(c.id) n FROM orders o JOIN codes c ON c.order_id = o.id WHERE o.product_id = ? GROUP BY o.id`).all(pid);
+  assert.ok(perOrder.every((r) => r.n === 1));
+});
+
+test('the database refuses to hand a held or sold code to another order', () => {
+  const pid = shelf([100]);
+  const a = orders.reserve('u-a', pid, 1, 'ltc', 30);
+  const code = db.prepare('SELECT id FROM codes WHERE order_id = ?').get(a.id);
+  assert.throws(() => db.prepare(`UPDATE codes SET status = 'reserved', order_id = 999999 WHERE id = ?`).run(code.id), /not available/);
+  assert.throws(() => db.prepare(`UPDATE codes SET status = 'sold', order_id = 999999 WHERE id = ?`).run(code.id), /another order/);
+  orders.fulfill(a.id);
+  assert.throws(() => db.prepare(`UPDATE codes SET order_id = 999999 WHERE id = ?`).run(code.id), /cannot move/);
+  assert.equal(orders.rereserve(a.id), false, 'no stock left to re-reserve');
+});
+
+test('price went up between page load and checkout: nothing is reserved', async () => {
+  const pid = shelf([200, 200]);
+  const r = await post('/api/checkout', { productId: pid, quantity: 2, coin: 'ltc', expectedTotalCents: 300 }, asVisitor());
+  assert.equal(r.status, 409);
+  const body = await r.json();
+  assert.equal(body.error, 'price_changed');
+  assert.equal(body.totalCents, 400);
+  assert.equal(products.cheapest(pid, 5).length, 2, 'codes still on the shelf');
+});
+
+test('private order page: payment screen, codes only after delivery, only with the token', async () => {
+  const pid = shelf([150, 150]);
+  const r = await post('/api/checkout', { productId: pid, quantity: 2, coin: 'ltc', expectedTotalCents: 300 }, asVisitor());
+  const { token, ref } = await r.json();
+  await settle();
+  const row = orders.get(ref);
+  assert.equal(row.source, 'web');
+  assert.notEqual(row.web_token_hash, token, 'only a hash of the link is stored');
+  assert.ok(!JSON.stringify(row).includes(token));
+
+  let v = await getOrder(token).then((x) => x.json());
+  assert.equal(v.state, 'waiting');
+  assert.equal(v.address, `ltc1qtest${ref}`);
+  assert.ok(v.qr.startsWith('data:image/png;base64,'));
+  assert.equal(v.codes, undefined, 'no codes before payment');
+
+  assert.equal((await getOrder('x'.repeat(43))).status, 404);
+  assert.equal((await fetch(`${base}/api/order`)).status, 404);
+
+  orders.update(ref, { pay_seen_at: Date.now(), last_status: 'confirming' });
+  v = await getOrder(token).then((x) => x.json());
+  assert.equal(v.state, 'confirming');
+  assert.equal(v.timerStopped, true);
+  assert.equal(v.canCancel, false);
+
+  orders.fulfill(ref);
+  v = await getOrder(token).then((x) => x.json());
+  assert.equal(v.state, 'delivered');
+  assert.equal(v.codes.length, 2);
+  assert.ok(v.codes.every((c) => /^CODE-/.test(c.code)));
+  assert.ok(!logs.some((l) => /CODE-/.test(l)), 'codes never reach the staff log');
+});
+
+test('buyer can cancel before paying and the codes go straight back', async () => {
+  const pid = shelf([120]);
+  const h = asVisitor();
+  const { token } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 120 }, h).then((x) => x.json());
+  await settle();
+  assert.equal(products.cheapest(pid, 1).length, 0);
+  const c = await post('/api/order/cancel', {}, { ...h, 'x-order-token': token });
+  assert.equal(c.status, 200);
+  assert.equal(products.cheapest(pid, 1).length, 1);
+  assert.ok(orders.reserve('discord-after-cancel', pid, 1, 'ltc', 30), 'Discord can buy it now');
+});
+
+test('failed code check cancels the website order and frees the shelf', async () => {
+  const pid = shelf([130]);
+  screenResult.ok = false;
+  const { token } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 130 }, asVisitor()).then((x) => x.json());
+  await settle();
+  screenResult.ok = true;
+  const v = await getOrder(token).then((x) => x.json());
+  assert.equal(v.state, 'cancelled');
+  assert.equal(v.reason, 'out_of_stock');
+});
+
+test('one visitor cannot hold the whole shelf', async () => {
+  const pid = shelf([100, 100, 100, 100, 100]);
+  const h = asVisitor();
+  const codesSeen = [];
+  for (let i = 0; i < 3; i++) codesSeen.push((await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 100 }, h)).status);
+  assert.deepEqual(codesSeen, [201, 201, 429]);
+  assert.equal(products.cheapest(pid, 5).length, 3);
+});
+
+test('cross-site POSTs are refused', async () => {
+  const pid = shelf([100]);
+  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 100 }, { ...asVisitor(), origin: 'https://evil.example' });
+  assert.equal(r.status, 403);
+  const form = await fetch(`${base}/api/checkout`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'productId=1' });
+  assert.equal(form.status, 403);
+});
+
+test('bad input is rejected', async () => {
+  const pid = shelf([100]);
+  for (const body of [{ productId: pid, quantity: 0, coin: 'ltc', expectedTotalCents: 100 }, { productId: pid, quantity: 1, coin: 'doge', expectedTotalCents: 100 }, { productId: pid, quantity: 999, coin: 'ltc', expectedTotalCents: 100 }]) {
+    assert.equal((await post('/api/checkout', body, asVisitor())).status, 400);
+  }
+});
+
+test('pages are served with strict security headers and no em dashes', async () => {
+  for (const p of ['/', '/order']) {
+    const r = await fetch(base + p);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
+    assert.equal(r.headers.get('x-frame-options'), 'DENY');
+    const html = await r.text();
+    assert.ok(!html.includes('—'));
+    assert.ok(!/\{\{|\[web\./.test(html), 'every copy key exists in content.md');
+  }
+  const copy = await fetch(`${base}/api/copy`).then((r) => r.json());
+  assert.ok(Object.values(copy).every((s) => !s.includes('—')));
+});
+
+test('website orders are not swept up as half-opened Discord orders', () => {
+  assert.ok(orders.openWebCount() > 0, 'there are open website orders with no ticket');
+  assert.equal(orders.halfOpened(Date.now()).filter((o) => o.source === 'web').length, 0);
+});

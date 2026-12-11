@@ -1157,3 +1157,269 @@ Stay in the server. The new channels will show up for you on their own once we'r
 
 ## maint.topic
 Capeify is being rebuilt. Back soon.
+
+# Website store (src/store). Plain text only, no Discord markdown. {placeholders} are filled in by the page.
+
+## web.title
+Capeify · Minecraft cape codes
+
+## web.description
+Minecraft cape codes, paid in crypto, shown to you the moment your payment confirms.
+
+## web.hero_title
+Minecraft cape codes
+
+## web.hero_body
+Pick a cape, pay with crypto, and your code shows up on your private order page as soon as the payment confirms. Same stock and same prices as our Discord shop.
+
+## web.nav_discord
+Discord
+
+## web.nav_orders
+My orders
+
+## web.point_1
+Lowest price first
+
+## web.point_2
+Every code checked twice
+
+## web.point_3
+7 coins accepted
+
+## web.shop_header
+Capes
+
+## web.from
+from {price}
+
+## web.left
+{stock} left
+
+## web.sold_out
+Sold out
+
+## web.buy
+Buy
+
+## web.loading
+Loading stock...
+
+## web.empty
+Nothing in stock right now. Check back soon or ask in our Discord.
+
+## web.pick_title
+{name}
+
+## web.qty_label
+How many
+
+## web.coin_label
+Pay with
+
+## web.total_label
+Total
+
+## web.each_note
+Cheapest codes are used first, so the price can go up a little after the first few.
+
+## web.pay_button
+Continue to payment
+
+## web.close
+Close
+
+## web.price_changed
+The price just changed to {total}. Check it and press the button again.
+
+## web.out_of_stock
+Someone just bought the last ones. The stock has been updated.
+
+## web.too_many_open
+You already have unpaid orders open. Pay or cancel one of them first.
+
+## web.slow_down
+Too many tries. Wait a minute and try again.
+
+## web.busy
+The shop is very busy right now. Try again in a minute.
+
+## web.error
+Something went wrong. Try again, or ask in our Discord.
+
+## web.how_header
+How it works
+
+## web.how_1
+Pick a cape and how many you want.
+
+## web.how_2
+Send the exact amount shown. Scan the QR code or copy the address.
+
+## web.how_3
+Your codes show on your private order page once the payment confirms.
+
+## web.faq_header
+Questions
+
+## web.faq_q1
+How do I redeem my code?
+
+## web.faq_a1
+Go to minecraft.net/redeem, sign in, and enter the code. Then pick the cape in your skin settings.
+
+## web.faq_q2
+Is this the same stock as the Discord shop?
+
+## web.faq_a2
+Yes. The website and the Discord shop share one stock list, so a code can only ever be sold once and the prices always match.
+
+## web.faq_q3
+Do I need an account?
+
+## web.faq_a3
+No. Every order gets its own private link. Keep it safe, it's the only way to see your codes.
+
+## web.faq_q4
+I paid but nothing happened.
+
+## web.faq_a4
+Crypto needs a few confirmations, which can take a while for Bitcoin. Once your payment is seen the timer stops, so you won't lose the order. If it's been over an hour, message us on Discord with your order number.
+
+## web.footer
+Not affiliated with Mojang Studios or Microsoft.
+
+## web.support_line
+Need help? Message us on Discord with your order number.
+
+## web.order_title
+Order #{ref}
+
+## web.order_private
+This page is private. Anyone with the link can see your codes, so don't share it.
+
+## web.order_save
+Save this link
+
+## web.order_copy_link
+Copy link
+
+## web.order_link_copied
+Link copied
+
+## web.order_summary
+{qty} x {product}
+
+## web.state_preparing
+Getting your order ready
+
+## web.state_preparing_body
+We're checking your codes with Microsoft before you pay. This usually takes a few seconds.
+
+## web.state_waiting
+Waiting for payment
+
+## web.state_waiting_body
+Send exactly {amount} {coin} to the address below. Your codes are held for you until the timer runs out.
+
+## web.state_confirming
+Payment seen
+
+## web.state_confirming_body
+We've spotted your payment. The timer is stopped, your codes stay held, and they'll show here once it confirms.
+
+## web.state_partial
+Part paid
+
+## web.state_partial_body
+We've only received part of the amount. Send the rest to the same address, or message us on Discord with your order number.
+
+## web.state_held
+Waiting on staff
+
+## web.state_held_body
+Your payment is in, but a code needs a quick staff check before it goes out. Message us on Discord with your order number if you want an update.
+
+## web.state_delivered
+Your codes
+
+## web.state_delivered_body
+Redeem them at minecraft.net/redeem. Each one only works once.
+
+## web.state_expired
+Order expired
+
+## web.state_expired_body
+The timer ran out before a payment was seen, so the codes went back on sale. If you already sent money, message us on Discord with your order number.
+
+## web.state_cancelled
+Order cancelled
+
+## web.state_cancelled_body
+This order was cancelled and nothing was charged.
+
+## web.state_out_of_stock_body
+A code failed our check and there was no other stock to swap in, so the order was cancelled. Nothing was charged.
+
+## web.state_setup_failed_body
+We couldn't set up the payment for this order, so it was cancelled. Nothing was charged. Try again in a minute.
+
+## web.state_missing
+Order not found
+
+## web.state_missing_body
+This link doesn't match any order. Check you copied the whole link.
+
+## web.amount_label
+Amount
+
+## web.address_label
+Address
+
+## web.network_label
+Network
+
+## web.copy
+Copy
+
+## web.copied
+Copied
+
+## web.time_left
+Time left
+
+## web.timer_stopped
+Timer stopped
+
+## web.cancel_order
+Cancel order
+
+## web.cancel_confirm
+Press again to cancel
+
+## web.code_copy
+Copy
+
+## web.code_replaced
+Replaced by staff
+
+## web.back_to_shop
+Back to shop
+
+## web.orders_header
+Orders on this device
+
+## web.orders_none
+No orders on this device yet.
+
+## web.discord_url
+https://discord.gg/capeify
+
+## web.step_1
+Pay
+
+## web.step_2
+Confirming
+
+## web.step_3
+Codes

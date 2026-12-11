@@ -234,5 +234,13 @@
     "trustedAfterSales": 10,
     "strikesToBan": 2,
     "reportWindowHours": 24
+  },
+  "store": {
+    "enabled": false,
+    "port": 8080,
+    "host": "127.0.0.1",
+    "maxOpenPerIp": 2,
+    "maxOpenOrders": 60,
+    "checkoutPerTenMinutes": 6
   }
 }

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{{web.title}}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="wordmark" href="/"><span>Cape</span><b>ify</b></a>
+  <nav><a href="{{web.discord_url}}" rel="noopener" target="_blank">{{web.nav_discord}}</a></nav>
+</header>
+
+<main class="order-page">
+  <div class="order-card" id="card">
+    <div class="order-head">
+      <canvas class="cape" width="10" height="16" id="cape"></canvas>
+      <div>
+        <h1 id="title"></h1>
+        <p class="muted" id="summary"></p>
+      </div>
+      <strong class="price" id="price"></strong>
+    </div>
+
+    <ol class="track" id="track">
+      <li data-step="1"></li><li data-step="2"></li><li data-step="3"></li>
+    </ol>
+
+    <h2 id="stateTitle">{{web.loading}}</h2>
+    <p id="stateBody" class="muted"></p>
+
+    <div class="pay hidden" id="pay">
+      <img id="qr" alt="QR code" width="220" height="220">
+      <div class="pay-fields">
+        <div class="field"><span class="lbl">{{web.amount_label}}</span><code id="amount"></code><button class="btn small" data-copy="amount">{{web.copy}}</button></div>
+        <div class="field"><span class="lbl">{{web.address_label}}</span><code id="address" class="wrap"></code><button class="btn small" data-copy="address">{{web.copy}}</button></div>
+        <div class="field"><span class="lbl">{{web.network_label}}</span><span id="network"></span></div>
+        <div class="timer" id="timer"><span class="lbl" id="timerLbl">{{web.time_left}}</span><strong id="timeLeft"></strong></div>
+      </div>
+    </div>
+
+    <ul class="codes hidden" id="codes"></ul>
+
+    <div class="row-actions">
+      <button class="btn ghost hidden" id="cancelBtn">{{web.cancel_order}}</button>
+      <a class="btn ghost" href="/">{{web.back_to_shop}}</a>
+    </div>
+  </div>
+
+  <aside class="save" id="save">
+    <strong>{{web.order_save}}</strong>
+    <p class="muted small">{{web.order_private}}</p>
+    <button class="btn small" id="copyLink">{{web.order_copy_link}}</button>
+    <p class="muted small">{{web.support_line}}</p>
+  </aside>
+</main>
+
+<script src="/common.js"></script>
+<script src="/order.js"></script>
+</body>
+</html>
