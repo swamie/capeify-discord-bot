@@ -163,7 +163,7 @@ Copy amount
 Or pay on the invoice page: {link}
 
 ## order.pay_note
--# Send the **exact** amount in one transaction, down to the last digit. That's how we match it to your order. If your exchange takes its fee out of what you send, add the fee on top. This order expires {expires}. Once we see your payment you get extra time to confirm.
+-# Send the **exact** amount in one transaction, down to the last digit. That's how we match it to your order. If your exchange takes its fee out of what you send, add the fee on top. This order expires {expires}. Once we see your payment the timer stops.
 
 ## order.manual_note
 -# Staff will confirm your payment by hand. Post your transaction ID here once you've sent it.
@@ -173,6 +173,12 @@ Or pay on the invoice page: {link}
 
 ## order.status_confirming
 🔄 Payment seen, waiting for confirmations
+
+## order.timer_stopped
+-# ⏸️ We've seen your payment, so the timer is stopped. This ticket stays open until your codes are delivered.
+
+## order.cancel_after_payment
+A payment for this order is already on the way, so it can't be cancelled here. Press **Get staff** if something's wrong.
 
 ## order.payment_seen_msg
 💸 {user} we've spotted your **{coin}** payment for order #{id}. It's waiting for network confirmations now, and your code is sent automatically as soon as it confirms. You don't need to do anything.
@@ -220,10 +226,32 @@ Vouch
 Mark paid (staff)
 
 ## order.delivered_title
-### Here's your order
+### Order delivered
 
 ## order.delivered_body
-Thanks for buying with Capeify. Your {qty_word} below. Click to reveal.
+{user} order #{id} is done. Thanks for buying with Capeify. Your {qty_word} ready.
+
+## order.delivered_dm_ok
+🔒 Only you can see your codes. We've DMed them to you, and you can press **Reveal my codes** any time to see them again.
+
+## order.delivered_dm_closed
+🔒 Only you can see your codes. Your DMs are closed, so press **Reveal my codes** to see them.
+
+## order.reveal_button
+Reveal my codes
+
+## order.reveal_title
+### Your codes for order #{id}
+-# Only you can see this.
+
+## order.reveal_not_yours
+Only the buyer can see these codes.
+
+## order.replaced_code
+**{n}.** ~~replaced~~
+
+## order.replacement_title
+### Replacement code for order #{id}
 
 ## order.delivered_code
 **{n}.** ||`{code}`||
@@ -277,7 +305,7 @@ You've already reported that code. Staff are on it.
 Nothing on this order to report.
 
 ## report.replaced_buyer
-Sorry about that. Here's a replacement:
+Sorry about that. We've sent you a replacement code.
 
 ## report.refund_buyer
 Sorry about that. Staff will refund **{amount}** to you in the coin you paid with. Post your wallet address here.

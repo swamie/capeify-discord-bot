@@ -317,11 +317,8 @@ async function run(interaction) {
     if (sub === 'replace') {
       const r = shop.replaceCode(id, interaction.options.getInteger('code'));
       if (r.error) return interaction.reply(note(`${r.error}${r.clawed ? ' Supplier share was clawed back.' : ''}`));
-      const ch = o.channel_id && (await interaction.client.channels.fetch(o.channel_id).catch(() => null));
-      const card = new Card().text('### Replacement code').text(t('order.delivered_code', { n: 1, code: r.code }));
-      if (ch) await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).catch(() => {});
-      const u = await interaction.client.users.fetch(o.user_id).catch(() => null);
-      if (u) await u.send(card.payload()).catch(() => {});
+      // The new code goes to the buyer only (DM + Reveal button). Staff never see it.
+      await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: 1, code: r.code })] });
       shop.refreshShop(interaction.client);
       return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : "The bad code's supplier share was already paid out, so sort that one by hand."}`));
     }

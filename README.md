@@ -78,6 +78,8 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 - The buyer gets the code straight away. Only the **supplier's money** waits: their share (price minus `houseCutPercent`) is held for `supplierHoldHours` so buyers can report a bad code, then it moves to their balance. `/supply payout` sends a request to the staff log with Paid/Reject buttons.
 - Staff stock: `/supply add house:true` (no cut).
 - Bad code? Staff run `/order replace id:<order> code:<n>`. The bot marks it bad, takes back the supplier's share if it's still held, and delivers a fresh code.
+- **Codes are buyer-only.** They're DMed to the buyer, and the ticket only gets an "Order delivered" card with a **Reveal my codes** button that answers privately to the buyer (staff pressing it get nothing). Replacements work the same way. The staff log says who got which order, never the codes, and transcripts hide any code.
+- Need to prove what was delivered? On the server: `sudo node scripts/order-codes.js <order number>` prints the exact codes, suppliers and times for that order. It only prints to that terminal.
 - After delivery the buyer gets a **Leave a vouch** button. The vouch card goes to the vouch channel with a running vouch number, amount, avatar and comment.
 - If a buyer hits **Get staff** on a delivered order, the supplier's money for that order is frozen automatically. Staff get Release/Freeze buttons in the staff log.
 - Tier roles update by themselves after every order based on total spend (`config.json` > `tiers`, add the role IDs).
@@ -129,6 +131,7 @@ For turning an existing server into Capeify without deleting anything.
   - On start the bot lists any coin it can't take yet because something is missing in `.env`. Drop a coin from `config.json` > `coins` if you don't want it.
 - Buyers pick 1 to `maxQuantity` codes from the dropdown, or **Custom amount** to type any number up to `maxCustomQuantity` (config.json, default 25, capped at stock). Every code is checked before payment, so big orders take longer to open.
 - Unpaid orders expire after `reserveMinutes` and the codes go straight back into the supplier's stock.
+- The moment a payment (full or part) shows up on chain, the timer stops for good. The order then never expires on its own and the buyer can't cancel it. It ends when it's delivered or staff use `/order deliver` / `/order cancel`. A part payment also posts a note in the staff log.
 - Supplier payouts are never automatic: `/supply payout` creates a request in the staff log and nothing is paid until staff press **Paid** (after sending it from the wallet).
 - `"nowpayments"`: hosted gateway, about 0.5% per payment. Needs `NOWPAYMENTS_API_KEY`. On start the bot checks the coin codes in `config.json` against NOWPayments and warns about any it doesn't recognise. Set `nowpaymentsSandbox: true` to test with fake money.
 - `"manual"`: shows your own wallet address from `manualWallets`, and staff press **Mark paid** to deliver.
