@@ -668,7 +668,80 @@ Buying from Capeify means you agree to these.
 ## Terms of Service
 
 ## tos.body
-Coming soon. Staff are still writing these up.
+-# Last updated 10 Dec 2026
+By joining the Capeify Discord server or placing an order, you agree to these Terms. If you don't agree, please leave the server and don't use the bot.
+
+### 1. About Capeify
+Capeify is a Discord server that sells redeemable Minecraft cape codes. Orders are handled by a bot, and staff step in only when something goes wrong. Capeify is not affiliated with, endorsed by or connected to Minecraft, Mojang, Microsoft or any event organizer or promotion provider.
+
+### 2. Definitions
+- **Buyer** is anyone who buys a code through the server.
+- **Supplier** is anyone who lists codes for sale through the server.
+- **Code** is a redeemable Minecraft cape code.
+- **Order** is a purchase of a code, opened as a ticket.
+- **Delivered** means the bot has sent the code to the buyer. A delivered code that turns out to be invalid, already used before delivery, or impossible to redeem through no fault of the buyer does not count as successfully delivered.
+- **House stock** is a code Capeify owns and sells itself, with no supplier involved.
+
+### 3. Using the server
+You must follow Discord's Terms of Service and Community Guidelines. You agree to:
+- give accurate information, including your wallet address and the account you want to redeem on
+- follow all laws that apply to you
+- not use the server for fraud, scams, money laundering or anything unlawful
+- not use alt accounts to avoid a ban, abuse the bot, or fake orders or listings
+- not harass staff, buyers or suppliers
+
+### 4. Buying
+**Placing an order.** Orders are subject to availability. We can refuse or cancel any order. If an order is cancelled before delivery, you get a full refund of what you paid.
+**Paying.** Payment is in crypto only. We accept LTC, BTC, ETH, SOL, USDT, USDC and DAI. Pay the exact invoice shown in your ticket, in the right coin and on the right network, within 30 minutes. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
+**Delivery.** Codes are normally delivered instantly through the ticket once payment is confirmed. Every code is checked twice: when the ticket opens and again right before delivery. Make sure your ticket and order details are right before you pay.
+**Which listing you get.** The bot fills each order from the cheapest listing first.
+
+## tos.body2
+### 5. Suppliers
+Suppliers can list codes at $1 to $5,000 each, and there is no minimum stock, so you can list a single code. By listing a code you promise that:
+- you have the right to sell it and it hasn't been redeemed, shared or sold to anyone else
+- it is valid and works at the time of delivery
+- it was obtained legitimately
+
+Codes that fail either check are removed, and the listing may be removed with them. Listing a code you know is used or invalid can get you banned and your held funds withheld.
+
+### 6. Fees and payouts
+**Shop cut.** Capeify keeps 10% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, but the supplier's money stays on hold for 24 hours.
+**Payouts.** After the hold, the money is paid out to the wallet address you gave us, once your balance reaches the $10 minimum. Check that address carefully. A payout sent to a wrong address is your loss. Network fees come out of the payout.
+**House stock.** If the code comes from our own stock, no supplier is paid.
+**Release is final.** Once a payout is sent, it can't be reversed.
+
+### 7. Faulty codes, disputes and refunds
+**Faulty codes.** If a code we deliver is invalid, was already redeemed before delivery, is defective, or can't be redeemed through no fault of yours, we will replace it at no extra cost. If we can't give you a working replacement within a reasonable time, you get a full refund of the price you paid for that code, minus the network fee.
+**How to report it.** Press **Get staff** in your ticket within 24 hours of delivery, with proof such as a screenshot of the error. When you press it, the supplier's money for that order freezes. Staff can also freeze it themselves with `/funds hold`. It won't be paid out until staff release it.
+**Deciding disputes.** Staff decide from the ticket, the proof and the blockchain. Their decision is final. If a supplier delivered a bad code, the money goes back to the buyer. If the buyer's claim is false or the problem is their own doing, the money goes to the supplier.
+**Customer error.** Once a working code has been delivered, we are not responsible for mistakes on your side. That includes typing the code wrong, redeeming it on the wrong account, losing access to your Minecraft or Microsoft account, or not following the redemption steps.
+**Final sale.** Codes are digital, so every sale is final once a working code has been delivered. This does not take away your right to a replacement or refund for a faulty code under this section.
+
+## tos.body3
+### 8. Our guarantee
+Every code we deliver will be valid and working at the time of delivery, subject to the replacement and refund terms in section 7.
+
+### 9. After the sale
+Once a working code is delivered and the 24 hour report window has passed, the code and every risk that comes with it belong to the buyer. Capeify is not responsible for anything that happens afterwards, including lost access to your account or changes in the code's value.
+
+### 10. Records
+Every message, edit and payment in a ticket is saved and kept after the ticket closes. We use it to settle disputes and stop fraud. Don't share personal details or passwords in a ticket that you aren't willing to have stored. If you shared a login for any reason, change it once the deal is done.
+
+### 11. Intellectual property
+Capeify does not own Minecraft, Mojang, Microsoft or any official cape design, name or trademark. The server's own branding, bot, graphics and written content belong to Capeify. Don't copy or reuse them without written permission.
+
+### 12. Limits of liability
+To the fullest extent the law allows, Capeify, its owners and staff are not liable for crypto price changes, network delays or outages, Discord or platform outages, or anything else outside our control. We are also not liable for indirect, incidental or consequential losses. If we are ever found responsible for a loss, the most we owe is the fee we earned on that order, or the price you paid for that code if that is less. This section doesn't limit any consumer rights you have that the law won't let us remove.
+
+### 13. Indemnity
+You agree to cover Capeify, its owners and staff against any claims, losses or costs that come from your use of the server or your breach of these Terms.
+
+### 14. Bans and refusing service
+We can refuse service, remove listings, freeze funds that are under investigation, or ban anyone who breaks these Terms or looks like they are committing fraud. Staff decisions on bans are final.
+
+### 15. Changes
+We may update these Terms at any time. The new version is posted in the server with its date and applies from then on. If you keep using Capeify after a change, you accept it.
 
 ## banner.news.headline
 News
@@ -699,6 +772,34 @@ Wear the server tag, get stuff.
 
 ## banner.tagperks.small
 Role · Bonus entries
+
+# Ping roles panel (/panel roles). One button per line in roles.buttons: role ID | label | emoji
+## roles.title
+## Pick your pings
+
+## roles.body
+Choose which notifications you want. Press a button to add the role, press it again to remove it.
+
+## roles.list
+• **Update Ping** · Get notified for upcoming giveaways and news posted by me
+• **Store Sales Pings** · Get notified for global store sales
+• **Giveaway Pings** · Get notified for giveaways
+• **Discount Drops** · Get notified when we drop a discount code
+
+## roles.buttons
+1536243435017867314 | Update Ping | 🔔
+1477731964986462279 | Store Sales Pings | 🛒
+1477732025833226320 | Giveaway Pings | 🎉
+1477805286726176920 | Discount Drops | 🏷️
+
+## roles.added
+Added **{role}**. Press it again to remove it.
+
+## roles.removed
+Removed **{role}**.
+
+## roles.error
+Couldn't change that role. Ask staff to check the bot's permissions.
 
 ## tagperks.title
 ## Tag perks
@@ -929,7 +1030,7 @@ Read before opening a ticket
 Right after your payment confirms. Usually a couple of minutes.
 
 **How do I redeem it?**
-Go to minecraft.net/redeem, sign in and paste the code.
+Follow the full claim steps here: https://discord.com/channels/1472349516416942295/1580722043677179925
 
 **Why is one listing cheaper than another?**
 Suppliers set their own prices. We always sell you the cheapest one first.

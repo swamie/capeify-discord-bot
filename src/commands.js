@@ -24,6 +24,7 @@ const PANELS = {
   vouches: panels.vouchesPanel,
   rules: panels.rulesPanel,
   tos: panels.tosPanel,
+  roles: panels.rolesPanel,
   guide: panels.guidePanel,
   trading: panels.tradingPanel,
   middleman: panels.middlemanPanel,
@@ -43,7 +44,8 @@ const defs = [
       .addRoleOption((o) => o.setName('staff_role').setDescription('Staff role').setRequired(true))
       .addChannelOption((o) => o.setName('staff_log').setDescription('Private staff channel for logs, applications and payouts').addChannelTypes(ChannelType.GuildText).setRequired(true))
       .addRoleOption((o) => o.setName('supplier_role').setDescription('Role given to approved suppliers'))
-      .addChannelOption((o) => o.setName('general').setDescription('General chat (linked from the welcome panel)').addChannelTypes(ChannelType.GuildText)))
+      .addChannelOption((o) => o.setName('general').setDescription('General chat (linked from the welcome panel)').addChannelTypes(ChannelType.GuildText))
+      .addChannelOption((o) => o.setName('transcripts').setDescription('Where closed ticket transcripts are posted').addChannelTypes(ChannelType.GuildText)))
     .addSubcommand((s) => s.setName('show').setDescription('Show current setup')),
   new SlashCommandBuilder().setName('panel').setDescription('Post a panel in this channel')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
@@ -146,13 +148,17 @@ async function run(interaction) {
     if (sr) guild.set('supplierRole', sr.id);
     const gen = interaction.options.getChannel('general');
     if (gen) setting.set('panelch.general', gen.id);
+    const tr = interaction.options.getChannel('transcripts');
+    if (tr) guild.set('transcripts', tr.id);
     return interaction.reply(note('Saved. Now post panels with `/panel`.'));
   }
 
   if (name === 'panel') {
     const key = interaction.options.getString('name');
     await interaction.deferReply({ flags: 64 });
-    const msg = await interaction.channel.send(PANELS[key]().payload());
+    const card = PANELS[key]();
+    const msg = await interaction.channel.send(card.payload());
+    for (const extra of card.followUps || []) await interaction.channel.send(extra.payload());
     if (key === 'shop') setting.set('panel.shop', `${interaction.channel.id}:${msg.id}`);
     setting.set(`panelch.${key}`, interaction.channel.id);
     return interaction.editReply(asEdit(note(`Posted the **${key}** panel.`)));

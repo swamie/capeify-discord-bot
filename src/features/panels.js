@@ -2,6 +2,7 @@
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
+const transcripts = require('./transcripts');
 const { tickets, giveaways, setting } = require('../db');
 const guild = require('../guild');
 
@@ -15,7 +16,12 @@ const simple = (name, ...keys) => () => {
   return c.text(t('brand.footer'));
 };
 const rulesPanel = simple('rules', 'body');
-const tosPanel = simple('tos', 'body');
+// The ToS is longer than one Discord message (4000 characters), so it posts as one card plus follow-ups.
+function tosPanel() {
+  const card = new Card().banner('tos').text(t('tos.title')).text(t('tos.body'));
+  card.followUps = [new Card().text(t('tos.body2')), new Card().text(t('tos.body3')).text(t('brand.footer'))];
+  return card;
+}
 const newsPanel = simple('news', 'body');
 const tagperksPanel = simple('tagperks', 'body');
 const giveawaysPanel = simple('giveaways', 'body');
@@ -32,6 +38,20 @@ function welcomePanel() {
   const links = Object.fromEntries(['shop', 'guide', 'payments', 'vouches', 'support', 'rules', 'faq', 'general', 'trading'].map((n) => [n, chan(n)]));
   return new Card().banner('welcome').text(t('welcome.title')).text(t('welcome.body')).divider()
     .text(t('welcome.channels', links)).text(t('brand.footer'));
+}
+
+// ---------- ping roles ----------
+/** [{ id, label, emoji }] from content.md roles.buttons ("role ID | label | emoji" per line). */
+function pingRoles() {
+  return t('roles.buttons').split('\n').map((l) => l.split('|').map((x) => x.trim())).filter(([id]) => /^\d{15,}$/.test(id || ''))
+    .map(([id, label, emoji]) => ({ id, label: label || 'Role', emoji: emoji || undefined }));
+}
+
+function rolesPanel() {
+  const c = new Card().text(t('roles.title')).text(t('roles.body')).divider().text(t('roles.list'));
+  const btns = pingRoles().map((r) => button(`rr:${r.id}`, r.label, ButtonStyle.Secondary, r.emoji));
+  for (let i = 0; i < btns.length; i += 5) c.row(...btns.slice(i, i + 5));
+  return c;
 }
 
 // ---------- payments ----------
@@ -186,12 +206,26 @@ async function handle(interaction) {
     if (action === 'close') {
       if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
       const tk = tickets.byChannel(interaction.channel.id);
-      if (tk) tickets.close(tk.id);
       await interaction.reply(note(t('order.closing')));
-      setTimeout(() => interaction.channel?.delete().catch(() => {}), 10000);
+      if (await transcripts.closeTicket(interaction, tk?.user_id || uid) && tk) tickets.close(tk.id);
       return;
     }
   }
+  if (id.startsWith('rr:')) {
+    const role = pingRoles().find((r) => r.id === id.slice(3));
+    if (!role || !interaction.inGuild()) return interaction.reply(note(t('common.error')));
+    try {
+      const member = await interaction.guild.members.fetch(uid);
+      const has = member.roles.cache.has(role.id);
+      if (has) await member.roles.remove(role.id, 'Ping roles panel');
+      else await member.roles.add(role.id, 'Ping roles panel');
+      return interaction.reply(note(t(has ? 'roles.removed' : 'roles.added', { role: role.label })));
+    } catch (e) {
+      console.error('ping role', e.message);
+      return interaction.reply(note(t('roles.error')));
+    }
+  }
+
   if (id.startsWith('gw:enter:')) {
     const g = giveaways.get(Number(id.split(':')[2]));
     if (!g || g.ended) return interaction.reply(note(t('common.error')));
@@ -202,6 +236,6 @@ async function handle(interaction) {
 }
 
 module.exports = {
-  welcomePanel, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel,
+  welcomePanel, rolesPanel, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel,
   middlemanFee, startGiveaway, endGiveaways, handle, giveawayCard, ticketButtons,
 };

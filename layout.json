@@ -29,6 +29,10 @@
         {
           "name": "news",
           "panel": "news"
+        },
+        {
+          "name": "pick-your-pings",
+          "panel": "roles"
         }
       ]
     },
