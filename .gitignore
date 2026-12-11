@@ -2,3 +2,4 @@ node_modules/
 .env
 data/
 preview/
+src/store/public/creators/

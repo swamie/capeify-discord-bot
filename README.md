@@ -96,6 +96,9 @@ A buy-only shop for capeify.com, built into the bot. Same process, same database
 | Buyers | No account. Each order gets a private link (`/order#...`). Codes only ever show on that page. Only a hash of the link is stored. |
 | Payments | Same wallet watcher, QR, 30 min timer that stops once a payment is seen, codes checked before payment and before delivery. |
 | Staff | Website orders show in the staff log as "Website order #N". `/order info`, `/order cancel`, `/order deliver`, `/order replace` all work on them. |
+| Look | Same design as the old capeify.com (layout, colours, Outfit + Plus Jakarta Sans fonts, real cape textures). Old links like `/checkout?cape=home` still work. |
+| Email | Optional. With `RESEND_API_KEY` set, checkout asks for an email and the codes are emailed after delivery, like the old site. |
+| Reviews | Latest 3 Discord vouches, or `store.reviews` in config.json until there are 3. |
 | Copy | `web.*` keys in content.md. `/reload` updates the site too. |
 
 Turn it on: set `STORE_PORT=8080` and `STORE_TRUST_PROXY=1` in `.env`, restart the bot, then point nginx or Caddy at `127.0.0.1:8080` (see DEPLOY-STORE.md).

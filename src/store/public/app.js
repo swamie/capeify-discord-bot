@@ -1,52 +1,134 @@
+// Home page: hero carousel, cape cards, creators, reviews. Prices and stock come live from the shared shelf.
 (function () {
   const C = window.Capeify;
-  const $ = (id) => document.getElementById(id);
+  const $ = C.$;
   let cat = null;
-  let current = null;
-  let coin = null;
+  let heroList = [];
+  let heroAt = 0;
+  let heroTimer = null;
 
-  function totalFor(p, n) {
-    return p.prices.slice(0, n).reduce((s, c) => s + c, 0);
+  const checkoutUrl = (p) => '/checkout?cape=' + encodeURIComponent(p.key);
+
+  /** "Purple Heart Cape" shows as Purple Heart / Cape, like the old site. */
+  function splitName(name) {
+    const m = /^(.*\S)\s+cape$/i.exec(name);
+    return m ? [m[1], 'Cape'] : [name, ''];
+  }
+
+  function showHero(i, animate) {
+    if (!heroList.length) return;
+    heroAt = (i + heroList.length) % heroList.length;
+    const p = heroList[heroAt];
+    const apply = () => {
+      const [main, tail] = splitName(p.name);
+      $('heroName').textContent = main;
+      $('heroTail').textContent = '';
+      if (tail) {
+        $('heroTail').appendChild(document.createElement('br'));
+        $('heroTail').appendChild(document.createTextNode(tail));
+      }
+      $('heroPrice').textContent = p.stock ? C.money(p.minPrice) : C.t('hero_out');
+      const st = $('heroStock');
+      st.textContent = p.stock ? C.t('hero_in_stock', { stock: p.stock }) : C.t('hero_out');
+      st.classList.toggle('out', !p.stock);
+      const buy = $('heroBuy');
+      buy.href = checkoutUrl(p);
+      buy.classList.toggle('off', !p.stock);
+      const box = $('heroCape');
+      box.textContent = '';
+      box.appendChild(C.cape(p.texture));
+      $('heroDots').querySelectorAll('button').forEach((b, k) => b.classList.toggle('on', k === heroAt));
+      $('heroText').classList.remove('out');
+      box.classList.remove('out');
+    };
+    if (!animate) return apply();
+    $('heroText').classList.add('out');
+    $('heroCape').classList.add('out');
+    setTimeout(apply, 350);
   }
 
   function renderHero() {
-    const box = $('heroCapes');
-    box.textContent = '';
-    const withTex = cat.products.filter((p) => p.texture);
-    withTex.slice(0, 3).forEach((p, i) => {
-      const c = C.el('canvas', 'cape hero-cape h' + i);
-      c.width = 10; c.height = 16;
-      C.drawCape(c, p.texture);
-      box.appendChild(c);
-    });
+    const inStock = cat.products.filter((p) => p.stock);
+    const next = (inStock.length ? inStock : cat.products).slice(0, 3);
+    const same = next.map((p) => p.id).join() === heroList.map((p) => p.id).join();
+    heroList = next;
+    const dots = $('heroDots');
+    if (!same) {
+      dots.textContent = '';
+      heroList.forEach((p, k) => {
+        const b = C.el('button', 'dot rounded-full transition-all duration-500');
+        b.setAttribute('aria-label', p.name);
+        b.addEventListener('click', () => { showHero(k, true); restartTimer(); });
+        dots.appendChild(b);
+      });
+      heroAt = 0;
+    }
+    dots.classList.toggle('hidden', heroList.length < 2);
+    showHero(heroAt, false);
+    if (!same) restartTimer();
+  }
+
+  function restartTimer() {
+    clearInterval(heroTimer);
+    if (heroList.length > 1) heroTimer = setInterval(() => showHero(heroAt + 1, true), 6000);
   }
 
   function renderGrid() {
     const grid = $('grid');
     grid.textContent = '';
-    if (!cat.products.length) {
-      grid.appendChild(C.el('p', 'muted', C.t('empty')));
-      return;
-    }
     const sorted = cat.products.slice().sort((a, b) => (b.stock > 0) - (a.stock > 0));
     for (const p of sorted) {
-      const card = C.el('article', 'card' + (p.stock ? '' : ' out'));
-      const art = C.el('div', 'card-art');
-      const cv = C.el('canvas', 'cape');
-      cv.width = 10; cv.height = 16;
-      C.drawCape(cv, p.texture);
-      art.appendChild(cv);
-      card.appendChild(art);
-      card.appendChild(C.el('h3', null, p.name));
-      const meta = C.el('div', 'card-meta');
-      meta.appendChild(C.el('strong', 'price', p.stock ? C.t('from', { price: C.money(p.minPrice) }) : C.t('sold_out')));
-      if (p.stock) meta.appendChild(C.el('span', 'muted small', C.t('left', { stock: p.stock })));
-      card.appendChild(meta);
-      const b = C.el('button', 'btn primary wide', p.stock ? C.t('buy') : C.t('sold_out'));
-      b.disabled = !p.stock;
-      b.addEventListener('click', () => openBuy(p.id));
-      card.appendChild(b);
-      grid.appendChild(card);
+      const a = C.el('a', 'cape-card rounded-2xl p-4 flex flex-col items-center text-center group' + (p.stock ? '' : ' out'));
+      a.href = checkoutUrl(p);
+      const art = C.el('div', 'flex-1 flex items-center justify-center');
+      art.appendChild(C.cape(p.texture));
+      a.appendChild(art);
+      a.appendChild(C.el('h3', 'name text-sm font-bold text-white mb-1.5 leading-tight of', p.name));
+      a.appendChild(C.el('span', 'text-xl font-black mb-3 blue of', p.stock ? C.money(p.minPrice) : C.t('sold_out')));
+      a.appendChild(C.el('span', 'buy w-full py-2.5 rounded-xl text-xs font-semibold text-center transition-all of', p.stock ? C.t('buy_now') : C.t('sold_out')));
+      grid.appendChild(a);
+    }
+  }
+
+  function renderCreators() {
+    const box = $('creators');
+    box.textContent = '';
+    if (!cat.creators.length) return $('creatorsWrap').classList.add('hidden');
+    for (const c of cat.creators) {
+      const a = C.el('a', 'flex flex-col items-center text-center group');
+      a.href = c.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      const av = C.el('div', 'avatar w-20 h-20 rounded-full overflow-hidden mb-3 flex items-center justify-center transition-all duration-300');
+      if (c.image) {
+        const img = C.el('img', 'w-full h-full object-cover');
+        img.src = c.image;
+        img.alt = c.name;
+        av.appendChild(img);
+      } else {
+        av.appendChild(C.el('span', 'font-black blue of', c.name.slice(0, 1).toUpperCase()));
+      }
+      a.appendChild(av);
+      a.appendChild(C.el('p', 'text-sm font-bold text-white mb-0.5 of', c.name));
+      if (c.subs) a.appendChild(C.el('p', 'text-xs w35 pj', C.t('creators_subs', { subs: c.subs })));
+      box.appendChild(a);
+    }
+  }
+
+  function renderReviews() {
+    const box = $('reviews');
+    box.textContent = '';
+    for (const r of cat.reviews) {
+      const card = C.el('div', 'review rounded-xl px-4 py-3.5 transition-all duration-300');
+      const top = C.el('div', 'flex items-center gap-2.5 mb-2');
+      top.appendChild(C.el('div', 'ini w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 of', (r.name || '?').slice(0, 1).toUpperCase()));
+      top.appendChild(C.el('span', 'text-xs font-bold text-white truncate of', r.name));
+      const stars = C.el('div', 'stars flex items-center gap-px ml-auto shrink-0');
+      for (let i = 0; i < 5; i++) stars.appendChild(C.icon('star'));
+      top.appendChild(stars);
+      card.appendChild(top);
+      card.appendChild(C.el('p', 'text-xs leading-relaxed w45 pj', r.text));
+      box.appendChild(card);
     }
   }
 
@@ -57,118 +139,28 @@
     $('navOrders').classList.remove('hidden');
     const box = $('orderList');
     box.textContent = '';
-    for (const o of list) {
-      const a = C.el('a', 'order-link');
+    for (const o of list.slice(0, 5)) {
+      const a = C.el('a', 'order-link rounded-xl px-4 py-3 flex items-center gap-4 text-sm');
       a.href = '/order#' + o.token;
-      a.appendChild(C.el('strong', null, '#' + o.ref));
-      a.appendChild(C.el('span', null, o.qty + ' x ' + o.product));
-      a.appendChild(C.el('span', 'muted', new Date(o.at).toLocaleString()));
+      a.appendChild(C.el('strong', 'text-white of', '#' + o.ref));
+      a.appendChild(C.el('span', 'w60 pj flex-1 truncate', o.qty + ' x ' + o.product));
+      a.appendChild(C.el('span', 'w30 pj text-xs', new Date(o.at).toLocaleDateString()));
       box.appendChild(a);
     }
   }
 
   async function load() {
     const r = await C.api('/api/catalog');
-    if (!r.ok) {
-      $('grid').textContent = C.t('error');
-      return;
-    }
+    if (!r.ok) return;
+    const first = !cat;
     cat = r.data;
-    if (!coin && cat.coins.length) coin = cat.coins[0].id;
     renderHero();
     renderGrid();
-    if (current) refreshBuy();
-  }
-
-  // ---------- buy dialog ----------
-  function maxFor(p) {
-    return Math.min(p.prices.length, cat.maxQuantity);
-  }
-
-  function refreshBuy() {
-    const p = cat.products.find((x) => x.id === current);
-    if (!p || !p.stock) {
-      showErr(C.t('out_of_stock'));
-      $('payBtn').disabled = true;
-      return;
-    }
-    const q = $('qty');
-    const max = maxFor(p);
-    q.max = String(max);
-    let n = Math.max(1, Math.min(max, parseInt(q.value, 10) || 1));
-    q.value = String(n);
-    $('buyStock').textContent = C.t('left', { stock: p.stock });
-    $('total').textContent = C.money(totalFor(p, n));
-    const flat = p.prices.slice(0, n).every((c) => c === p.prices[0]);
-    $('eachNote').classList.toggle('hidden', flat);
-    $('payBtn').disabled = false;
-  }
-
-  function renderCoins() {
-    const box = $('coins');
-    box.textContent = '';
-    for (const c of cat.coins) {
-      const b = C.el('button', 'coin' + (c.id === coin ? ' on' : ''), c.label);
-      b.type = 'button';
-      b.title = c.name;
-      b.style.setProperty('--coin', c.color || '#33BFFF');
-      b.addEventListener('click', () => { coin = c.id; renderCoins(); });
-      box.appendChild(b);
+    if (first) {
+      renderCreators();
+      renderReviews();
     }
   }
-
-  function showErr(msg) {
-    const e = $('buyErr');
-    e.textContent = msg || '';
-    e.classList.toggle('hidden', !msg);
-  }
-
-  function openBuy(pid) {
-    const p = cat.products.find((x) => x.id === pid);
-    if (!p) return;
-    current = pid;
-    $('buyName').textContent = p.name;
-    C.drawCape($('buyCape'), p.texture);
-    $('qty').value = '1';
-    showErr('');
-    renderCoins();
-    refreshBuy();
-    $('buy').showModal();
-  }
-
-  async function pay() {
-    const p = cat.products.find((x) => x.id === current);
-    const n = parseInt($('qty').value, 10) || 1;
-    const btn = $('payBtn');
-    btn.disabled = true;
-    showErr('');
-    const expected = totalFor(p, n);
-    const r = await C.api('/api/checkout', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ productId: p.id, quantity: n, coin, expectedTotalCents: expected }),
-    });
-    if (r.status === 201) {
-      C.saveOrder({ token: r.data.token, ref: r.data.ref, product: p.name, qty: n, at: Date.now() });
-      location.href = '/order#' + r.data.token;
-      return;
-    }
-    btn.disabled = false;
-    const err = r.data && r.data.error;
-    if (r.data && r.data.catalog) { cat.products = r.data.catalog; renderGrid(); refreshBuy(); }
-    if (err === 'price_changed') showErr(C.t('price_changed', { total: C.money(r.data.totalCents) }));
-    else if (err === 'out_of_stock') showErr(C.t('out_of_stock'));
-    else if (err === 'too_many_open') showErr(C.t('too_many_open'));
-    else if (err === 'slow_down') showErr(C.t('slow_down'));
-    else if (err === 'busy') showErr(C.t('busy'));
-    else showErr(C.t('error'));
-  }
-
-  $('qtyMinus').addEventListener('click', () => { $('qty').value = String((parseInt($('qty').value, 10) || 1) - 1); refreshBuy(); });
-  $('qtyPlus').addEventListener('click', () => { $('qty').value = String((parseInt($('qty').value, 10) || 1) + 1); refreshBuy(); });
-  $('qty').addEventListener('change', refreshBuy);
-  $('payBtn').addEventListener('click', pay);
-  $('buy').addEventListener('close', () => { current = null; });
 
   C.loadCopy().then(() => {
     renderOrders();

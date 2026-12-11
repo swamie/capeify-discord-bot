@@ -346,7 +346,11 @@ async function deliver(client, orderId, { force = false } = {}) {
   if (o.source === 'web') {
     // Website order: the codes show only on the buyer's private order page. Nothing is sent anywhere.
     await dmSupplierShares(client, res.shares, p);
-    await guild.log(client, new Card().text(`✅ Delivered website order #${o.id} · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes shown on the buyer's private order page only`).payload());
+    const mailed = await require('../store/email').sendCodes(o.id).catch((e) => {
+      console.error(`order #${o.id} email:`, e.message);
+      return false;
+    });
+    await guild.log(client, new Card().text(`✅ Delivered website order #${o.id} · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes on the buyer's private order page${mailed ? ' and emailed' : ''}`).payload());
     refreshShop(client);
     return;
   }

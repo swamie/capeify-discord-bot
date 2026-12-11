@@ -23,8 +23,14 @@ No new keys needed: it uses the bot's existing .env (wallet, CODE_SECRET). Keep 
    STORE_TRUST_PROXY=1
    STORE_ORIGIN=https://capeify.com,https://www.capeify.com
    ```
-3. Restart: `sudo systemctl restart capeify-bot`, then check `journalctl -u capeify-bot -n 30` shows `Website store on http://127.0.0.1:8080`.
-4. Only for a new box: install Caddy with a Cloudflare Origin Certificate (Cloudflare dashboard > SSL/TLS > Origin Server > Create, save as `/etc/caddy/origin.pem` and `/etc/caddy/origin.key`). Normal Let's Encrypt won't work behind Cloudflare's proxy with "Always use HTTPS" on.
+   Optional, to email buyers their codes like the old site: `RESEND_API_KEY=...` (from resend.com, same account the old site used for receipt.capeify.com).
+3. Copy the creator photos from the old site before DNS moves:
+   ```
+   cd /opt/capeify-discord-bot && sudo mkdir -p src/store/public/creators && for n in jooonah dewier xflxme; do sudo curl -fsSL https://capeify.com/creators/$n.jpg -o src/store/public/creators/$n.jpg; done
+   ```
+   (Without them the site shows the creators' initials.)
+4. Restart: `sudo systemctl restart capeify-bot`, then check `journalctl -u capeify-bot -n 30` shows `Website store on http://127.0.0.1:8080`.
+5. Only for a new box: install Caddy with a Cloudflare Origin Certificate (Cloudflare dashboard > SSL/TLS > Origin Server > Create, save as `/etc/caddy/origin.pem` and `/etc/caddy/origin.key`). Normal Let's Encrypt won't work behind Cloudflare's proxy with "Always use HTTPS" on.
    ```
    sudo apt install -y caddy
    ```
@@ -42,8 +48,8 @@ No new keys needed: it uses the bot's existing .env (wallet, CODE_SECRET). Keep 
    }
    ```
    `sudo systemctl reload caddy`
-5. If the IP changed, update the A records in Cloudflare.
-6. Test: open https://capeify.com, buy the cheapest cape with a small amount, check the code shows on the order page and the order appears in the staff log.
+6. If the IP changed, update the A records in Cloudflare.
+7. Test: open https://capeify.com, buy the cheapest cape with a small amount, check the code shows on the order page and the order appears in the staff log.
 
 ## Notes
 
