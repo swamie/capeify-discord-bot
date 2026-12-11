@@ -948,3 +948,31 @@ Never. Anyone DMing you claiming to be staff is a scammer.
 
 ## banner.strip.support
 Support
+
+# Maintenance mode (/maintenance on)
+
+## banner.maintenance.headline
+Back soon
+
+## banner.maintenance.pill
+Maintenance
+
+## banner.maintenance.sub
+We're setting up the new Capeify. Stay in the server, the channels come back on their own.
+
+## banner.maintenance.small
+New shop · New channels
+
+## maint.title
+### We're rebuilding
+
+## maint.body
+Capeify is getting a fresh setup. The old channels are tucked away while we put the new shop together, so there's nothing to click just yet.
+
+Stay in the server. The new channels will show up for you on their own once we're done.
+
+## maint.footer
+-# Updates land here first. Staff only talk to you inside tickets, so ignore any DMs claiming otherwise.
+
+## maint.topic
+Capeify is being rebuilt. Back soon.

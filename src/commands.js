@@ -12,6 +12,7 @@ const panels = require('./features/panels');
 const funds = require('./features/funds');
 const vet = require('./features/trust');
 const tokens = require('./features/tokens');
+const maintenance = require('./features/maintenance');
 
 const PANELS = {
   welcome: panels.welcomePanel,
@@ -118,6 +119,7 @@ const defs = [
     .addSubcommand((s) => s.setName('test').setDescription('Check one code without redeeming it')
       .addStringOption((o) => o.setName('code').setDescription('The cape code').setRequired(true))
       .addStringOption((o) => o.setName('cape').setDescription('Cape it should be (optional)').setAutocomplete(true))),
+  maintenance.def,
 ];
 
 async function run(interaction) {
@@ -159,6 +161,7 @@ async function run(interaction) {
   if (name === 'funds') return funds.command(interaction);
   if (name === 'vet') return vet.command(interaction);
   if (name === 'tokens') return tokens.command(interaction);
+  if (name === 'maintenance') return maintenance.command(interaction);
 
   if (name === 'product') {
     if (!staff) return interaction.reply(note(t('common.no_permission')));
