@@ -241,6 +241,40 @@
     "host": "127.0.0.1",
     "maxOpenPerIp": 2,
     "maxOpenOrders": 60,
-    "checkoutPerTenMinutes": 6
+    "checkoutPerTenMinutes": 6,
+    "creators": [
+      {
+        "name": "Jooonah",
+        "url": "https://youtube.com/@Jooonah",
+        "subs": "108K",
+        "image": "jooonah.jpg"
+      },
+      {
+        "name": "Dewier",
+        "url": "https://youtube.com/@Dewier",
+        "subs": "165K",
+        "image": "dewier.jpg"
+      },
+      {
+        "name": "xFlxme",
+        "url": "https://youtube.com/@xFlxme",
+        "subs": "52K",
+        "image": "xflxme.jpg"
+      }
+    ],
+    "reviews": [
+      {
+        "name": "Spliz",
+        "text": "successfully claimed the cape and very fast delivery"
+      },
+      {
+        "name": "Kiwisnapper",
+        "text": "Very trustworthy. got it within 5 minutes"
+      },
+      {
+        "name": "Xyz",
+        "text": "fairly priced, and trusted. if you are scared to buy capes then this is your chance to do so without worrying"
+      }
+    ]
   }
 }

@@ -45,7 +45,10 @@ function shelf(prices) {
   prices.forEach((p, i) => codes.add(id, `sup${i % 3}`, p, [`CODE-${seq}-${i}-${Math.random().toString(36).slice(2)}`]));
   return id;
 }
-const post = (p, body, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+const post = (p, body, headers = {}) => {
+  const b = p === '/api/checkout' && body.acceptTerms === undefined ? { ...body, acceptTerms: true } : body;
+  return fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(b) });
+};
 const getOrder = (token) => fetch(`${base}/api/order`, { headers: { 'x-order-token': token } });
 let ipN = 0;
 /** Each test pretends to be a different visitor so the per-IP limits don't leak between tests. */
@@ -210,7 +213,7 @@ test('bad input is rejected', async () => {
 });
 
 test('pages are served with strict security headers and no em dashes', async () => {
-  for (const p of ['/', '/order']) {
+  for (const p of ['/', '/checkout', '/order']) {
     const r = await fetch(base + p);
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
@@ -226,4 +229,48 @@ test('pages are served with strict security headers and no em dashes', async () 
 test('website orders are not swept up as half-opened Discord orders', () => {
   assert.ok(orders.openWebCount() > 0, 'there are open website orders with no ticket');
   assert.equal(orders.halfOpened(Date.now()).filter((o) => o.source === 'web').length, 0);
+});
+
+test('terms must be accepted', async () => {
+  const pid = shelf([100]);
+  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 100, acceptTerms: false }, asVisitor());
+  assert.equal(r.status, 400);
+  assert.equal((await r.json()).error, 'terms');
+});
+
+test('old site links still work: capes have their short key', async () => {
+  const cat = await fetch(`${base}/api/catalog`).then((r) => r.json());
+  const home = cat.products.find((p) => p.name === 'Home Cape');
+  assert.equal(home.key, 'home');
+  assert.ok(home.texture);
+  assert.equal(cat.reviews.length, 3, 'falls back to the saved reviews when Discord has none yet');
+});
+
+test('email delivery: needs a valid email, and sends the codes once after delivery', async () => {
+  const email = require('../src/store/email');
+  process.env.RESEND_API_KEY = 're_test';
+  const sent = [];
+  email._test.setFetch(async (url, opts) => { sent.push({ url, body: JSON.parse(opts.body) }); return { ok: true }; });
+  try {
+    const pid = shelf([200]);
+    const h = asVisitor();
+    const bad = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 200, email: 'nope' }, h);
+    assert.equal(bad.status, 400);
+    const { token, ref } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 200, email: 'Buyer@Example.com' }, h).then((x) => x.json());
+    await settle();
+    assert.equal(orders.get(ref).web_email, 'buyer@example.com');
+    const v = await getOrder(token).then((x) => x.json());
+    assert.equal(v.email, 'b***@example.com');
+    assert.equal(await email.sendCodes(ref), false, 'nothing is sent before delivery');
+    orders.fulfill(ref);
+    assert.equal(await email.sendCodes(ref), true);
+    assert.equal(await email.sendCodes(ref), false, 'only once');
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].body.to, ['buyer@example.com']);
+    assert.match(sent[0].body.text, /CODE-/);
+    assert.ok(sent[0].body.text.includes(`/order#${token}`), 'email links back to the private order page');
+    assert.ok(!sent[0].body.text.includes('\u2014'));
+  } finally {
+    delete process.env.RESEND_API_KEY;
+  }
 });

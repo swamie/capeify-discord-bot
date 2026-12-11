@@ -4,60 +4,93 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>{{web.title}}</title>
+<title>Order | Capeify</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/base.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="top">
-  <a class="wordmark" href="/"><span>Cape</span><b>ify</b></a>
-  <nav><a href="{{web.discord_url}}" rel="noopener" target="_blank">{{web.nav_discord}}</a></nav>
-</header>
+<main class="min-h-screen">
+  <nav class="nav solid">
+    <div class="nav-inner max-w-5xl mx-auto px-6 md:px-10 flex items-center justify-between">
+      <a href="/" class="text-2xl font-extrabold tracking-tight text-white of">Cape<span class="blue">ify</span></a>
+      <a href="/" class="back-link flex items-center gap-1.5 text-sm pj"><i data-icon="arrow-left"></i> {{web.back_to_shop}}</a>
+    </div>
+  </nav>
 
-<main class="order-page">
-  <div class="order-card" id="card">
-    <div class="order-head">
-      <canvas class="cape" width="10" height="16" id="cape"></canvas>
-      <div>
-        <h1 id="title"></h1>
-        <p class="muted" id="summary"></p>
+  <div class="max-w-5xl mx-auto px-6 md:px-10 py-12 md:py-16">
+    <div class="flex flex-col lg:flex-row gap-10 lg:gap-16">
+      <div class="flex-1 min-w-0">
+        <h1 class="text-3xl md:text-4xl font-black text-white mb-6 of" id="title">&nbsp;</h1>
+
+        <ol class="track grid grid-cols-3 gap-2 mb-8" id="track">
+          <li class="pt-2 text-xs font-semibold of" data-step="1"></li>
+          <li class="pt-2 text-xs font-semibold of" data-step="2"></li>
+          <li class="pt-2 text-xs font-semibold of" data-step="3"></li>
+        </ol>
+
+        <div class="flex items-center gap-3 mb-2">
+          <span class="spinner animate-spin hidden" id="spin"></span>
+          <h2 class="text-xl font-bold text-white of" id="stateTitle">{{web.loading}}</h2>
+        </div>
+        <p class="text-sm leading-relaxed mb-8 w45 pj" id="stateBody"></p>
+
+        <div class="hidden flex-col sm:flex-row gap-6 mb-8" id="pay">
+          <img id="qr" class="qr rounded-2xl shrink-0 mx-auto" alt="QR code" width="216" height="216">
+          <div class="flex-1 min-w-0 flex flex-col gap-3">
+            <div class="copy-row rounded-xl px-4 py-3">
+              <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.amount_label}}</p>
+              <div class="flex items-center justify-between gap-3"><code class="text-sm font-bold text-white break-all" id="amount"></code><button class="copy-btn shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold of" data-copy="amount">{{web.copy}}</button></div>
+            </div>
+            <div class="copy-row rounded-xl px-4 py-3">
+              <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.address_label}}</p>
+              <div class="flex items-center justify-between gap-3"><code class="text-sm font-bold text-white break-all" id="address"></code><button class="copy-btn shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold of" data-copy="address">{{web.copy}}</button></div>
+            </div>
+            <div class="copy-row rounded-xl px-4 py-3">
+              <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.network_label}}</p>
+              <p class="text-sm font-semibold text-white pj" id="network"></p>
+            </div>
+            <div class="timer rounded-xl px-4 py-3 flex items-center justify-between" id="timer">
+              <span class="flex items-center gap-2 text-xs font-semibold w60 of"><i data-icon="clock"></i><span id="timerLbl">{{web.time_left}}</span></span>
+              <strong class="text-2xl font-black text-white of" id="timeLeft"></strong>
+            </div>
+          </div>
+        </div>
+
+        <ul class="hidden flex-col gap-3 mb-8" id="codes"></ul>
+
+        <div class="flex flex-wrap gap-3">
+          <button class="btn-ghost hidden px-6 py-3 rounded-xl text-sm font-bold of" id="cancelBtn">{{web.cancel_order}}</button>
+        </div>
       </div>
-      <strong class="price" id="price"></strong>
+
+      <div class="lg:w-[380px] flex-shrink-0 flex flex-col gap-4">
+        <div class="summary rounded-2xl p-6 md:p-8">
+          <h2 class="text-lg font-bold text-white mb-6 of">{{web.summary_title}}</h2>
+          <div class="flex gap-4 mb-6 pb-6 sep">
+            <div class="thumb w-[50px] h-[80px] rounded-lg overflow-hidden flex-shrink-0 flex items-center justify-center" id="sumCape"></div>
+            <div class="flex-1 min-w-0">
+              <p class="text-sm font-bold text-white of" id="sumName"></p>
+              <p class="text-xs mt-0.5 w30 pj" id="sumQty"></p>
+              <p class="text-xs mt-2 w30 pj" id="sumCoin"></p>
+            </div>
+          </div>
+          <div class="flex justify-between items-baseline"><span class="text-base font-bold text-white of">{{web.summary_total}}</span><span class="text-2xl font-black text-white of" id="sumTotal"></span></div>
+        </div>
+        <div class="summary rounded-2xl p-6">
+          <p class="text-sm font-bold text-white mb-1 of">{{web.order_save}}</p>
+          <p class="text-xs leading-relaxed mb-4 w35 pj">{{web.order_private}}</p>
+          <p class="text-xs mb-4 blue pj hidden" id="emailed"></p>
+          <button class="copy-btn px-4 py-2 rounded-lg text-xs font-semibold of" id="copyLink">{{web.order_copy_link}}</button>
+        </div>
+      </div>
     </div>
 
-    <ol class="track" id="track">
-      <li data-step="1"></li><li data-step="2"></li><li data-step="3"></li>
-    </ol>
-
-    <h2 id="stateTitle">{{web.loading}}</h2>
-    <p id="stateBody" class="muted"></p>
-
-    <div class="pay hidden" id="pay">
-      <img id="qr" alt="QR code" width="220" height="220">
-      <div class="pay-fields">
-        <div class="field"><span class="lbl">{{web.amount_label}}</span><code id="amount"></code><button class="btn small" data-copy="amount">{{web.copy}}</button></div>
-        <div class="field"><span class="lbl">{{web.address_label}}</span><code id="address" class="wrap"></code><button class="btn small" data-copy="address">{{web.copy}}</button></div>
-        <div class="field"><span class="lbl">{{web.network_label}}</span><span id="network"></span></div>
-        <div class="timer" id="timer"><span class="lbl" id="timerLbl">{{web.time_left}}</span><strong id="timeLeft"></strong></div>
-      </div>
-    </div>
-
-    <ul class="codes hidden" id="codes"></ul>
-
-    <div class="row-actions">
-      <button class="btn ghost hidden" id="cancelBtn">{{web.cancel_order}}</button>
-      <a class="btn ghost" href="/">{{web.back_to_shop}}</a>
+    <div class="mt-16 pt-8 text-center divide-top">
+      <p class="text-[11px] w15 pj">{{web.help}} <a href="{{web.discord_url}}" target="_blank" rel="noopener noreferrer" class="blue">{{web.help_discord}}</a> {{web.help_email}} <a href="mailto:{{web.support_email}}" class="blue">{{web.support_email}}</a></p>
     </div>
   </div>
-
-  <aside class="save" id="save">
-    <strong>{{web.order_save}}</strong>
-    <p class="muted small">{{web.order_private}}</p>
-    <button class="btn small" id="copyLink">{{web.order_copy_link}}</button>
-    <p class="muted small">{{web.support_line}}</p>
-  </aside>
 </main>
-
 <script src="/common.js"></script>
 <script src="/order.js"></script>
 </body>

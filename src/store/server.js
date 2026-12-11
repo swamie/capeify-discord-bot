@@ -17,7 +17,8 @@ const crypto = require('node:crypto');
 const QRCode = require('qrcode');
 const config = require('../../config.json');
 const content = require('../content');
-const { products, orders, codes, db } = require('../db');
+const { products, orders, codes, db, crypt } = require('../db');
+const email = require('./email');
 
 const S = { port: 8080, host: '127.0.0.1', maxOpenPerIp: 2, maxOpenOrders: 60, checkoutPerTenMinutes: 6, ...(config.store || {}) };
 const SHOP = config.shop;
@@ -56,6 +57,7 @@ const SECURITY_HEADERS = {
   'permissions-policy': 'camera=(), microphone=(), geolocation=()',
   'cross-origin-opener-policy': 'same-origin',
   'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'strict-transport-security': 'max-age=31536000',
 };
 
 function send(res, status, body, type = 'application/json; charset=utf-8', extra = {}) {
@@ -111,10 +113,21 @@ function sameOrigin(req) {
   }
 }
 
-function textureFor(p) {
+/** The short name the old site used in links (?cape=home), and the cape's real front texture. */
+function capeKey(p) {
   const n = String(p.name).toLowerCase().replace(/minecraft|cape|[^a-z]/g, '');
-  const key = Object.keys(TEXTURES).find((k) => k !== '_note' && (n.startsWith(k) || k.startsWith(n)));
+  return Object.keys(TEXTURES).find((k) => k !== '_note' && n && (n.startsWith(k) || k.startsWith(n))) || null;
+}
+function textureFor(p) {
+  const key = capeKey(p);
   return key ? TEXTURES[key] : null;
+}
+
+/** Latest vouches from Discord for the reviews strip, falling back to config.store.reviews. */
+function reviews(nameOf) {
+  const rows = db.prepare(`SELECT user_id, comment FROM vouches WHERE comment IS NOT NULL AND TRIM(comment) != '' ORDER BY number DESC LIMIT 3`).all();
+  const live = rows.map((r) => ({ name: (nameOf && nameOf(r.user_id)) || 'Verified buyer', text: String(r.comment).slice(0, 160) }));
+  return live.length >= 3 ? live : (S.reviews || []).slice(0, 3);
 }
 
 const coinsPublic = () => config.coins.map((c) => ({ id: c.id, label: c.label, name: c.name, color: c.color }));
@@ -127,6 +140,7 @@ function catalog() {
     stock: p.stock,
     minPrice: p.min_price,
     prices: p.stock ? products.cheapest(p.id, maxQty()).map((c) => c.price_cents) : [],
+    key: capeKey(p) || String(p.id),
     texture: textureFor(p),
   }));
 }
@@ -155,6 +169,7 @@ function viewOrder(o) {
     expiresAt: o.expires_at,
     timerStopped: Boolean(o.pay_seen_at),
     canCancel: o.status === 'pending' && !o.pay_seen_at,
+    email: o.web_email ? o.web_email.replace(/^(.)[^@]*(@.*)$/, '$1***$2') : null,
     reason: o.status === 'cancelled' && ['out_of_stock', 'setup_failed'].includes(o.last_status) ? o.last_status : null,
   };
   if (o.status === 'pending' && o.payment_id && state !== 'held') {
@@ -181,7 +196,8 @@ async function qrFor(o, provider) {
 function page(name) {
   return fs.readFileSync(path.join(PUBLIC, name), 'utf8').replace(/\{\{([a-z0-9_.]+)\}\}/g, (_, k) => esc(content.t(k)));
 }
-const STATIC = { '/app.js': 'application/javascript', '/order.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
+const STATIC = { '/app.js': 'application/javascript', '/checkout.js': 'application/javascript', '/order.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/base.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
+const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i;
 
 function copyStrings() {
   const out = {};
@@ -198,7 +214,7 @@ function copyStrings() {
  *   log(text)      -> staff log line (never includes codes or tokens)
  */
 function createStore(hooks) {
-  const { screen, provider, refresh = () => {}, log = () => {} } = hooks;
+  const { screen, provider, refresh = () => {}, log = () => {}, nameOf = null } = hooks;
 
   /** Runs after the order is reserved: checks codes, then makes the payment address. */
   async function prepare(o) {
@@ -234,6 +250,12 @@ function createStore(hooks) {
     if (!Number.isInteger(pid) || !Number.isInteger(qty) || qty < 1 || qty > maxQty() || !coin || !Number.isInteger(expected) || expected < 1) {
       return json(res, 400, { error: 'bad_request' });
     }
+    let mail = null;
+    if (email.enabled()) {
+      mail = String(body.email || '').trim().toLowerCase();
+      if (!EMAIL_RE.test(mail) || mail.length > 254) return json(res, 400, { error: 'bad_email' });
+    }
+    if (body.acceptTerms !== true) return json(res, 400, { error: 'terms' });
     const p = products.get(pid);
     if (!p || !p.active) return json(res, 404, { error: 'not_found' });
     // Stop one visitor (or a bot) from holding the whole shelf with unpaid orders.
@@ -252,6 +274,7 @@ function createStore(hooks) {
     }
     if (!o) return json(res, 409, { error: 'out_of_stock', catalog: catalog() });
     if (o.priceChanged) return json(res, 409, { error: 'price_changed', totalCents: o.total_cents, catalog: catalog() });
+    if (mail) orders.update(o.id, { web_email: mail, web_token_enc: crypt.encrypt(token) });
     refresh();
     log(`🌐 Website order #${o.id} opened · ${qty}x ${p.name} · $${(o.total_cents / 100).toFixed(2)} · ${coin.label}`);
     prepare(o); // runs in the background, the page polls
@@ -273,6 +296,13 @@ function createStore(hooks) {
 
     if (req.method === 'GET') {
       if (p === '/' || p === '/index.html') return send(res, 200, page('index.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-cache' });
+      if (p === '/checkout') return send(res, 200, page('checkout.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-cache' });
+      if (p.startsWith('/creators/')) {
+        const f = path.basename(p);
+        const file = path.join(PUBLIC, 'creators', f);
+        if (!/^[\w.-]+\.(jpg|jpeg|png|webp)$/.test(f) || !fs.existsSync(file)) return json(res, 404, { error: 'not_found' });
+        return send(res, 200, fs.readFileSync(file), f.endsWith('png') ? 'image/png' : f.endsWith('webp') ? 'image/webp' : 'image/jpeg', { 'cache-control': 'public, max-age=86400' });
+      }
       if (p === '/order') return send(res, 200, page('order.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-store' });
       if (STATIC[p]) return send(res, 200, fs.readFileSync(path.join(PUBLIC, p.slice(1))), STATIC[p], { 'cache-control': 'public, max-age=300' });
       if (p.startsWith('/fonts/')) {
@@ -280,7 +310,13 @@ function createStore(hooks) {
         if (!/^[\w.-]+\.(woff2|otf|ttf)$/.test(f) || !fs.existsSync(path.join(FONTS, f))) return json(res, 404, { error: 'not_found' });
         return send(res, 200, fs.readFileSync(path.join(FONTS, f)), f.endsWith('woff2') ? 'font/woff2' : 'font/otf', { 'cache-control': 'public, max-age=86400' });
       }
-      if (p === '/api/catalog') return json(res, 200, { products: catalog(), coins: coinsPublic(), maxQuantity: maxQty(), reserveMinutes: SHOP.reserveMinutes });
+      if (p === '/api/catalog') {
+        return json(res, 200, {
+          products: catalog(), coins: coinsPublic(), maxQuantity: maxQty(), reserveMinutes: SHOP.reserveMinutes,
+          emailDelivery: email.enabled(), reviews: reviews(nameOf),
+          creators: (S.creators || []).map((c) => ({ ...c, image: c.image && fs.existsSync(path.join(PUBLIC, 'creators', path.basename(c.image))) ? `/creators/${path.basename(c.image)}` : null })),
+        });
+      }
       if (p === '/api/copy') return json(res, 200, copyStrings());
       if (p === '/api/order') {
         if (limited(ip, 'order', 60, 60000)) return json(res, 429, { error: 'slow_down' });
@@ -349,4 +385,4 @@ function start(hooks) {
   return server;
 }
 
-module.exports = { createStore, start, catalog, viewOrder, _test: { resetLimits: () => buckets.clear() } };
+module.exports = { createStore, start, catalog, viewOrder, capeKey, _test: { resetLimits: () => buckets.clear() } };

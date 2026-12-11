@@ -6,89 +6,170 @@
 <title>{{web.title}}</title>
 <meta name="description" content="{{web.description}}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/base.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="top">
-  <a class="wordmark" href="/"><span>Cape</span><b>ify</b></a>
-  <nav>
-    <a href="#orders" class="nav-orders hidden" id="navOrders">{{web.nav_orders}}</a>
-    <a href="{{web.discord_url}}" id="navDiscord" rel="noopener" target="_blank">{{web.nav_discord}}</a>
-  </nav>
-</header>
+<nav class="nav fixed top-0 left-0 right-0 z-50">
+  <div class="nav-inner max-w-7xl mx-auto px-6 md:px-10 flex items-center justify-between">
+    <a href="/" class="text-2xl font-extrabold tracking-tight text-white of">Cape<span class="blue">ify</span></a>
+    <div class="flex items-center gap-3">
+      <a href="#orders" id="navOrders" class="hidden text-xs font-semibold pj back-link">{{web.nav_orders}}</a>
+      <a href="/checkout" class="pill-btn flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold pj">{{web.nav_checkout}} <i data-icon="arrow-right"></i></a>
+    </div>
+  </div>
+</nav>
 
 <main>
-  <section class="hero">
-    <div class="hero-text">
-      <h1>{{web.hero_title}}</h1>
-      <p>{{web.hero_body}}</p>
-      <ul class="points">
-        <li>{{web.point_1}}</li>
-        <li>{{web.point_2}}</li>
-        <li>{{web.point_3}}</li>
-      </ul>
+  <!-- Hero: cycles through the capes in stock -->
+  <section class="hero relative flex items-center">
+    <div class="hero-grid absolute inset-0 pointer-events-none"></div>
+    <div class="hero-glow absolute pointer-events-none"></div>
+    <div class="relative z-10 max-w-7xl mx-auto px-6 md:px-10 w-full pt-28 pb-20">
+      <div class="flex flex-col lg:flex-row items-center gap-8 lg:gap-0">
+        <div class="w-full lg:w-[48%] flex-shrink-0">
+          <div class="hero-stage relative mx-auto">
+            <div class="halo"></div>
+            <div class="cape3d hero-fade" id="heroCape"></div>
+          </div>
+        </div>
+        <div class="w-full lg:w-[52%] text-center lg:text-left lg:pl-8 hero-fade" id="heroText">
+          <h1 class="leading-[0.95] mb-6 of">{{web.hero_pre}}<br><span class="blue" id="heroName">&nbsp;</span><span id="heroTail"></span></h1>
+          <p class="text-base md:text-lg leading-relaxed mb-6 max-w-md mx-auto lg:mx-0 w45 pj">{{web.hero_body}}</p>
+          <div class="flex items-baseline gap-3 mb-1 justify-center lg:justify-start">
+            <span class="text-5xl font-black text-white of" id="heroPrice"></span>
+          </div>
+          <div class="flex items-center gap-3 mb-6 justify-center lg:justify-start">
+            <span class="text-xs font-bold tracking-wide uppercase blue of">{{web.hero_lowest}}</span>
+            <span class="w15">·</span>
+            <span class="text-xs stock-tag pj" id="heroStock"></span>
+          </div>
+          <div class="flex flex-col sm:flex-row gap-3 justify-center lg:justify-start">
+            <a id="heroBuy" href="/checkout" class="btn-main group px-8 py-4 rounded-xl text-base font-bold text-white flex items-center justify-center gap-2 of">{{web.buy_now}} <i data-icon="arrow-right" class="transition-transform duration-200 group-hover:translate-x-0.5"></i></a>
+            <a href="#more-capes" class="btn-ghost px-8 py-4 rounded-xl text-base font-bold text-center of">{{web.more_capes_button}}</a>
+          </div>
+          <div class="flex items-center gap-2 mt-8 justify-center lg:justify-start" id="heroDots"></div>
+          <div class="flex flex-wrap items-center gap-5 mt-6 justify-center lg:justify-start">
+            <div class="flex items-center gap-1.5"><i data-icon="zap" class="feat-i"></i><span class="text-xs font-medium w30 pj">{{web.feat_1}}</span></div>
+            <div class="flex items-center gap-1.5"><i data-icon="shield" class="feat-i"></i><span class="text-xs font-medium w30 pj">{{web.feat_2}}</span></div>
+            <div class="flex items-center gap-1.5"><i data-icon="message-circle" class="feat-i"></i><span class="text-xs font-medium w30 pj">{{web.feat_3}}</span></div>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="hero-capes" id="heroCapes" aria-hidden="true"></div>
   </section>
 
-  <section class="shop">
-    <h2>{{web.shop_header}}</h2>
-    <div class="grid" id="grid"><p class="muted">{{web.loading}}</p></div>
+  <!-- Orders opened on this device -->
+  <section id="orders" class="hidden py-12 relative">
+    <div class="max-w-3xl mx-auto px-6 md:px-10">
+      <h2 class="text-xl font-bold text-white mb-4 of">{{web.orders_title}}</h2>
+      <div id="orderList" class="flex flex-col gap-2"></div>
+    </div>
   </section>
 
-  <section class="orders hidden" id="orders">
-    <h2>{{web.orders_header}}</h2>
-    <div id="orderList" class="order-list"></div>
+  <section id="more-capes" class="py-20 md:py-24 relative">
+    <div class="relative z-10 max-w-6xl mx-auto px-6 md:px-10">
+      <div class="text-center mb-12">
+        <h2 class="text-3xl md:text-4xl font-black text-white mb-3 of">{{web.more_title}} <span class="blue">{{web.more_title_blue}}</span></h2>
+        <p class="text-sm max-w-md mx-auto w35 pj">{{web.more_body}}</p>
+      </div>
+      <div class="flex justify-center gap-3 flex-wrap" id="grid"><p class="text-sm w30 pj">{{web.loading}}</p></div>
+    </div>
   </section>
 
-  <section class="how">
-    <h2>{{web.how_header}}</h2>
-    <ol class="steps">
-      <li><span class="n">1</span><p>{{web.how_1}}</p></li>
-      <li><span class="n">2</span><p>{{web.how_2}}</p></li>
-      <li><span class="n">3</span><p>{{web.how_3}}</p></li>
-    </ol>
+  <section class="py-20 md:py-24 relative">
+    <div class="relative z-10 max-w-6xl mx-auto px-6 md:px-10">
+      <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between mb-14 gap-4">
+        <div>
+          <h2 class="text-3xl md:text-4xl font-black text-white mb-3 of">{{web.trust_title}} <span class="blue">Capeify</span></h2>
+          <p class="text-sm max-w-lg w35 pj">{{web.trust_body}}</p>
+        </div>
+        <a href="{{web.discord_url}}" target="_blank" rel="noopener noreferrer" class="back-link text-sm font-semibold flex items-center gap-1.5 pj">{{web.trust_discord}} <i data-icon="arrow-right"></i></a>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="panel rounded-2xl p-6"><div class="icon-box w-11 h-11 rounded-xl flex items-center justify-center mb-4"><i data-icon="zap"></i></div><h4 class="text-base font-bold text-white mb-1.5 of">{{web.trust_1_title}}</h4><p class="text-sm leading-relaxed w40 pj">{{web.trust_1_body}}</p></div>
+        <div class="panel rounded-2xl p-6"><div class="icon-box w-11 h-11 rounded-xl flex items-center justify-center mb-4"><i data-icon="shield"></i></div><h4 class="text-base font-bold text-white mb-1.5 of">{{web.trust_2_title}}</h4><p class="text-sm leading-relaxed w40 pj">{{web.trust_2_body}}</p></div>
+        <div class="panel rounded-2xl p-6"><div class="icon-box w-11 h-11 rounded-xl flex items-center justify-center mb-4"><i data-icon="check"></i></div><h4 class="text-base font-bold text-white mb-1.5 of">{{web.trust_3_title}}</h4><p class="text-sm leading-relaxed w40 pj">{{web.trust_3_body}}</p></div>
+        <div class="panel rounded-2xl p-6"><div class="icon-box w-11 h-11 rounded-xl flex items-center justify-center mb-4"><i data-icon="message-circle"></i></div><h4 class="text-base font-bold text-white mb-1.5 of">{{web.trust_4_title}}</h4><p class="text-sm leading-relaxed w40 pj">{{web.trust_4_body}}</p></div>
+      </div>
+
+      <div class="mt-16 pt-16 divide-top" id="creatorsWrap">
+        <div class="text-center mb-10">
+          <h3 class="text-xl font-bold text-white mb-2 of">{{web.creators_title}} <span class="blue">{{web.creators_title_blue}}</span></h3>
+          <p class="text-sm max-w-md mx-auto w30 pj">{{web.creators_body}}</p>
+        </div>
+        <div class="flex justify-center gap-10 md:gap-16" id="creators"></div>
+      </div>
+
+      <div class="mt-16 pt-16 divide-top">
+        <h3 class="text-xl font-bold text-white mb-8 text-center of">{{web.how_title}}</h3>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div class="flex gap-4"><span class="text-3xl font-black flex-shrink-0 step-n of">01</span><div><h4 class="text-base font-bold text-white mb-1 of">{{web.how_1_title}}</h4><p class="text-sm leading-relaxed w35 pj">{{web.how_1_body}}</p></div></div>
+          <div class="flex gap-4"><span class="text-3xl font-black flex-shrink-0 step-n of">02</span><div><h4 class="text-base font-bold text-white mb-1 of">{{web.how_2_title}}</h4><p class="text-sm leading-relaxed w35 pj">{{web.how_2_body}}</p></div></div>
+          <div class="flex gap-4"><span class="text-3xl font-black flex-shrink-0 step-n of">03</span><div><h4 class="text-base font-bold text-white mb-1 of">{{web.how_3_title}}</h4><p class="text-sm leading-relaxed w35 pj">{{web.how_3_body}}</p></div></div>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <section class="faq">
-    <h2>{{web.faq_header}}</h2>
-    <details><summary>{{web.faq_q1}}</summary><p>{{web.faq_a1}}</p></details>
-    <details><summary>{{web.faq_q2}}</summary><p>{{web.faq_a2}}</p></details>
-    <details><summary>{{web.faq_q3}}</summary><p>{{web.faq_a3}}</p></details>
-    <details><summary>{{web.faq_q4}}</summary><p>{{web.faq_a4}}</p></details>
+  <section class="py-16 md:py-20 relative">
+    <div class="fade-line absolute top-0 left-1/2 -translate-x-1/2 h-px"></div>
+    <div class="relative z-10 max-w-6xl mx-auto px-6 md:px-10">
+      <div class="flex items-end justify-between mb-8">
+        <div>
+          <h2 class="text-3xl md:text-4xl font-black text-white mb-2 of">{{web.reviews_title}} <span class="blue">{{web.reviews_title_blue}}</span></h2>
+          <p class="text-xs w30 pj">{{web.reviews_body}}</p>
+        </div>
+        <a href="{{web.discord_url}}" target="_blank" rel="noopener noreferrer" class="hidden sm:flex items-center gap-1.5 text-xs font-semibold shrink-0 back-link pj">{{web.reviews_all}} <i data-icon="arrow-right"></i></a>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3" id="reviews"></div>
+    </div>
+  </section>
+
+  <section class="faq-wrap py-20 md:py-24 relative">
+    <div class="fade-line absolute top-0 left-1/2 -translate-x-1/2 h-px"></div>
+    <div class="max-w-2xl mx-auto px-6 md:px-10">
+      <h2 class="text-3xl md:text-4xl font-black text-white mb-2 text-center of">{{web.faq_title}}</h2>
+      <p class="text-sm text-center mb-10 w30 pj">{{web.faq_body}} <a href="{{web.discord_url}}" target="_blank" rel="noopener noreferrer" class="underline blue">Discord</a>.</p>
+      <div class="faq-box rounded-2xl px-6 md:px-8">
+        <details class="faq-item"><summary class="w-full flex items-center justify-between py-5 text-left"><span class="text-base font-semibold pr-4 text-white of">{{web.faq_q1}}</span><i data-icon="chevron-down" class="chev"></i></summary><p class="pb-5 text-sm leading-relaxed w50 pj">{{web.faq_a1}}</p></details>
+        <details class="faq-item"><summary class="w-full flex items-center justify-between py-5 text-left"><span class="text-base font-semibold pr-4 text-white of">{{web.faq_q2}}</span><i data-icon="chevron-down" class="chev"></i></summary><p class="pb-5 text-sm leading-relaxed w50 pj">{{web.faq_a2}}</p></details>
+        <details class="faq-item"><summary class="w-full flex items-center justify-between py-5 text-left"><span class="text-base font-semibold pr-4 text-white of">{{web.faq_q3}}</span><i data-icon="chevron-down" class="chev"></i></summary><p class="pb-5 text-sm leading-relaxed w50 pj">{{web.faq_a3}}</p></details>
+        <details class="faq-item"><summary class="w-full flex items-center justify-between py-5 text-left"><span class="text-base font-semibold pr-4 text-white of">{{web.faq_q4}}</span><i data-icon="chevron-down" class="chev"></i></summary><p class="pb-5 text-sm leading-relaxed w50 pj">{{web.faq_a4}}</p></details>
+        <details class="faq-item"><summary class="w-full flex items-center justify-between py-5 text-left"><span class="text-base font-semibold pr-4 text-white of">{{web.faq_q5}}</span><i data-icon="chevron-down" class="chev"></i></summary><p class="pb-5 text-sm leading-relaxed w50 pj">{{web.faq_a5}}</p></details>
+        <details class="faq-item"><summary class="w-full flex items-center justify-between py-5 text-left"><span class="text-base font-semibold pr-4 text-white of">{{web.faq_q6}}</span><i data-icon="chevron-down" class="chev"></i></summary><p class="pb-5 text-sm leading-relaxed w50 pj">{{web.faq_a6}}</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section class="py-20 relative">
+    <div class="cta-glow absolute inset-0 pointer-events-none"></div>
+    <div class="relative z-10 max-w-3xl mx-auto px-6 md:px-10 text-center">
+      <h2 class="cta-h text-3xl md:text-4xl font-black text-white mb-4 of">{{web.cta_title}}</h2>
+      <p class="text-sm mb-8 max-w-md mx-auto w40 pj">{{web.cta_body}}</p>
+      <a href="/checkout" class="cta-btn inline-block px-10 py-4 rounded-xl text-base font-bold text-white of">{{web.cta_button}}</a>
+    </div>
   </section>
 </main>
 
 <footer class="foot">
-  <a class="wordmark small" href="/"><span>Cape</span><b>ify</b></a>
-  <p>{{web.support_line}}</p>
-  <p class="muted">{{web.footer}}</p>
-</footer>
-
-<dialog id="buy" class="buy">
-  <form method="dialog" class="buy-inner" id="buyForm">
-    <button class="x" value="close" aria-label="{{web.close}}">&times;</button>
-    <div class="buy-head">
-      <canvas class="cape" width="10" height="16" id="buyCape"></canvas>
+  <div class="max-w-6xl mx-auto px-6 md:px-10 py-10">
+    <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 mb-8">
       <div>
-        <h3 id="buyName"></h3>
-        <p class="muted" id="buyStock"></p>
+        <span class="text-lg font-extrabold tracking-tight text-white of">Cape<span class="blue">ify</span></span>
+        <p class="text-xs mt-1.5 max-w-xs w25 pj">{{web.footer_tag}}</p>
+      </div>
+      <div class="flex flex-wrap gap-6">
+        <a href="mailto:{{web.support_email}}" class="text-sm pj">{{web.support_email}}</a>
+        <a href="{{web.discord_url}}" target="_blank" rel="noopener noreferrer" class="text-sm pj">Discord</a>
       </div>
     </div>
-    <label class="lbl">{{web.qty_label}}</label>
-    <div class="stepper">
-      <button type="button" id="qtyMinus" aria-label="-">&minus;</button>
-      <input id="qty" type="number" min="1" value="1" inputmode="numeric">
-      <button type="button" id="qtyPlus" aria-label="+">+</button>
+    <div class="sub pt-6 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <p class="text-[11px] w15 pj">{{web.footer_copy}}</p>
+      <span class="text-[11px] w12 pj">{{web.footer_crypto}}</span>
     </div>
-    <label class="lbl">{{web.coin_label}}</label>
-    <div class="coins" id="coins"></div>
-    <div class="total"><span>{{web.total_label}}</span><strong id="total"></strong></div>
-    <p class="muted small" id="eachNote">{{web.each_note}}</p>
-    <p class="err hidden" id="buyErr" role="alert"></p>
-    <button type="button" class="btn primary wide" id="payBtn">{{web.pay_button}}</button>
-  </form>
-</dialog>
+  </div>
+</footer>
 
 <script src="/common.js"></script>
 <script src="/app.js"></script>

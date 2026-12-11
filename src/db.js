@@ -106,7 +106,7 @@ try { db.exec('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0'); } ca
 // Added for fake listing protection.
 for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER', 'ALTER TABLE orders ADD COLUMN pay_seen_at INTEGER',
   // Website store (src/store): where the order came from, a hash of the buyer's private link, a hash of their IP.
-  "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT']) {
+  "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT']) {
   try { db.exec(sql); } catch {}
 }
 db.exec(`
@@ -481,7 +481,7 @@ const giveaways = {
   end: (id) => db.prepare('UPDATE giveaways SET ended = 1 WHERE id = ?').run(id),
 };
 
-module.exports = { db, tx, setting, products, codes, orders, suppliers, funds, trust, vouches, customers, tickets, giveaways, hashCode };
+module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, products, codes, orders, suppliers, funds, trust, vouches, customers, tickets, giveaways, hashCode };
 
 // Adds server cape emojis to product rows (p.emoji, p.label). Loaded last to avoid a require loop.
 require('./capes');

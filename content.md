@@ -1158,76 +1158,304 @@ Stay in the server. The new channels will show up for you on their own once we'r
 ## maint.topic
 Capeify is being rebuilt. Back soon.
 
-# Website store (src/store). Plain text only, no Discord markdown. {placeholders} are filled in by the page.
+# Website store (src/store). Same look as the old capeify.com. Plain text only, no Discord markdown. {placeholders} are filled in by the page.
 
 ## web.title
-Capeify · Minecraft cape codes
+Capeify | Minecraft Cape Codes
 
 ## web.description
-Minecraft cape codes, paid in crypto, shown to you the moment your payment confirms.
+Minecraft cape codes, sourced directly from events. Pay with crypto, get your code the moment the payment confirms.
 
-## web.hero_title
-Minecraft cape codes
+## web.discord_url
+https://discord.gg/capeify
 
-## web.hero_body
-Pick a cape, pay with crypto, and your code shows up on your private order page as soon as the payment confirms. Same stock and same prices as our Discord shop.
+## web.support_email
+support@capeify.com
 
-## web.nav_discord
-Discord
+## web.nav_checkout
+Buy a cape
 
 ## web.nav_orders
 My orders
 
-## web.point_1
-Lowest price first
+## web.hero_pre
+The Minecraft
 
-## web.point_2
-Every code checked twice
+## web.hero_body
+Sourced directly from official Minecraft events. Limited codes, instant delivery.
 
-## web.point_3
-7 coins accepted
+## web.hero_in_stock
+{stock} in stock
 
-## web.shop_header
+## web.hero_out
+Out of stock
+
+## web.hero_lowest
+Lowest price
+
+## web.buy_now
+Buy Now
+
+## web.more_capes_button
+More Capes
+
+## web.feat_1
+Instant delivery
+
+## web.feat_2
+Verified codes
+
+## web.feat_3
+24/7 Discord support
+
+## web.more_title
+More
+
+## web.more_title_blue
 Capes
 
-## web.from
-from {price}
-
-## web.left
-{stock} left
+## web.more_body
+Looking for something different? We've got you covered.
 
 ## web.sold_out
 Sold out
 
-## web.buy
-Buy
-
 ## web.loading
-Loading stock...
+Loading...
 
-## web.empty
-Nothing in stock right now. Check back soon or ask in our Discord.
+## web.trust_title
+Why people trust
 
-## web.pick_title
-{name}
+## web.trust_body
+Real codes, fast delivery, and a team that actually responds when you need help.
+
+## web.trust_discord
+Chat with us on Discord
+
+## web.trust_1_title
+Instant Delivery
+
+## web.trust_1_body
+Your code shows up the moment your payment confirms. No waiting, no manual processing.
+
+## web.trust_2_title
+Secure Checkout
+
+## web.trust_2_body
+Pay with crypto straight to our wallet. No account needed, and your order page is private to you.
+
+## web.trust_3_title
+Verified Authentic
+
+## web.trust_3_body
+Every code is checked with Microsoft before you pay and again right before it's delivered.
+
+## web.trust_4_title
+Real Support
+
+## web.trust_4_body
+We're here when you need us. Reach out on Discord anytime and talk to an actual person.
+
+## web.creators_title
+Backed by creators you
+
+## web.creators_title_blue
+watch
+
+## web.creators_body
+Minecraft creators who actually use and recommend our capes to their communities.
+
+## web.creators_subs
+{subs} subscribers
+
+## web.how_title
+How it works
+
+## web.how_1_title
+Pick your quantity
+
+## web.how_1_body
+Choose how many capes you want. Stock is updated live and shared with our Discord shop.
+
+## web.how_2_title
+Pay with crypto
+
+## web.how_2_body
+Scan the QR code or copy the address. Takes about 30 seconds.
+
+## web.how_3_title
+Get your code
+
+## web.how_3_body
+Your code shows on your order page the moment the payment confirms, and lands in your inbox too.
+
+## web.reviews_title
+What people are
+
+## web.reviews_title_blue
+saying
+
+## web.reviews_body
+Real reviews from our Discord community.
+
+## web.reviews_all
+See all reviews
+
+## web.faq_title
+Questions
+
+## web.faq_body
+Anything else? Ask us on
+
+## web.faq_q1
+How do I redeem my cape?
+
+## web.faq_a1
+Go to minecraft.net/redeem and enter your 25-character code, then equip the cape on your profile. You'll also need to open Bedrock Edition and equip it there, then log out and back in on minecraft.net. After that, go to your skin settings and select the cape.
+
+## web.faq_q2
+Where do the codes come from?
+
+## web.faq_a2
+Every code comes from official Minecraft events. Nothing is recycled or reused, and each one is checked with Microsoft before you pay and again before it's delivered.
+
+## web.faq_q3
+What can I pay with?
+
+## web.faq_a3
+Crypto: Bitcoin, Litecoin, Ethereum, Solana, USDT, USDC and DAI. You pay straight to our wallet.
+
+## web.faq_q4
+How long does delivery take?
+
+## web.faq_a4
+As soon as your payment confirms on the network. Litecoin and Solana take a minute or two, Bitcoin can take longer. Once we see your payment the timer stops, so you never lose your order.
+
+## web.faq_q5
+Is this the same stock as the Discord shop?
+
+## web.faq_a5
+Yes. The website and our Discord shop share one stock list, so a code can only ever be sold once and the prices always match.
+
+## web.faq_q6
+Something went wrong with my order?
+
+## web.faq_a6
+Message us on Discord or email support@capeify.com with your order number. We'll sort it out.
+
+## web.cta_title
+Your cape is waiting
+
+## web.cta_body
+We restock when we can, but availability depends on events. If it's in stock, don't sleep on it.
+
+## web.cta_button
+Get the Cape
+
+## web.footer_tag
+Minecraft cape codes, sourced directly from events.
+
+## web.footer_copy
+© 2026 Capeify. Not affiliated with Mojang Studios or Microsoft.
+
+## web.footer_crypto
+Crypto accepted
+
+## web.back
+Back
+
+## web.checkout_title
+Checkout
+
+## web.checkout_sub
+Your code shows on your private order page the moment your payment confirms.
+
+## web.checkout_sub_email
+Your code is emailed and shown on your order page the moment your payment confirms.
+
+## web.cape_label
+Cape
 
 ## web.qty_label
-How many
+Quantity
+
+## web.email_label
+Delivery Email
+
+## web.email_placeholder
+your-email@example.com
+
+## web.email_confirm_label
+Confirm email
+
+## web.email_confirm_placeholder
+Type the same email again
+
+## web.email_note
+Your redemption code(s) are sent to this address, so type it twice to make sure there's no typo.
+
+## web.email_mismatch
+The two emails don't match.
+
+## web.email_bad
+That email doesn't look right.
 
 ## web.coin_label
 Pay with
 
-## web.total_label
-Total
+## web.terms
+I understand that cape codes are non-refundable once delivered.
 
-## web.each_note
-Cheapest codes are used first, so the price can go up a little after the first few.
+## web.terms_needed
+Tick the box above to continue.
+
+## web.summary_title
+Order Summary
+
+## web.summary_item
+25-character redemption code
+
+## web.summary_each
+each
+
+## web.summary_subtotal
+Subtotal
+
+## web.summary_delivery
+Delivery
+
+## web.summary_instant
+Instant
+
+## web.summary_total
+Total
 
 ## web.pay_button
 Continue to payment
 
-## web.close
-Close
+## web.pay_button_sold_out
+Sold out
+
+## web.each_note
+Cheapest codes are sold first, so a bigger order can cost a little more per code.
+
+## web.secure_1
+256-bit SSL encrypted
+
+## web.secure_2
+Codes checked twice before delivery
+
+## web.secure_3
+Paid straight to our wallet, no middleman
+
+## web.help
+Need help?
+
+## web.help_discord
+Join our Discord
+
+## web.help_email
+or email
 
 ## web.price_changed
 The price just changed to {total}. Check it and press the button again.
@@ -1247,51 +1475,6 @@ The shop is very busy right now. Try again in a minute.
 ## web.error
 Something went wrong. Try again, or ask in our Discord.
 
-## web.how_header
-How it works
-
-## web.how_1
-Pick a cape and how many you want.
-
-## web.how_2
-Send the exact amount shown. Scan the QR code or copy the address.
-
-## web.how_3
-Your codes show on your private order page once the payment confirms.
-
-## web.faq_header
-Questions
-
-## web.faq_q1
-How do I redeem my code?
-
-## web.faq_a1
-Go to minecraft.net/redeem, sign in, and enter the code. Then pick the cape in your skin settings.
-
-## web.faq_q2
-Is this the same stock as the Discord shop?
-
-## web.faq_a2
-Yes. The website and the Discord shop share one stock list, so a code can only ever be sold once and the prices always match.
-
-## web.faq_q3
-Do I need an account?
-
-## web.faq_a3
-No. Every order gets its own private link. Keep it safe, it's the only way to see your codes.
-
-## web.faq_q4
-I paid but nothing happened.
-
-## web.faq_a4
-Crypto needs a few confirmations, which can take a while for Bitcoin. Once your payment is seen the timer stops, so you won't lose the order. If it's been over an hour, message us on Discord with your order number.
-
-## web.footer
-Not affiliated with Mojang Studios or Microsoft.
-
-## web.support_line
-Need help? Message us on Discord with your order number.
-
 ## web.order_title
 Order #{ref}
 
@@ -1304,11 +1487,17 @@ Save this link
 ## web.order_copy_link
 Copy link
 
-## web.order_link_copied
-Link copied
+## web.order_emailed
+Codes also go to {email}
 
-## web.order_summary
-{qty} x {product}
+## web.step_1
+Pay
+
+## web.step_2
+Confirming
+
+## web.step_3
+Delivered
 
 ## web.state_preparing
 Getting your order ready
@@ -1320,7 +1509,7 @@ We're checking your codes with Microsoft before you pay. This usually takes a fe
 Waiting for payment
 
 ## web.state_waiting_body
-Send exactly {amount} {coin} to the address below. Your codes are held for you until the timer runs out.
+Send exactly {amount} {coin}. Your codes are held for you until the timer runs out.
 
 ## web.state_confirming
 Payment seen
@@ -1389,7 +1578,7 @@ Copied
 Time left
 
 ## web.timer_stopped
-Timer stopped
+Timer stopped, payment seen
 
 ## web.cancel_order
 Cancel order
@@ -1397,29 +1586,33 @@ Cancel order
 ## web.cancel_confirm
 Press again to cancel
 
-## web.code_copy
-Copy
-
 ## web.code_replaced
 Replaced by staff
 
 ## web.back_to_shop
 Back to shop
 
-## web.orders_header
-Orders on this device
+## web.orders_title
+Your orders on this device
 
-## web.orders_none
-No orders on this device yet.
+# Codes email (sent through Resend when RESEND_API_KEY is set). {codes} is one code per line.
 
-## web.discord_url
-https://discord.gg/capeify
+## web.email_subject
+Your Capeify order #{ref}
 
-## web.step_1
-Pay
+## web.email_body
+Thanks for your order!
 
-## web.step_2
-Confirming
+Order #{ref}: {qty} x {product}
 
-## web.step_3
-Codes
+Your codes:
+{codes}
+
+Redeem them at minecraft.net/redeem, then pick the cape in your skin settings. Each code only works once.
+
+Your order page: {link}
+
+Need help? Message us on Discord ({discord}) or reply to support@capeify.com with your order number.
+
+## web.order_summary_qty
+Quantity: {qty}

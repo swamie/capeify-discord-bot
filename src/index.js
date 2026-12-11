@@ -66,6 +66,7 @@ client.once(Events.ClientReady, async (c) => {
     provider: payments.active(),
     refresh: () => shop.refreshShop(client),
     log: (text) => guild.log(client, new Card().text(text).payload()).catch(() => {}),
+    nameOf: (id) => { const u = client.users.cache.get(id); return u ? (u.globalName || u.username) : null; },
   });
 
   const safe = (fn) => () => fn().catch((e) => console.error(e));
