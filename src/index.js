@@ -60,6 +60,14 @@ client.once(Events.ClientReady, async (c) => {
 
   shop.clearHalfOpened(client);
 
+  // Website store (off unless STORE_PORT is set). Same process and database as the Discord shop.
+  require('./store/server').start({
+    screen: (o) => shop.screenOrder(client, o, true),
+    provider: payments.active(),
+    refresh: () => shop.refreshShop(client),
+    log: (text) => guild.log(client, new Card().text(text).payload()).catch(() => {}),
+  });
+
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);

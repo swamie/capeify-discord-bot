@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node src/index.js",
     "banners": "node scripts/make-banners.js",
-    "preview": "node scripts/preview.js"
+    "preview": "node scripts/preview.js",
+    "test": "node --test test/*.test.js",
+    "store:preview": "node scripts/store-preview.js"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{web.title}}</title>
+<meta name="description" content="{{web.description}}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="wordmark" href="/"><span>Cape</span><b>ify</b></a>
+  <nav>
+    <a href="#orders" class="nav-orders hidden" id="navOrders">{{web.nav_orders}}</a>
+    <a href="{{web.discord_url}}" id="navDiscord" rel="noopener" target="_blank">{{web.nav_discord}}</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="hero-text">
+      <h1>{{web.hero_title}}</h1>
+      <p>{{web.hero_body}}</p>
+      <ul class="points">
+        <li>{{web.point_1}}</li>
+        <li>{{web.point_2}}</li>
+        <li>{{web.point_3}}</li>
+      </ul>
+    </div>
+    <div class="hero-capes" id="heroCapes" aria-hidden="true"></div>
+  </section>
+
+  <section class="shop">
+    <h2>{{web.shop_header}}</h2>
+    <div class="grid" id="grid"><p class="muted">{{web.loading}}</p></div>
+  </section>
+
+  <section class="orders hidden" id="orders">
+    <h2>{{web.orders_header}}</h2>
+    <div id="orderList" class="order-list"></div>
+  </section>
+
+  <section class="how">
+    <h2>{{web.how_header}}</h2>
+    <ol class="steps">
+      <li><span class="n">1</span><p>{{web.how_1}}</p></li>
+      <li><span class="n">2</span><p>{{web.how_2}}</p></li>
+      <li><span class="n">3</span><p>{{web.how_3}}</p></li>
+    </ol>
+  </section>
+
+  <section class="faq">
+    <h2>{{web.faq_header}}</h2>
+    <details><summary>{{web.faq_q1}}</summary><p>{{web.faq_a1}}</p></details>
+    <details><summary>{{web.faq_q2}}</summary><p>{{web.faq_a2}}</p></details>
+    <details><summary>{{web.faq_q3}}</summary><p>{{web.faq_a3}}</p></details>
+    <details><summary>{{web.faq_q4}}</summary><p>{{web.faq_a4}}</p></details>
+  </section>
+</main>
+
+<footer class="foot">
+  <a class="wordmark small" href="/"><span>Cape</span><b>ify</b></a>
+  <p>{{web.support_line}}</p>
+  <p class="muted">{{web.footer}}</p>
+</footer>
+
+<dialog id="buy" class="buy">
+  <form method="dialog" class="buy-inner" id="buyForm">
+    <button class="x" value="close" aria-label="{{web.close}}">&times;</button>
+    <div class="buy-head">
+      <canvas class="cape" width="10" height="16" id="buyCape"></canvas>
+      <div>
+        <h3 id="buyName"></h3>
+        <p class="muted" id="buyStock"></p>
+      </div>
+    </div>
+    <label class="lbl">{{web.qty_label}}</label>
+    <div class="stepper">
+      <button type="button" id="qtyMinus" aria-label="-">&minus;</button>
+      <input id="qty" type="number" min="1" value="1" inputmode="numeric">
+      <button type="button" id="qtyPlus" aria-label="+">+</button>
+    </div>
+    <label class="lbl">{{web.coin_label}}</label>
+    <div class="coins" id="coins"></div>
+    <div class="total"><span>{{web.total_label}}</span><strong id="total"></strong></div>
+    <p class="muted small" id="eachNote">{{web.each_note}}</p>
+    <p class="err hidden" id="buyErr" role="alert"></p>
+    <button type="button" class="btn primary wide" id="payBtn">{{web.pay_button}}</button>
+  </form>
+</dialog>
+
+<script src="/common.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

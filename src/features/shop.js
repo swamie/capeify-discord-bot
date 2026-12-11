@@ -343,6 +343,13 @@ async function deliver(client, orderId, { force = false } = {}) {
     return;
   }
   const p = products.get(o.product_id);
+  if (o.source === 'web') {
+    // Website order: the codes show only on the buyer's private order page. Nothing is sent anywhere.
+    await dmSupplierShares(client, res.shares, p);
+    await guild.log(client, new Card().text(`✅ Delivered website order #${o.id} · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes shown on the buyer's private order page only`).payload());
+    refreshShop(client);
+    return;
+  }
   const lines = res.codes.map((c, i) => t('order.delivered_code', { n: i + 1, code: codes.reveal(c) }));
   await editOrderCard(client, o, 'order.status_paid');
 
@@ -350,14 +357,18 @@ async function deliver(client, orderId, { force = false } = {}) {
   const how = await sendPrivately(client, o, new Card().text(t('order.dm_intro', { id: o.id })).text(lines.join('\n')).text(t('order.delivered_footer')));
   if (ch) await ch.send({ ...deliveredCard(o, how).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('deliver', e.message));
 
-  for (const s of res.shares) {
-    const sup = await client.users.fetch(s.supplierId).catch(() => null);
-    if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.label, price: usd(s.price), share: usd(s.share), hold: s.hold })).payload()).catch(() => {});
-  }
+  await dmSupplierShares(client, res.shares, p);
 
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
   await guild.log(client, new Card().text(`✅ Delivered order #${o.id} to <@${o.user_id}> · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload());
   refreshShop(client);
+}
+
+async function dmSupplierShares(client, shares, p) {
+  for (const s of shares) {
+    const sup = await client.users.fetch(s.supplierId).catch(() => null);
+    if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.label, price: usd(s.price), share: usd(s.share), hold: s.hold })).payload()).catch(() => {});
+  }
 }
 
 // ---------- background jobs ----------
@@ -631,4 +642,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, _screenOrder: screenOrder };
+module.exports = { DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder };

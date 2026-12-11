@@ -9,7 +9,7 @@ const config = require('../config.json');
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'capeify.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -104,7 +104,9 @@ const hashCode = (code) => crypto.createHmac('sha256', key()).update(code.trim()
 // Added after v0.1: lets staff freeze one supplier's money.
 try { db.exec('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0'); } catch {}
 // Added for fake listing protection.
-for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER', 'ALTER TABLE orders ADD COLUMN pay_seen_at INTEGER']) {
+for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER', 'ALTER TABLE orders ADD COLUMN pay_seen_at INTEGER',
+  // Website store (src/store): where the order came from, a hash of the buyer's private link, a hash of their IP.
+  "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT']) {
   try { db.exec(sql); } catch {}
 }
 db.exec(`
@@ -114,6 +116,23 @@ CREATE TABLE IF NOT EXISTS reviews (
 CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, code_n INTEGER NOT NULL, code_id INTEGER, supplier_id TEXT,
   user_id TEXT NOT NULL, reason TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL);`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS orders_web_token ON orders(web_token_hash) WHERE web_token_hash IS NOT NULL`);
+
+// One code, one buyer. The website and Discord share this database, and these triggers make the database itself
+// refuse a double sale, whatever code path tries it:
+//  - a code can only become reserved if it is on the shelf (or already held by that same order)
+//  - a code can only be sold to the order that holds it (or straight off the shelf, for staff replacements)
+//  - a sold code can never move to another order
+db.exec(`
+CREATE TRIGGER IF NOT EXISTS codes_guard_reserve BEFORE UPDATE OF status, order_id ON codes
+WHEN NEW.status = 'reserved' AND NOT (OLD.status = 'available' OR (OLD.status = 'reserved' AND OLD.order_id IS NEW.order_id))
+BEGIN SELECT RAISE(ABORT, 'code is not available'); END;
+CREATE TRIGGER IF NOT EXISTS codes_guard_sell BEFORE UPDATE OF status, order_id ON codes
+WHEN NEW.status = 'sold' AND NOT (OLD.status = 'available' OR (OLD.status IN ('reserved', 'sold') AND OLD.order_id IS NEW.order_id))
+BEGIN SELECT RAISE(ABORT, 'code is held by another order'); END;
+CREATE TRIGGER IF NOT EXISTS codes_guard_sold BEFORE UPDATE OF order_id ON codes
+WHEN OLD.status IN ('sold', 'bad') AND OLD.order_id IS NOT NULL AND NEW.order_id IS NOT OLD.order_id
+BEGIN SELECT RAISE(ABORT, 'sold code cannot move'); END;`);
 
 const setting = {
   get: (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null,
@@ -178,21 +197,30 @@ const orders = {
   get: (id) => db.prepare('SELECT * FROM orders WHERE id = ?').get(id),
   byChannel: (channelId) => db.prepare('SELECT * FROM orders WHERE channel_id = ?').get(channelId),
   /** Pending orders that never got a ticket channel, created before `before`. */
-  halfOpened: (before) => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND channel_id IS NULL AND created_at < ?`).all(before),
+  halfOpened: (before) => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND channel_id IS NULL
+    AND COALESCE(source, 'discord') = 'discord' AND created_at < ?`).all(before),
+  byWebToken: (hash) => db.prepare('SELECT * FROM orders WHERE web_token_hash = ?').get(hash),
+  /** Unpaid website orders still holding codes, overall or from one IP hash. */
+  openWebCount: (ipHash) => (ipHash
+    ? db.prepare(`SELECT COUNT(*) n FROM orders WHERE source = 'web' AND status = 'pending' AND pay_seen_at IS NULL AND web_ip_hash = ?`).get(ipHash).n
+    : db.prepare(`SELECT COUNT(*) n FROM orders WHERE source = 'web' AND status = 'pending' AND pay_seen_at IS NULL`).get().n),
   openFor: (userId) => db.prepare(`SELECT * FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId),
   update: (id, fields) => {
     const keys = Object.keys(fields);
     db.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
   },
   /** Reserves the cheapest N codes and creates the order. Returns order or null if not enough stock. */
-  reserve(userId, productId, qty, coin, holdMinutes) {
+  /** extra: { source, webTokenHash, webIpHash, maxTotalCents } for website orders. maxTotalCents: null if the price went up. */
+  reserve(userId, productId, qty, coin, holdMinutes, extra = {}) {
     return tx(() => {
       const picks = products.cheapest(productId, qty);
       if (picks.length < qty) return null;
       const total = picks.reduce((s, c) => s + c.price_cents, 0);
+      if (extra.maxTotalCents != null && total > extra.maxTotalCents) return { priceChanged: true, total_cents: total };
       const t = now();
-      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, coin, created_at, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(userId, productId, qty, total, coin, t, t + holdMinutes * 60000).lastInsertRowid;
+      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, coin, created_at, expires_at, source, web_token_hash, web_ip_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(userId, productId, qty, total, coin, t, t + holdMinutes * 60000,
+        extra.source || 'discord', extra.webTokenHash || null, extra.webIpHash || null).lastInsertRowid;
       const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
       for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
       return orders.get(id);
@@ -211,8 +239,8 @@ const orders = {
       const o = orders.get(id);
       const picks = products.cheapest(o.product_id, o.quantity);
       if (picks.length < o.quantity) return false;
-      const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ?`);
-      for (const p of picks) upd.run(id, p.id);
+      const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
+      for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
       return true;
     });
   },
@@ -227,7 +255,7 @@ const orders = {
       db.prepare(`UPDATE codes SET status = ? WHERE id = ?`).run(status, codeId);
       const next = products.cheapest(o.product_id, 1)[0];
       if (!next) return null;
-      db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ?`).run(id, next.id);
+      if (!db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`).run(id, next.id).changes) throw new Error('race');
       if (reprice) {
         const total = db.prepare(`SELECT COALESCE(SUM(price_cents),0) s FROM codes WHERE order_id = ? AND status = 'reserved'`).get(id).s;
         db.prepare('UPDATE orders SET total_cents = ? WHERE id = ?').run(total, id);
