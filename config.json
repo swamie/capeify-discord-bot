@@ -170,7 +170,9 @@
       "perks": "Middleman deals and proxies on either side, buying or selling"
     }
   ],
-  "capeEmojis": {},
+  "capeEmojis": {
+    "Experience Cape": "mce"
+  },
   "defaultProducts": [
     {
       "name": "Experience Cape",
