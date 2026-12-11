@@ -84,6 +84,15 @@ How many?
 ## shop.confirm_button
 Open order
 
+## shop.generating
+⏳ Generating your payment, please wait. This can take a few seconds while we check your codes.
+
+## shop.order_setting_up
+Your order is still being set up. Your ticket will show up in a moment.
+
+## shop.order_cancelled_note
+Order #{id} is cancelled. Pick your cape again to start a new one.
+
 ## shop.pending_order
 You already have an open order: {channel}. Finish or cancel that one first.
 
@@ -438,6 +447,9 @@ Payout request for **{amount}** in {coin} sent. Staff will pay it shortly.
 
 ## supply.check_held
 **{count}** code(s) couldn't be checked right now, so staff will look at them before they go on sale.
+
+## supply.cape_removed_dm
+Staff removed **{product}** from the shop, so your {count} unsold {product} code(s) were taken off sale. Nothing was sold or lost. They're still yours.
 
 ## supply.already
 **{count}** code(s) are already in the system, so they weren't added:

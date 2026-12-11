@@ -89,8 +89,8 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 | `/setup channels`, `/setup show` | Admin | Channels and roles |
 | `/panel` | Staff | Post a panel |
 | `/reload` | Staff | Reload `content.md` |
-| `/product add`, `/product hide`, `/product stock` | Staff | Manage cape types, see stock |
-| `/order info`, `/order deliver`, `/order replace` | Staff | Order tools |
+| `/product add`, `/product remove`, `/product hide`, `/product stock` | Staff | Add a cape (or bring a removed one back), remove one (unsold codes go back to suppliers, refused while in an open order), hide, see stock |
+| `/order info`, `/order deliver`, `/order replace`, `/order cancel` | Staff | Order tools. `cancel` takes an order number or a buyer and puts the codes back on sale |
 | `/giveaway start` | Staff | Giveaway with an Enter button |
 | `/funds hold/release` | Staff | Freeze one order's supplier money (deal gone wrong). It won't release after 24h until staff release it |
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |

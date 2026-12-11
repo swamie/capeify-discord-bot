@@ -104,21 +104,72 @@ async function editOrderCard(client, o, statusKey) {
 }
 
 // ---------- open an order ----------
+const SETUP_GRACE_MS = 3 * 60000; // checking codes can take a while (one Microsoft check every few seconds)
+
+/**
+ * The buyer's open order, if it's really still open.
+ * - No ticket yet and less than 3 minutes old: still being set up, returns { setup: true }.
+ * - No ticket and older (bot restarted or crashed mid setup): cancelled, codes back on the shelf.
+ * - Ticket channel deleted: marked expired so the codes go back, but a late payment is still caught.
+ */
+async function liveOpenOrder(client, userId) {
+  const open = orders.openFor(userId);
+  if (!open) return null;
+  if (!open.channel_id) {
+    if (Date.now() - open.created_at < SETUP_GRACE_MS) return { ...open, setup: true };
+    orders.release(open.id, 'cancelled');
+    refreshShop(client);
+    return null;
+  }
+  const ch = await client.channels.fetch(open.channel_id).catch((e) => (e?.code === 10003 ? 'gone' : null));
+  if (ch === 'gone') {
+    orders.release(open.id, 'expired');
+    await guild.log(client, new Card().text(`🧹 Order #${open.id}'s ticket was deleted while it was still open, so it was closed and its codes went back on sale.`).payload());
+    refreshShop(client);
+    return null;
+  }
+  return open;
+}
+
+/** Cancels pending orders that never got a ticket (eg the bot restarted while setting one up). Run at start. */
+function clearHalfOpened(client) {
+  const stuck = orders.halfOpened(Date.now() - SETUP_GRACE_MS);
+  for (const o of stuck) orders.release(o.id, 'cancelled');
+  if (stuck.length) {
+    console.log(`Cleared ${stuck.length} order(s) that never got a ticket: ${stuck.map((o) => `#${o.id}`).join(', ')}`);
+    refreshShop(client);
+  }
+  return stuck.length;
+}
+
 async function openOrder(interaction, pid) {
   const st = picks.get(interaction.user.id);
   if (!st?.coin || !st?.qty) return interaction.reply(note(t('common.error')));
   if (!guild.ready()) return interaction.reply(note(t('common.not_setup')));
-  const open = orders.openFor(interaction.user.id);
-  if (open) return interaction.reply(note(t('shop.pending_order', { channel: `<#${open.channel_id}>` })));
+  const open = await liveOpenOrder(interaction.client, interaction.user.id);
+  if (open?.setup) return interaction.reply(note(t('shop.order_setting_up')));
+  if (open) {
+    return interaction.reply({
+      ...new Card().text(t('shop.pending_order', { channel: `<#${open.channel_id}>` }))
+        .row(button(`order:cancel:${open.id}`, t('order.cancel_button'), ButtonStyle.Secondary)).payload({ ephemeral: true }),
+    });
+  }
 
-  await interaction.deferUpdate();
+  // Answer straight away: checking codes and making the payment can take a few seconds.
+  await interaction.update(asEdit(note(t('shop.generating'))));
   const coin = coinById(st.coin);
   const provider = payments.active();
   let o = orders.reserve(interaction.user.id, pid, st.qty, coin.id, SHOP.reserveMinutes);
   if (!o) return interaction.editReply(asEdit(note(t('shop.out_of_stock'))));
 
   // Check 1 of 2: make sure the codes are good before the buyer pays.
-  const first = await screenOrder(interaction.client, o, true);
+  let first;
+  try {
+    first = await screenOrder(interaction.client, o, true);
+  } catch (e) {
+    console.error('openOrder check', e);
+    first = { ok: false };
+  }
   if (!first.ok) {
     orders.release(o.id, 'cancelled');
     picks.delete(interaction.user.id);
@@ -390,6 +441,13 @@ async function handle(interaction) {
     }
     if (action === 'cancel' && o.status === 'pending') {
       orders.release(o.id, 'cancelled');
+      // Pressed on the "you already have an open order" note, not the ticket: answer there.
+      if (interaction.message?.id !== o.message_id) {
+        await interaction.update(asEdit(note(t('shop.order_cancelled_note', { id: o.id }))));
+        await editOrderCard(interaction.client, orders.get(o.id), 'order.status_cancelled');
+        refreshShop(interaction.client);
+        return;
+      }
       await interaction.deferUpdate();
       await editOrderCard(interaction.client, orders.get(o.id), 'order.status_cancelled');
       refreshShop(interaction.client);
@@ -435,4 +493,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, _screenOrder: screenOrder };
+module.exports = { clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, _screenOrder: screenOrder };
