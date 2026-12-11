@@ -226,7 +226,9 @@ async function disable(guild, { staffRole, supplierRole } = {}, progress = async
       continue;
     }
     try {
-      const msg = await ch.send(PANELS[key]().payload());
+      const card = PANELS[key]();
+      const msg = await ch.send(card.payload());
+      for (const extra of card.followUps || []) await ch.send(extra.payload());
       if (key === 'shop') setting.set('panel.shop', `${ch.id}:${msg.id}`);
       remember(`post:${key}`, ch.id);
     } catch (e) {

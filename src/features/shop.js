@@ -425,7 +425,7 @@ async function handle(interaction) {
     }
     if (action === 'close') {
       await interaction.reply(note(t('order.closing')));
-      setTimeout(() => interaction.channel?.delete().catch(() => {}), 10000);
+      await require('./transcripts').closeTicket(interaction, o.user_id);
       return;
     }
     return interaction.reply(note(t('common.error')));

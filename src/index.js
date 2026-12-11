@@ -77,6 +77,7 @@ const ROUTES = [
   ['mm:', panels.handle],
   ['tk:', panels.handle],
   ['gw:', panels.handle],
+  ['rr:', panels.handle],
   ['support:', panels.handle],
   ['funds:', require('./features/funds').handle],
   ['rep:', require('./features/trust').handle],
