@@ -64,21 +64,45 @@ async function command(interaction) {
     const gone = ms.removeTokens(which === 'number' ? n : which);
     return interaction.reply(statusCard(ms.summary(), { tested: false, top: `🗑️ Removed ${gone} token(s).` }));
   }
-  if (sub === 'test') {
+  if (sub === 'test' || sub === 'learn') {
     const code = interaction.options.getString('code').trim();
     const pid = interaction.options.getString('cape');
+    const p = pid ? products.get(Number(pid)) : null;
+    if (sub === 'learn' && !p) return interaction.reply(note('Pick the cape this code is.'));
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const r = await codecheck.liveCheck(code);
-    const p = pid ? products.get(Number(pid)) : null;
     const masked = code.length > 6 ? `…${code.slice(-5)}` : code;
     const lines = [
       `**Code:** \`${masked}\``,
       `**Result:** ${{ ok: '✅ unused', bad: '❌ used or invalid', unknown: '❔ no answer', skipped: '⚪ checker is off' }[r.state]}${r.reason ? ` (${r.reason})` : ''}`,
-      `**Microsoft says it unlocks:** ${r.item ? `"${r.item}"` : 'not found in the reply'}`,
     ];
-    if (p) lines.push(`**Matches ${p.name}:** ${codecheck.itemMatches(p, r.item) ? 'yes' : 'no'}`);
-    lines.push('-# Nothing was redeemed. If the name above is right but a cape shows "no", set it with `/product checkname`.');
-    return interaction.editReply(asEdit(new Card().text('### 🔎 Code check').text(lines.join('\n')).payload()));
+    const ids = r.ids ? `${r.ids.productId}${r.ids.skuId ? ` / sku ${r.ids.skuId}` : ''}` : null;
+    if (ids) lines.push(`**Product id:** \`${ids}\``);
+
+    if (sub === 'learn') {
+      if (!r.ids) {
+        lines.push("❔ Microsoft's reply has no product id, so there's nothing to learn from. Send the reply below to the developer.");
+      } else {
+        codecheck.learn(r.ids, p.id);
+        lines.push(`✅ **Learned:** codes with this product id are ${p.label}. Works with redeemed codes too, so you can teach it with used ones.`);
+      }
+    } else if (r.state === 'ok' || r.raw) {
+      const who = codecheck.identify(r);
+      if (who.product) lines.push(`**Cape:** ${who.product.label} (from ${who.how})`);
+      else if (who.capeName) lines.push(`**Cape:** "${who.capeName}" (not a cape the shop sells)`);
+      else lines.push(`**Cape:** ❔ couldn't tell. Teach it with \`/tokens learn code:${masked.startsWith('…') ? '<this code>' : masked} cape:<the cape>\` (a used code of the same cape works too).`);
+      if (p) {
+        const verdict = who.product ? (who.product.id === p.id ? '✅ yes' : '❌ no') : who.capeName ? '❌ no' : '❔ can\'t tell, so it would go to staff';
+        lines.push(`**Is it ${p.label}?** ${verdict}`);
+      }
+    }
+    const card = new Card().text('### 🔎 Code check').text(lines.join('\n'));
+    if (r.raw) {
+      const raw = JSON.stringify(r.raw, null, 1).split(code).join('XXXXX');
+      card.text(`-# Microsoft's reply (code hidden):\n\`\`\`json\n${raw.length > 1500 ? `${raw.slice(0, 1500)}\n…` : raw}\n\`\`\``);
+    }
+    card.text('-# Nothing was redeemed.');
+    return interaction.editReply(asEdit(card.payload()));
   }
 }
 

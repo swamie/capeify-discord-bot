@@ -26,9 +26,9 @@ function reviewCard(r, added, extra = '') {
   const lowest = db.prepare(`SELECT MIN(price_cents) m FROM codes WHERE product_id = ? AND status = 'available'`).get(r.product_id).m;
   return new Card().text(`### 📝 Listing review #${r.id}`)
     .text([
-      `${r.supplier_id === 'house' ? 'Staff' : `<@${r.supplier_id}>`} wants to list **${added}x ${p?.name}** at **${usd(r.price_cents)}** each.`,
+      `${r.supplier_id === 'house' ? 'Staff' : `<@${r.supplier_id}>`} wants to list **${added}x ${p?.label}** at **${usd(r.price_cents)}** each.`,
       r.supplier_id === 'house' ? 'House stock' : `Supplier: ${s?.strikes || 0} strikes · ${trust.cleanSales(r.supplier_id)} clean sales · ${trust.isTrusted(r.supplier_id) ? 'trusted' : 'not trusted yet'}`,
-      `Cheapest ${p?.name} on the shelf now: ${lowest ? usd(lowest) : 'none'}`,
+      `Cheapest ${p?.label} on the shelf now: ${lowest ? usd(lowest) : 'none'}`,
       extra || ('-# A price far below the rest is a red flag. Approving puts the codes on sale. Their money is held for ' + `${trust.holdHours(r.supplier_id)} hours after each sale.`),
     ].join('\n'))
     .row(button(`vet:ok:${r.id}`, 'Approve listing', ButtonStyle.Success), button(`vet:no:${r.id}`, 'Reject listing', ButtonStyle.Danger))
@@ -124,7 +124,7 @@ function reportCard(r) {
   const hours = Math.round((Date.now() - (o.paid_at || o.created_at)) / 3600000);
   return new Card().text(`### 🚩 Report #${r.id} · order #${o.id}`)
     .text([
-      `<@${r.user_id}> says code ${r.code_n} (**${p?.name}**, ${usd(code?.price_cents || 0)}) is: **${REASONS[r.reason] || r.reason}**`,
+      `<@${r.user_id}> says code ${r.code_n} (**${p?.label}**, ${usd(code?.price_cents || 0)}) is: **${REASONS[r.reason] || r.reason}**`,
       `> ${r.note.replace(/\n/g, ' ')}`,
       `Supplier: ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}> · ${s?.strikes || 0} strikes · ${s?.trusted ? 'trusted' : 'not trusted'}`}`,
       `Money: ${moneyTxt}`,
@@ -275,9 +275,9 @@ async function handle(interaction) {
     if (!r) return interaction.reply(note('Already handled.'));
     const p = products.get(r.product_id);
     const u = await interaction.client.users.fetch(r.supplier_id).catch(() => null);
-    if (u) await u.send(asEdit(note(t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.name, price: usd(r.price_cents) })))).catch(() => {});
+    if (u) await u.send(asEdit(note(t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, price: usd(r.price_cents) })))).catch(() => {});
     require('./shop').refreshShop(interaction.client);
-    return interaction.update(asEdit(new Card().text(`${action === 'ok' ? '✅ Approved' : '❌ Rejected'} listing #${r.id}: ${r.count}x ${p?.name} at ${usd(r.price_cents)} from ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>`} · by <@${interaction.user.id}>`).payload()));
+    return interaction.update(asEdit(new Card().text(`${action === 'ok' ? '✅ Approved' : '❌ Rejected'} listing #${r.id}: ${r.count}x ${p?.label} at ${usd(r.price_cents)} from ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>`} · by <@${interaction.user.id}>`).payload()));
   }
 }
 

@@ -42,6 +42,11 @@ client.once(Events.ClientReady, async (c) => {
       .catch((e) => console.warn('Could not check NOWPayments coins:', e.message));
   }
 
+  const capes = require('./capes');
+  const syncEmojis = () => capes.sync(client).then((n) => n).catch((e) => console.warn('Cape emojis:', e.message));
+  await syncEmojis().then((n) => console.log(`Cape emojis: ${n ?? 0} server emojis loaded`));
+  setInterval(syncEmojis, 10 * 60 * 1000);
+
   const codecheck = require('./codecheck');
   if (codecheck.useMicrosoft()) {
     const ms = require('./checkers/microsoft');

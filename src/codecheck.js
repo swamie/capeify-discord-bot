@@ -64,24 +64,88 @@ async function liveCheck(code) {
   return { state: 'skipped' };
 }
 
-// ---------- does the item match the listing? ----------
+// ---------- which cape is it? ----------
+// A code only passes when the bot can tell which cape it unlocks AND that's the cape it's listed as.
+// If it can't tell, the code is "unknown": listings go to staff review and deliveries wait for staff.
+//
+// How the bot tells, in order:
+//   1. Product ids it has learned (/tokens learn) or set in codeCheck.microsoft.productIds
+//   2. A cape name in the checker's reply, or from Microsoft's store catalog
 const norm = (s) => String(s || '').toLowerCase().replace(/minecraft|cape|code|[^a-z0-9]/g, '');
 /** The words a product's code must unlock. products.check_name if set, else the product name. */
 const expectedFor = (product) => norm(product.check_name || product.name);
 function itemMatches(product, item) {
-  if (!item) return true; // checker didn't say, nothing to compare
+  if (!item) return false; // no name means no match, never a free pass
   const want = expectedFor(product);
   const got = norm(item);
   if (!want || got.length < 3) return false;
   return got === want || got.includes(want) || (got.length >= 4 && want.includes(got));
 }
 
-/** Runs the live check and the item match for one code. Returns { state, why?, item? }. */
+/** The shop cape a name refers to, or null. Exact match wins over a partial one. */
+function capeForName(name) {
+  const all = products.all();
+  const exact = all.find((p) => expectedFor(p) === norm(name));
+  if (exact) return exact;
+  const hits = all.filter((p) => itemMatches(p, name));
+  return hits.sort((a, b) => expectedFor(b).length - expectedFor(a).length)[0] || null;
+}
+
+db.exec('CREATE TABLE IF NOT EXISTS cape_ids (sig TEXT PRIMARY KEY, product_id INTEGER NOT NULL, created_at INTEGER)');
+const sigOf = (ids) => (ids?.productId ? (ids.skuId ? `${ids.productId}/${ids.skuId}` : ids.productId) : null);
+
+/** Remembers that codes with these ids unlock this cape. */
+function learn(ids, productId) {
+  const sig = sigOf(ids);
+  if (!sig) return null;
+  db.prepare('INSERT INTO cape_ids (sig, product_id, created_at) VALUES (?, ?, ?) ON CONFLICT(sig) DO UPDATE SET product_id = excluded.product_id').run(sig, productId, Date.now());
+  return sig;
+}
+
+function capeForIds(ids) {
+  if (!ids?.productId) return null;
+  const tries = [sigOf(ids), ids.productId];
+  for (const sig of tries) {
+    const row = db.prepare('SELECT product_id FROM cape_ids WHERE sig = ?').get(sig);
+    if (row) return { product: products.get(row.product_id), how: `product id ${sig}` };
+    const named = CC.microsoft?.productIds?.[sig];
+    if (named) {
+      const p = capeForName(named);
+      if (p) return { product: p, how: `product id ${sig}` };
+    }
+  }
+  return null;
+}
+
+/**
+ * Works out which cape a checker reply is for.
+ * Returns { product, how } when it knows, or { product: null, names, capeName } when it doesn't.
+ * capeName is set when the reply names a cape the shop doesn't sell (still useful to catch fakes).
+ */
+function identify(r) {
+  const byId = capeForIds(r.ids);
+  if (byId?.product) return byId;
+  const names = [r.item, ...(r.names || [])].filter(Boolean);
+  for (const n of names) {
+    const p = capeForName(n);
+    if (p) return { product: p, how: `"${n}"` };
+  }
+  return { product: null, names, capeName: names.find((n) => /cape/i.test(n) && n.length <= 40 && !/redeem|unlock|code/i.test(n) && norm(n).length >= 3) || null };
+}
+
+/** Runs the live check and works out the cape for one code. Returns { state, why?, item?, wrongItem? }. */
 async function checkOne(code, product) {
   const r = await liveCheck(code);
   if (r.state === 'bad') return { state: 'bad', why: r.reason || 'used or invalid' };
-  if (r.state === 'ok' && !itemMatches(product, r.item)) return { state: 'bad', why: `unlocks "${r.item}", not ${product.name}`, item: r.item, wrongItem: true };
-  return { state: r.state, item: r.item, reason: r.reason };
+  if (r.state !== 'ok') return { state: r.state, reason: r.reason };
+  const who = identify(r);
+  if (who.product) {
+    if (who.product.id === product.id) return { state: 'ok', item: who.product.name };
+    return { state: 'bad', why: `unlocks ${who.product.name}, not ${product.name}`, item: who.product.name, wrongItem: true };
+  }
+  if (who.capeName) return { state: 'bad', why: `unlocks "${who.capeName}", not ${product.name}`, item: who.capeName, wrongItem: true };
+  if (CC.requireCape === false) return { state: 'ok' };
+  return { state: 'unknown', reason: r.ids?.productId ? `couldn't tell which cape it is (product id ${sigOf(r.ids)} isn't one the bot knows yet, teach it with /tokens learn)` : "couldn't tell which cape it is" };
 }
 
 function recordOk(row, orderId) {
@@ -130,4 +194,4 @@ async function checkListing(productId, list) {
   return out;
 }
 
-module.exports = { checkOrder, checkListing, checkOne, liveCheck, itemMatches, enabled, useMicrosoft };
+module.exports = { checkOrder, checkListing, checkOne, liveCheck, itemMatches, identify, learn, capeForName, enabled, useMicrosoft };

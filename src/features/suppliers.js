@@ -32,7 +32,7 @@ function applyModal() {
 function addModal(house) {
   const prods = products.all();
   const select = new StringSelectMenuBuilder().setCustomId('product').setRequired(true)
-    .addOptions(prods.slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), emoji: p.emoji || undefined })));
+    .addOptions(prods.slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), emoji: require('../capes').selectEmoji(p) })));
   return new ModalBuilder().setCustomId(`sup:addmodal:${house ? 'house' : 'me'}`).setTitle(t('supply.add_modal_title').slice(0, 45)).addLabelComponents(
     new LabelBuilder().setLabel(t('supply.add_product_label').slice(0, 45)).setStringSelectMenuComponent(select),
     input('price', t('supply.add_price_label'), TextInputStyle.Short, true, 10),
@@ -64,7 +64,7 @@ async function command(interaction) {
 
   if (sub === 'list') {
     const rows = codes.listingsFor(uid);
-    const body = rows.length ? rows.map((r) => t('supply.list_line', { product: r.product, price: usd(r.price_cents), count: r.count })).join('\n') : t('supply.list_empty');
+    const body = rows.length ? rows.map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, price: usd(r.price_cents), count: r.count })).join('\n') : t('supply.list_empty');
     return interaction.reply(new Card().text(t('supply.list_title')).text(body).payload({ ephemeral: true }));
   }
   if (sub === 'balance') {
@@ -78,13 +78,13 @@ async function command(interaction) {
     if (sub === 'remove') {
       const n = codes.pull(uid, pid);
       refreshShop(interaction.client);
-      return interaction.reply(note(t('supply.removed', { count: n, product: p.name })));
+      return interaction.reply(note(t('supply.removed', { count: n, product: p.label })));
     }
     const cents = parsePrice(interaction.options.getNumber('price'));
     if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
     const n = codes.reprice(uid, pid, cents);
     refreshShop(interaction.client);
-    return interaction.reply(note(t('supply.price_updated', { count: n, product: p.name, price: usd(cents) })));
+    return interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) })));
   }
   if (sub === 'payout') {
     const coin = coinById(interaction.options.getString('coin'));
@@ -148,7 +148,7 @@ async function handle(interaction) {
     const p = products.get(pid);
     if (chk.bad.length) {
       const wrong = chk.bad.filter((b) => b.wrongItem);
-      await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.name} code(s) that failed the check:\n${chk.bad.map((b) => `- ${b.why}`).join('\n')}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload());
+      await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${chk.bad.map((b) => `- ${b.why}`).join('\n')}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload());
     }
     const { added, skipped } = list.length ? codes.add(pid, owner, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
     await vet.afterAdd(interaction.client, g, added);
