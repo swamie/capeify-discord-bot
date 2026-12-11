@@ -103,6 +103,17 @@ async function command(interaction) {
 }
 
 // ---------- components and modals ----------
+const STATUS_WHY = {
+  available: 'already on sale', reserved: 'in an open order', review: 'waiting for staff review',
+  sold: 'already sold', bad: 'flagged as bad', removed: 'pulled by another supplier',
+};
+/** "These codes are already in the shop" lines, or '' when there are none. */
+function alreadyText(list) {
+  if (!list.length) return '';
+  const lines = list.map(({ code, row }) => `- \`…${code.slice(-5)}\` ${STATUS_WHY[row.status] || row.status}${row.status === 'available' || row.status === 'review' ? ` as ${products.get(row.product_id)?.label || 'another cape'}` : ''}`);
+  return t('supply.already', { count: list.length, list: lines.join('\n') });
+}
+
 async function handle(interaction) {
   const id = interaction.customId;
   const uid = interaction.user.id;
@@ -137,8 +148,19 @@ async function handle(interaction) {
     const pid = Number(interaction.fields.getStringSelectValues('product')[0]);
     const cents = parsePrice(interaction.fields.getTextInputValue('price'));
     if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
-    const raw = [...new Set(interaction.fields.getTextInputValue('codes').split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
+    const pasted = [...new Set(interaction.fields.getTextInputValue('codes').split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
     const owner = house ? 'house' : uid;
+    // Codes already in the system are sorted out first, so the reply can say why they weren't added.
+    // A code its own supplier pulled earlier can be listed again.
+    const already = [];
+    const raw = [];
+    for (const c of pasted) {
+      const row = codes.find(c);
+      if (row && row.status === 'removed' && row.supplier_id === owner) { codes.forget(row.id); raw.push(c); }
+      else if (row) already.push({ code: c, row });
+      else raw.push(c);
+    }
+    if (!raw.length) return interaction.reply(note(alreadyText(already) || t('supply.none_added')));
     const g = vet.gate(owner, pid, cents, raw.length);
     if (g.error) return interaction.reply(note(g.error));
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -158,7 +180,8 @@ async function handle(interaction) {
     const skippedTxt = skipped ? t('supply.skipped', { count: skipped }) : '';
     const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: chk.bad.map((b) => `- ${b.why}`).join('\n') })}` : '';
     const heldTxt = held ? `\n${t('supply.check_held', { count: held })}` : '';
-    return interaction.editReply(asEdit(note(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt + heldTxt)));
+    const alreadyTxt = already.length ? `\n${alreadyText(already)}` : '';
+    return interaction.editReply(asEdit(note(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt + heldTxt + alreadyTxt)));
   }
   if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {
     if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));

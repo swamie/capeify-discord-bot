@@ -6,7 +6,7 @@
     "maxQuantity": 10,
     "supplierHoldHours": 24,
     "minPayoutUsd": 10,
-    "minPriceUsd": 1,
+    "minPriceUsd": 0.01,
     "maxPriceUsd": 5000
   },
   "codeCheck": {

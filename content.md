@@ -439,6 +439,13 @@ Payout request for **{amount}** in {coin} sent. Staff will pay it shortly.
 ## supply.check_held
 **{count}** code(s) couldn't be checked right now, so staff will look at them before they go on sale.
 
+## supply.already
+**{count}** code(s) are already in the system, so they weren't added:
+{list}
+
+## supply.none_added
+No codes were added.
+
 ## supply.check_failed
 **{count}** code(s) didn't pass the check and weren't listed:
 {list}
