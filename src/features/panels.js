@@ -19,7 +19,8 @@ const rulesPanel = simple('rules', 'body');
 // The ToS is longer than one Discord message (4000 characters), so it posts as one card plus follow-ups.
 function tosPanel() {
   const card = new Card().banner('tos').text(t('tos.title')).text(t('tos.body'));
-  card.followUps = [new Card().text(t('tos.body2')), new Card().text(t('tos.body3')).text(t('brand.footer'))];
+  // follow-ups keep the same edge colour as the first message
+  card.followUps = [new Card().tint('tos').text(t('tos.body2')), new Card().tint('tos').text(t('tos.body3')).text(t('brand.footer'))];
   return card;
 }
 const newsPanel = simple('news', 'body');

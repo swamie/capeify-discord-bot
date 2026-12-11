@@ -36,6 +36,11 @@ class Card {
     if (accent) this.c.setAccentColor(ACCENT);
     this.files = [];
   }
+  /** Edge colour of a panel's theme without its banner (eg follow-up messages of a long panel). */
+  tint(name) {
+    if (this.accent && THEMES[name]) this.c.setAccentColor(hex(THEMES[name].bg[1]));
+    return this;
+  }
   banner(name) {
     // container edge colour follows the banner's theme
     if (this.accent && THEMES[name]) this.c.setAccentColor(hex(THEMES[name].bg[1]));
