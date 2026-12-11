@@ -285,6 +285,19 @@ async function deliver(client, orderId, { force = false } = {}) {
 }
 
 // ---------- background jobs ----------
+/** Tells the buyer in their ticket the first time their payment shows up (once per order, plus once if it's short). */
+async function paymentSeenNote(client, o, status) {
+  const key = `paynote.${o.id}.${status === 'partial' ? 'partial' : 'seen'}`;
+  if (setting.get(key)) return;
+  setting.set(key, '1');
+  const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+  if (!ch) return;
+  const coin = coinById(o.coin);
+  const text = t(status === 'partial' ? 'order.payment_partial_msg' : 'order.payment_seen_msg', { user: `<@${o.user_id}>`, id: o.id, coin: coin?.label || o.coin });
+  await ch.send({ ...new Card().text(text).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('payment note', e.message));
+}
+
+
 const STATUS_KEY = { waiting: 'order.status_waiting', confirming: 'order.status_confirming', partial: 'order.status_partial' };
 let polling = false;
 async function pollPayments(client) {
@@ -316,6 +329,7 @@ async function pollPayments(client) {
         // Payment seen: give it more time so confirmations can finish.
         if (status !== 'waiting') orders.update(o.id, { expires_at: Date.now() + 6 * 3600000 });
         await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
+        if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
       }
     }
   } finally {
