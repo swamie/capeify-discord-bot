@@ -1,0 +1,108 @@
+// /stealemoji: copy custom emojis from anywhere into this server. Staff only.
+// Accepts pasted emojis (<:name:id> or <a:name:id>, several at once), a bare emoji ID, or an image URL.
+const { PermissionFlagsBits, MessageFlags } = require('discord.js');
+const { note, Card, asEdit } = require('../ui');
+const guild = require('../guild');
+
+const MAX_BYTES = 256 * 1024; // Discord's emoji file limit
+const SLOTS = { 0: 50, 1: 100, 2: 150, 3: 250 }; // per type (static and animated) by boost level
+const MAX_AT_ONCE = 10;
+
+let fetchImpl = (...a) => fetch(...a);
+
+/** Turns the input into a list of { id?, url?, name, animated? }. */
+function parse(input, wantedName) {
+  const out = [];
+  for (const m of String(input).matchAll(/<(a)?:(\w{2,32}):(\d{15,25})>/g)) out.push({ animated: Boolean(m[1]), name: m[2], id: m[3] });
+  if (!out.length) {
+    const s = String(input).trim();
+    if (/^\d{15,25}$/.test(s)) out.push({ id: s, name: null, animated: null });
+    else if (/^https:\/\/\S+$/i.test(s)) {
+      const id = /\/emojis\/(\d{15,25})/.exec(s)?.[1];
+      out.push(id ? { id, name: null, animated: /\.gif|animated=true/i.test(s) ? true : null } : { url: s, name: null });
+    }
+  }
+  if (wantedName && out.length === 1) out[0].name = wantedName;
+  return out.slice(0, MAX_AT_ONCE);
+}
+
+const cleanName = (n, fallback) => {
+  const s = String(n || '').replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 32);
+  return s.length >= 2 ? s : fallback;
+};
+
+async function download(url) {
+  const res = await fetchImpl(url, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) return null;
+  const type = res.headers.get('content-type') || '';
+  if (!/^image\/(png|jpe?g|gif|webp)/.test(type)) return { error: "that link isn't an image" };
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { buf, gif: /gif/.test(type) };
+}
+
+/** Gets the image under 256 KB, trying smaller sizes from Discord's CDN if needed. */
+async function getImage(e) {
+  if (e.url) {
+    const d = await download(e.url).catch(() => null);
+    if (!d) return { error: "couldn't download that link" };
+    if (d.error) return d;
+    if (d.buf.length > MAX_BYTES) return { error: `the image is ${Math.round(d.buf.length / 1024)} KB, the limit is 256 KB` };
+    return { buf: d.buf, animated: d.gif };
+  }
+  const kinds = e.animated === true ? ['gif'] : e.animated === false ? ['png'] : ['gif', 'png'];
+  for (const ext of kinds) {
+    for (const size of [128, 96, 64, 48]) {
+      const d = await download(`https://cdn.discordapp.com/emojis/${e.id}.${ext}?size=${size}&quality=lossless`).catch(() => null);
+      if (!d || d.error) break; // not this type (eg a static emoji asked for as gif)
+      if (d.buf.length <= MAX_BYTES) return { buf: d.buf, animated: ext === 'gif' };
+    }
+  }
+  return { error: "couldn't download it, check the emoji or ID" };
+}
+
+function why(err) {
+  const code = err?.code;
+  if (code === 30008) return 'the server has no free emoji slots';
+  if (code === 50013) return "the bot doesn't have the Manage Expressions permission";
+  if (code === 50045 || code === 50035) return 'Discord refused the image (too big, or a bad name)';
+  if (err?.status === 429) return 'Discord is rate limiting emoji uploads, try again in a bit';
+  return err?.message || 'unknown error';
+}
+
+async function command(interaction) {
+  if (!guild.isStaff(interaction.member)) return interaction.reply(note('Staff only.'));
+  const g = interaction.guild;
+  if (!g) return interaction.reply(note('Use this in the server.'));
+  const me = g.members.me || (await g.members.fetchMe().catch(() => null));
+  if (!me?.permissions.has(PermissionFlagsBits.ManageGuildExpressions) && !me?.permissions.has(PermissionFlagsBits.CreateGuildExpressions)) {
+    return interaction.reply(note("I can't add emojis here. Give the bot's role the **Manage Expressions** permission (Server Settings > Roles)."));
+  }
+  const wanted = interaction.options.getString('name');
+  const list = parse(interaction.options.getString('emoji'), wanted && cleanName(wanted, null));
+  if (!list.length) return interaction.reply(note('Paste a custom emoji (eg `<:name:123…>`), an emoji ID, or an image link.'));
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const have = await g.emojis.fetch().catch(() => g.emojis.cache);
+  const limit = SLOTS[g.premiumTier] ?? 50;
+  const used = { true: have.filter((e) => e.animated).size, false: have.filter((e) => !e.animated).size };
+
+  const lines = [];
+  for (const e of list) {
+    const img = await getImage(e);
+    const name = cleanName(e.name, `emoji_${String(e.id || Date.now()).slice(-6)}`);
+    if (img.error) { lines.push(`❌ \`${name}\`: ${img.error}`); continue; }
+    if (used[img.animated] >= limit) { lines.push(`❌ \`${name}\`: no free ${img.animated ? 'animated' : 'static'} emoji slots (${used[img.animated]}/${limit})`); continue; }
+    try {
+      const made = await g.emojis.create({ attachment: img.buf, name, reason: `/stealemoji by ${interaction.user.tag}` });
+      used[img.animated]++;
+      lines.push(`✅ ${made} \`:${made.name}:\`${img.animated ? ' (animated)' : ''}`);
+    } catch (err) {
+      lines.push(`❌ \`${name}\`: ${why(err)}`);
+    }
+  }
+  if (lines.some((l) => l.startsWith('✅'))) await require('../capes').sync(interaction.client).catch(() => {});
+  const left = `-# Slots left: ${limit - used.false} static, ${limit - used.true} animated`;
+  return interaction.editReply(asEdit(new Card().text('### Emojis').text(lines.join('\n')).text(left).payload()));
+}
+
+module.exports = { command, parse, cleanName, getImage, _test: { setFetch: (f) => { fetchImpl = f; } } };

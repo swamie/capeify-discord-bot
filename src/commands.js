@@ -109,6 +109,10 @@ const defs = [
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
       .addStringOption((o) => o.setName('duration').setDescription('eg 30m, 12h, 3d').setRequired(true))
       .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))),
+  new SlashCommandBuilder().setName('stealemoji').setDescription('Staff: copy emojis into this server')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuildExpressions)
+    .addStringOption((o) => o.setName('emoji').setDescription('Paste emojis (up to 10), an emoji ID, or an image link').setRequired(true))
+    .addStringOption((o) => o.setName('name').setDescription('New name (only when adding one emoji)').setMaxLength(32)),
   new SlashCommandBuilder().setName('tokens').setDescription('Admin: Microsoft tokens for the code checker').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addSubcommand((s) => s.setName('status').setDescription('Test every token and show which still work'))
     .addSubcommand((s) => s.setName('add').setDescription('Add fresh tokens (opens a private form)'))
@@ -165,6 +169,7 @@ async function run(interaction) {
   if (name === 'funds') return funds.command(interaction);
   if (name === 'vet') return vet.command(interaction);
   if (name === 'tokens') return tokens.command(interaction);
+  if (name === 'stealemoji') return require('./features/emoji').command(interaction);
   if (name === 'maintenance') return maintenance.command(interaction);
 
   if (name === 'product') {
