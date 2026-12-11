@@ -104,7 +104,7 @@ const hashCode = (code) => crypto.createHmac('sha256', key()).update(code.trim()
 // Added after v0.1: lets staff freeze one supplier's money.
 try { db.exec('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0'); } catch {}
 // Added for fake listing protection.
-for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER']) {
+for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER', 'ALTER TABLE orders ADD COLUMN pay_seen_at INTEGER']) {
   try { db.exec(sql); } catch {}
 }
 db.exec(`
@@ -263,7 +263,9 @@ const orders = {
   watchable: () =>
     db.prepare(`SELECT * FROM orders WHERE payment_id IS NOT NULL AND (status = 'pending'
       OR (status = 'expired' AND created_at > ?))`).all(now() - 6 * 3600000),
-  expired: () => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND expires_at < ?`).all(now()),
+  // Once a payment is seen (or a paid order is held for staff) the timer stops: those never expire on their own.
+  expired: () => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND expires_at < ?
+    AND pay_seen_at IS NULL AND COALESCE(last_status, '') != 'check_hold'`).all(now()),
 };
 
 // ---------- suppliers, ledger, payouts ----------

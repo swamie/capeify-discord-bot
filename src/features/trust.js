@@ -202,7 +202,7 @@ async function decideReport(interaction, action, id) {
       action = 'refund';
       earlier = res.back;
     } else {
-      await sendToBuyer(interaction.client, o, new Card().text(t('report.replaced_buyer')).text(t('order.delivered_code', { n: r.code_n, code: res.code })));
+      await shop.sendCodesToBuyer(interaction.client, o, { title: t('report.replaced_buyer'), dmLines: [t('order.delivered_code', { n: r.code_n, code: res.code })] });
       line = `🔁 Replaced (${usd(res.back.cents)} taken back from the supplier's ${res.back.from})`;
     }
   }

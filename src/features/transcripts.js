@@ -9,6 +9,9 @@ const guild = require('../guild');
 const DIR = path.join(__dirname, '..', '..', 'data', 'transcripts');
 const MUTED = 0x4f545c;
 
+// Codes are buyer-only. Older delivery messages had them in the ticket, so they never reach a transcript.
+const redact = (s) => String(s).replace(/\|\|`[^`\n]+`\|\|/g, '||`[code hidden]`||');
+
 const stamp = (d) => `${d.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
 const h = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
@@ -45,7 +48,7 @@ async function build(channel, { ownerId, ownerName, closedBy }) {
     author: m.member?.displayName || m.author.globalName || m.author.username,
     bot: m.author.bot,
     avatar: m.author.displayAvatarURL?.({ size: 64 }) || '',
-    text: [m.content, componentText(m.components), ...m.embeds.map((e) => [e.title, e.description, ...(e.fields || []).map((f) => `${f.name}: ${f.value}`)].filter(Boolean).join('\n'))].filter(Boolean).join('\n'),
+    text: redact([m.content, componentText(m.components), ...m.embeds.map((e) => [e.title, e.description, ...(e.fields || []).map((f) => `${f.name}: ${f.value}`)].filter(Boolean).join('\n'))].filter(Boolean).join('\n')),
     files: [...m.attachments.values()].map((a) => ({ name: a.name, url: a.url })),
   }));
   const header = [

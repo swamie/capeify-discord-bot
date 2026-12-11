@@ -136,7 +136,7 @@ const coin = config.coins[0];
 const extras = [
   [{ payload: () => shop.chooser('preview', prods[1].id) }, 'cape-codes', 'After picking a cape (only the buyer sees it)', true],
   [shop.orderCard(fakeOrder, 'order.status_waiting'), 'order-1042-steve', 'Private order ticket'],
-  [shop.deliveredCard(delivered, [t('order.delivered_code', { n: 1, code: 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX' })]), 'order-1042-steve', 'After payment confirms'],
+  [shop.deliveredCard(delivered, true), 'order-1042-steve', 'After payment confirms'],
   [shop.vouchCard({ number: 128, amount: 2200, qty: 1, product: prods[1].name, userId: '1', username: 'steve', avatar: 'attachment://avatar.svg', comment: 'smooth deal, chill dude', when: now }), 'vouches', 'Posted when a buyer leaves a vouch'],
   [new Card().banner('strip-deal').text(t('middleman.ticket_title', { id: 77 })).text(t('middleman.ticket_body', { mention: '<@1>', other: '<@2>', item: 'OG Minecon account', amount: usd(40000), coin: coin.label, fee: usd(panels.middlemanFee(40000)) })).row(...panels.ticketButtons(77)), 'deal-77-steve', 'Middleman ticket'],
   [new Card().banner('strip-support').text(t('support.ticket_body', { mention: '<@1>', q1: 'Code says already redeemed', q2: '1042' })).row(...panels.ticketButtons(78)), 'support-78-steve', 'Support ticket'],

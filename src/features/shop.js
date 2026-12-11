@@ -97,7 +97,8 @@ function orderCard(o, statusKey) {
     card.divider().text(t('order.pay_header')).text(t('order.pay_body', { amount: o.pay_amount, coin: coin?.label, address: o.pay_address, network: t(`order.network_${coin?.kind || 'utxo'}`, { name: coin?.name }) }));
     if (o.provider === 'wallet' && o.last_status !== 'check_hold') card.image(payments.providers.wallet.qrFile(o.id), 'pay-qr.png').text(t('order.qr_note'));
     if (o.pay_url) card.text(t('order.pay_link', { link: o.pay_url }));
-    card.text(t(o.provider === 'manual' ? 'order.manual_note' : 'order.pay_note', { expires: `<t:${Math.floor(o.expires_at / 1000)}:R>` }));
+    if (o.pay_seen_at) card.text(t('order.timer_stopped'));
+    else card.text(t(o.provider === 'manual' ? 'order.manual_note' : 'order.pay_note', { expires: `<t:${Math.floor(o.expires_at / 1000)}:R>` }));
   }
   card.divider().text(`**${t(statusKey)}**`);
   const btns = [];
@@ -106,7 +107,7 @@ function orderCard(o, statusKey) {
       button(`order:copyaddr:${o.id}`, t('order.copy_address_button'), ButtonStyle.Primary, '📋'),
       button(`order:copyamt:${o.id}`, t('order.copy_amount_button'), ButtonStyle.Primary, '📋'),
     );
-    btns.push(button(`order:cancel:${o.id}`, t('order.cancel_button'), ButtonStyle.Secondary));
+    if (!o.pay_seen_at) btns.push(button(`order:cancel:${o.id}`, t('order.cancel_button'), ButtonStyle.Secondary));
     btns.push(button(`order:problem:${o.id}`, t('order.problem_button'), ButtonStyle.Danger));
     if (o.provider === 'manual') btns.push(button(`order:paid:${o.id}`, t('order.markpaid_button'), ButtonStyle.Success));
   } else if (o.status === 'expired' || o.status === 'cancelled') {
@@ -142,6 +143,15 @@ async function liveOpenOrder(client, userId) {
     return null;
   }
   const ch = await client.channels.fetch(open.channel_id).catch((e) => (e?.code === 10003 ? 'gone' : null));
+  if (ch === 'gone' && open.pay_seen_at) {
+    // Money is on the way: keep the codes held and let staff decide. Logged once.
+    const k = `ticketgone.${open.id}`;
+    if (!setting.get(k)) {
+      setting.set(k, '1');
+      await guild.log(client, new Card().text(`⚠️ Order #${open.id}'s ticket was deleted but a payment was already seen, so its codes are still held. Use \`/order deliver\` or \`/order cancel\`. Buyer <@${open.user_id}>`).payload());
+    }
+    return null;
+  }
   if (ch === 'gone') {
     orders.release(open.id, 'expired');
     await guild.log(client, new Card().text(`🧹 Order #${open.id}'s ticket was deleted while it was still open, so it was closed and its codes went back on sale.`).payload());
@@ -220,15 +230,44 @@ async function openOrder(interaction, pid) {
 }
 
 // ---------- delivery ----------
-function deliveredCard(o, lines) {
+// Codes are only ever shown to the buyer: in their DMs and behind the buyer-only Reveal button.
+// The ticket (and so staff and transcripts) never has them. The database keeps which codes went out
+// (codes.order_id, status 'sold'); look them up on the server with scripts/order-codes.js.
+const revealButton = (o) => button(`order:reveal:${o.id}`, t('order.reveal_button'), ButtonStyle.Primary, '🔒');
+
+/** The ticket's delivery card. No codes in it. */
+function deliveredCard(o, dmOk = true) {
   return new Card().banner('strip-delivered').text(t('order.delivered_title'))
-    .text(t('order.delivered_body', { qty_word: o.quantity === 1 ? 'code is' : `${o.quantity} codes are` }))
-    .divider().text(lines.join('\n')).divider().text(t('order.delivered_footer'))
+    .text(t('order.delivered_body', { user: `<@${o.user_id}>`, id: o.id, qty_word: o.quantity === 1 ? 'code is' : `${o.quantity} codes are` }))
+    .text(t(dmOk ? 'order.delivered_dm_ok' : 'order.delivered_dm_closed'))
+    .divider().text(t('order.delivered_footer'))
+    .row(revealButton(o))
     .row(
       button(`order:vouch:${o.id}`, t('order.vouch_button'), ButtonStyle.Success, '⭐'),
       button(`order:problem:${o.id}`, t('order.report_button'), ButtonStyle.Danger, '🚩'),
       button(`order:close:${o.id}`, t('order.close_button'), ButtonStyle.Secondary),
     );
+}
+
+/** The buyer's codes for an order, numbered the way they first saw them. Replaced ones are marked. */
+function codeLines(orderId) {
+  return orderCodes(orderId).map((c, i) => (c.status === 'sold'
+    ? t('order.delivered_code', { n: i + 1, code: codes.reveal(c) })
+    : t('order.replaced_code', { n: i + 1 })));
+}
+
+/** DMs codes to the buyer and posts a code-free note with the Reveal button in the ticket. */
+async function sendCodesToBuyer(client, o, { title, dmLines }) {
+  const user = await client.users.fetch(o.user_id).catch(() => null);
+  const dmOk = Boolean(user && (await user.send(new Card().text(title).text(dmLines.join('\n')).text(t('order.delivered_footer')).payload()).then(() => true).catch(() => false)));
+  const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+  if (ch) {
+    await ch.send({
+      ...new Card().text(title).text(t(dmOk ? 'order.delivered_dm_ok' : 'order.delivered_dm_closed')).row(revealButton(o)).payload(),
+      allowedMentions: { users: [o.user_id] },
+    }).catch((e) => console.error('codes note', e.message));
+  }
+  return dmOk;
 }
 
 // ---------- code checks ----------
@@ -253,7 +292,7 @@ async function screenOrder(client, o, reprice) {
 /** Puts a paid order on hold for staff when the second check can't pass. Pings staff once. */
 async function holdForStaff(client, o, reason) {
   if (o.last_status === 'check_hold') return;
-  orders.update(o.id, { last_status: 'check_hold', expires_at: Date.now() + 7 * 86400000 });
+  orders.update(o.id, { last_status: 'check_hold', pay_seen_at: o.pay_seen_at || Date.now() });
   await editOrderCard(client, orders.get(o.id), 'order.status_check_hold');
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   const role = guild.get('staffRole');
@@ -288,11 +327,10 @@ async function deliver(client, orderId, { force = false } = {}) {
   const lines = res.codes.map((c, i) => t('order.delivered_code', { n: i + 1, code: codes.reveal(c) }));
   await editOrderCard(client, o, 'order.status_paid');
 
-  const card = deliveredCard(o, lines);
-  if (ch) await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('deliver', e.message));
-
+  // Codes go to the buyer's DMs only. The ticket gets a code-free card with a buyer-only Reveal button.
   const user = await client.users.fetch(o.user_id).catch(() => null);
-  if (user) await user.send({ ...new Card().text(t('order.dm_intro', { id: o.id })).text(lines.join('\n')).payload() }).catch(() => {});
+  const dmOk = Boolean(user && (await user.send(new Card().text(t('order.dm_intro', { id: o.id })).text(lines.join('\n')).text(t('order.delivered_footer')).payload()).then(() => true).catch(() => false)));
+  if (ch) await ch.send({ ...deliveredCard(o, dmOk).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('deliver', e.message));
 
   for (const s of res.shares) {
     const sup = await client.users.fetch(s.supplierId).catch(() => null);
@@ -300,7 +338,7 @@ async function deliver(client, orderId, { force = false } = {}) {
   }
 
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
-  await guild.log(client, new Card().text(`✅ Order #${o.id} delivered · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · <@${o.user_id}>`).payload());
+  await guild.log(client, new Card().text(`✅ Delivered order #${o.id} to <@${o.user_id}> · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes sent privately${dmOk ? ' (DM + reveal button)' : ' (DMs closed, reveal button only)'}`).payload());
   refreshShop(client);
 }
 
@@ -315,6 +353,9 @@ async function paymentSeenNote(client, o, status) {
   const coin = coinById(o.coin);
   const text = t(status === 'partial' ? 'order.payment_partial_msg' : 'order.payment_seen_msg', { user: `<@${o.user_id}>`, id: o.id, coin: coin?.label || o.coin });
   await ch.send({ ...new Card().text(text).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('payment note', e.message));
+  if (status === 'partial') {
+    await guild.log(client, new Card().text(`⚠️ Order #${o.id} is only part paid. The timer is stopped and its codes are held until it's sorted: the buyer can send the rest, or use \`/order deliver\` or \`/order cancel\`. <#${o.channel_id}>`).payload());
+  }
 }
 
 
@@ -324,7 +365,7 @@ async function pollPayments(client) {
   if (polling) return;
   polling = true;
   try {
-    for (const o of orders.watchable()) {
+    for (let o of orders.watchable()) {
       const prov = payments.providers[o.provider];
       if (!prov || o.provider === 'manual') continue;
       let status;
@@ -333,6 +374,24 @@ async function pollPayments(client) {
       } catch (e) {
         console.error(`check #${o.id}`, e.message);
         continue;
+      }
+      const seen = status === 'confirming' || status === 'partial' || status === 'paid';
+      if (seen && !o.pay_seen_at) {
+        // Payment spotted: stop the 30 minute timer for good. The order only ends by delivery or staff.
+        if (o.status === 'expired' && status !== 'paid') {
+          // Seen after the hold ran out: grab codes again if there's stock (paid orders handle this below).
+          if (!orders.rereserve(o.id)) {
+            const k = `latepay.${o.id}`;
+            if (!setting.get(k)) {
+              setting.set(k, '1');
+              await guild.log(client, new Card().text(`⚠️ Order #${o.id} got a payment after it expired and there's no stock to hold for it. Refund or deliver by hand when it confirms. <#${o.channel_id}>`).payload());
+            }
+            continue;
+          }
+          orders.update(o.id, { status: 'pending' });
+        }
+        orders.update(o.id, { pay_seen_at: Date.now() });
+        o = orders.get(o.id);
       }
       if (status === 'paid') {
         if (o.status === 'expired' && !orders.rereserve(o.id)) {
@@ -346,8 +405,6 @@ async function pollPayments(client) {
         await expire(client, o);
       } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status]) {
         orders.update(o.id, { last_status: status });
-        // Payment seen: give it more time so confirmations can finish.
-        if (status !== 'waiting') orders.update(o.id, { expires_at: Date.now() + 6 * 3600000 });
         await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
         if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
       }
@@ -487,6 +544,13 @@ async function handle(interaction) {
     if (!o) return interaction.reply(note(t('common.error')));
     const staff = guild.isStaff(interaction.member);
     const owner = o.user_id === uid;
+    // Codes are for the buyer's eyes only, staff included.
+    if (action === 'reveal') {
+      if (!owner) return interaction.reply(note(t('order.reveal_not_yours')));
+      const lines = codeLines(o.id);
+      if (!lines.length) return interaction.reply(note(t('common.error')));
+      return interaction.reply(new Card().text(t('order.reveal_title', { id: o.id })).text(lines.join('\n')).text(t('order.delivered_footer')).payload({ ephemeral: true }));
+    }
     if (!owner && !staff) return interaction.reply(note(t('order.not_yours')));
 
     // Copy buttons: plain text reply so it can be long-pressed / selected and copied on any device.
@@ -494,6 +558,7 @@ async function handle(interaction) {
       const value = action === 'copyaddr' ? o.pay_address : o.pay_amount;
       return interaction.reply({ content: value || '-', flags: MessageFlags.Ephemeral });
     }
+    if (action === 'cancel' && o.status === 'pending' && o.pay_seen_at) return interaction.reply(note(t('order.cancel_after_payment')));
     if (action === 'cancel' && o.status === 'pending') {
       orders.release(o.id, 'cancelled');
       // Pressed on the "you already have an open order" note, not the ticket: answer there.
@@ -548,4 +613,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, _screenOrder: screenOrder };
+module.exports = { sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, _screenOrder: screenOrder };
