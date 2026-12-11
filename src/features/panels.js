@@ -36,7 +36,7 @@ const chan = (name) => {
   return id ? `<#${id}>` : `#${name}`;
 };
 function welcomePanel() {
-  const links = Object.fromEntries(['shop', 'guide', 'payments', 'vouches', 'support', 'rules', 'faq', 'general', 'trading'].map((n) => [n, chan(n)]));
+  const links = Object.fromEntries(['shop', 'guide', 'payments', 'vouches', 'support', 'rules', 'faq', 'general'].map((n) => [n, chan(n)]));
   return new Card().banner('welcome').text(t('welcome.title')).text(t('welcome.body')).divider()
     .text(t('welcome.channels', links)).text(t('brand.footer'));
 }

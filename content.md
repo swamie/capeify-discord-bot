@@ -1009,7 +1009,6 @@ Cape codes, delivered by the bot the second your payment lands. No waiting on st
 {vouches} · proof from real orders
 {support} · need a hand? open a ticket
 {general} · hang out and chat
-{trading} · buy, sell and swap with members
 
 # Payments
 

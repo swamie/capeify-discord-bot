@@ -101,6 +101,7 @@
         {
           "name": "payments",
           "aliases": [
+            "accepted-payments",
             "payment",
             "payment-methods",
             "pay"
@@ -144,15 +145,6 @@
             "middle-man"
           ],
           "panel": "middleman"
-        },
-        {
-          "name": "trading",
-          "aliases": [
-            "trade",
-            "trades"
-          ],
-          "panel": "trading",
-          "chat": true
         }
       ]
     },
@@ -236,6 +228,7 @@
         {
           "name": "staff-log",
           "aliases": [
+            "system-log",
             "logs",
             "log",
             "bot-logs",
