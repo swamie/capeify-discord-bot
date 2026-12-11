@@ -153,6 +153,12 @@ Or pay on the invoice page: {link}
 ## order.status_confirming
 🔄 Payment seen, waiting for confirmations
 
+## order.payment_seen_msg
+💸 {user} we've spotted your **{coin}** payment for order #{id}. It's waiting for network confirmations now, and your code is sent automatically as soon as it confirms. You don't need to do anything.
+
+## order.payment_partial_msg
+⚠️ {user} part of your **{coin}** payment for order #{id} arrived, but it's less than the amount shown. Send the rest to the same address, or press **Get staff**.
+
 ## order.status_partial
 ⚠️ Only part of the payment arrived. Send the rest or hit **Get staff**.
 
