@@ -24,7 +24,7 @@ Capeify
 # Shop (cape codes)
 
 ## banner.shop.headline
-Cape Codes
+Buy Your Cape
 
 ## banner.shop.pill
 Instant delivery
@@ -36,7 +36,7 @@ Grab a cape, pay in crypto, code lands in your ticket.
 Lowest price first · 7 coins
 
 ## shop.title
-## Cape Codes
+## Buy Your Cape
 
 ## shop.body
 Pick a cape below, choose how many and pay with crypto. Your code drops in a private ticket the moment the payment confirms.
@@ -822,6 +822,18 @@ We can refuse service, remove listings, freeze funds that are under investigatio
 
 ### 15. Changes
 We may update these Terms at any time. The new version is posted in the server with its date and applies from then on. If you keep using Capeify after a change, you accept it.
+
+## banner.roles.headline
+Pick Your Pings
+
+## banner.roles.pill
+Notifications
+
+## banner.roles.sub
+Only get pinged for the stuff you care about.
+
+## banner.roles.small
+Updates · Sales · Giveaways
 
 ## banner.news.headline
 News

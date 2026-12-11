@@ -18,6 +18,7 @@ module.exports = {
   welcome: { bg: ['#0A0E17', '#1A8FD4'], glow: 'rgba(140,200,90,0.3)', texture: 'experience', cape: ['#33BFFF', '#FFFFFF', '#7AA247'] },
   payments: { bg: ['#06221E', '#0E9F7E'], glow: 'rgba(255,255,255,0.25)', texture: 'home', cape: ['#47C8FD', '#FFFFFF', '#6EBB5C'] },
   support: { bg: ['#120A2E', '#3D5AFE'], glow: 'rgba(216,104,255,0.32)', texture: 'menace', cape: ['#D868FF', '#FFFFFF', '#A52C40'] },
+  roles: { bg: ['#1B0B2E', '#C23FA3'], glow: 'rgba(195,241,243,0.35)', texture: 'moonlight', cape: ['#C3F1F3', '#FFFFFF', '#F49BE0'] },
   faq: { bg: ['#03182A', '#1E6FA8'], glow: 'rgba(195,241,243,0.35)', texture: 'moonlight', cape: ['#C3F1F3', '#80D8DB', '#FFFFFF'] },
   'strip-support': { bg: ['#120A2E', '#3D5AFE'], glow: 'rgba(216,104,255,0.32)', texture: 'menace', cape: ['#D868FF', '#FFFFFF', '#A52C40'] },
   'strip-order': { bg: ['#160E30', '#5B2BD9'], glow: 'rgba(140,200,90,0.28)', texture: 'experience', cape: ['#7AA247', '#BE886C', '#FFFFFF'] },

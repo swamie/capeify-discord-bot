@@ -48,7 +48,7 @@ function pingRoles() {
 }
 
 function rolesPanel() {
-  const c = new Card().text(t('roles.title')).text(t('roles.body')).divider().text(t('roles.list'));
+  const c = new Card().banner('roles').text(t('roles.title')).text(t('roles.body')).divider().text(t('roles.list'));
   const btns = pingRoles().map((r) => button(`rr:${r.id}`, r.label, ButtonStyle.Secondary, r.emoji));
   for (let i = 0; i < btns.length; i += 5) c.row(...btns.slice(i, i + 5));
   return c;
