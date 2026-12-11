@@ -47,8 +47,28 @@ Put the bot's role **above** the tier and supplier roles so it can hand them out
 - Approved suppliers run `/supply add`, pick the cape, set a price and paste codes (one per line). Duplicates are rejected, even ones already sold.
 - The shop panel always shows live stock and the lowest price. When someone buys, the bot takes the **cheapest** codes first (oldest first on a tie).
 - The buyer picks a coin and amount, a private ticket opens with the payment details, and the bot checks the payment every 20 seconds. Once paid, codes are posted in the ticket (hidden behind spoilers) and DMed.
-- **Codes are checked twice**: when the ticket opens and again right after payment, just before delivery. A code fails if its record changed (flagged bad, supplier no longer approved) or, when `codeCheck.url` is set, if that service says it's used. A failed code is flagged bad and swapped for the next cheapest one. If the second check can't pass (no stock, or the checker doesn't answer), the paid order goes on hold and staff get a **Send code anyway** button.
-- `codeCheck.url`: optional. The bot POSTs `{"code": "..."}` and expects `{"ok": true}` or `{"ok": false}`. `CODE_CHECK_TOKEN` in `.env` is sent as a Bearer token. Leave it blank to only run the record check.
+- **Codes are checked twice**: when the ticket opens and again right after payment, just before delivery. A code fails if its record changed (flagged bad, supplier no longer approved) or the code checker says it's used, invalid or a different cape. A failed code is flagged bad and swapped for the next cheapest one. If the second check can't pass (no stock, or the checker doesn't answer), the paid order goes on hold and staff get a **Send code anyway** button.
+- **Plug in a code checker** (`config.json` > `codeCheck`), either `"url"` (the bot POSTs `{"code": "..."}`, with `CODE_CHECK_TOKEN` from `.env` as a Bearer token) or `"command"` (eg `["python3", "/opt/checker/check.py"]`, the code is passed as the last argument and the last line of output is read). Reply with JSON: `{"ok": true, "item": "Experience Cape"}` for an unused code and what it unlocks, or `{"ok": false, "reason": "redeemed"}`. With `item`, the bot refuses codes that unlock a different cape than they're listed as, at listing time and again before delivery. If the checker's names differ from the shop's, set them with `/product checkname`.
+
+### Microsoft code checker
+The bot asks Microsoft what each code is, without redeeming it (the same call as the owner's own checker). It runs when a supplier lists codes, when a ticket opens and right before delivery.
+
+| Step | What happens |
+| --- | --- |
+| Tokens | One per line in `data/ms-tokens.txt` (file is `600`, gitignored). Add them in Discord with `/tokens add` or edit the file, it reloads by itself |
+| Check | `tokenState` Active = unused. The cape name in the reply must match the listed cape, so an Aurora code can't be sold as Experience |
+| Pace | One check at a time, `spacingSeconds` (7.5) between uses of the same token. A 429 rests that token |
+| Token dies | Staff log gets a 🔑 message once. The bot also tests every token every `healthCheckHours` (3) |
+| No working tokens | New listings go to staff review instead of on sale. Paid orders wait for staff. Nothing is skipped |
+| First reply | Saved to `data/ms-sample.json` with the code masked, so you can see what Microsoft sends back |
+
+Settings: `config.json` > `codeCheck.microsoft`. If the cape name is read from the wrong field, set `itemPath` (eg `"products.0.title"`). If Microsoft's name for a cape differs from the shop's, use `/product checkname`. Use `/tokens test code:` to see what a code unlocks.
+
+### Stopping fake listings
+- **New suppliers** (`config.json` > `trust`): every listing waits for staff to Approve it in the staff log, they can only have `newSupplierMaxListed` codes live, and their money is held `newSupplierHoldHours` instead of `supplierHoldHours`. After `trustedAfterSales` sales that made it through the hold with no strikes, they're trusted automatically (or `/vet trust`).
+- **Buyers** hit **Report a problem** on a delivered order (wrong cape, already redeemed, doesn't work). The supplier's money for that order freezes and staff get Replace / Refund / Not valid buttons.
+- **Replace or Refund** takes the supplier's share back (from the hold, or out of their balance if it was already paid, which can go negative), gives them a strike and puts their other listings back into review. A replacement never comes from the same supplier.
+- At `strikesToBan` strikes the supplier is banned: codes pulled, money frozen, role removed. `/vet info|trust|untrust|strike|ban` for staff.
 - The buyer gets the code straight away. Only the **supplier's money** waits: their share (price minus `houseCutPercent`) is held for `supplierHoldHours` so buyers can report a bad code, then it moves to their balance. `/supply payout` sends a request to the staff log with Paid/Reject buttons.
 - Staff stock: `/supply add house:true` (no cut).
 - Bad code? Staff run `/order replace id:<order> code:<n>`. The bot marks it bad, takes back the supplier's share if it's still held, and delivers a fresh code.
@@ -69,6 +89,10 @@ Put the bot's role **above** the tier and supplier roles so it can hand them out
 | `/funds hold/release` | Staff | Freeze one order's supplier money (deal gone wrong). It won't release after 24h until staff release it |
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |
 | `/funds pause/resume`, `/funds status` | Staff | Pause every payout, see what's held or frozen |
+| `/tokens status` | Admin | Test every Microsoft token, shows working / expired / rate limited (only the last 4 characters) |
+| `/tokens add` | Admin | Private form to paste fresh tokens. Saved to the server, never shown again |
+| `/tokens remove which:expired` | Admin | Remove dead tokens (or one by number, or all) |
+| `/tokens test code:` | Admin | Check one code without redeeming it, shows what cape it unlocks |
 | `/supply add/list/balance/price/remove/payout` | Suppliers | Manage listings and cash out |
 | `/maintenance on/off/status` | Admin | Hide the old server behind one maintenance channel, then build the new layout. See below |
 

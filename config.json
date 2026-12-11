@@ -11,7 +11,17 @@
   },
   "codeCheck": {
     "url": "",
-    "timeoutSeconds": 10
+    "command": [],
+    "timeoutSeconds": 10,
+    "microsoft": {
+      "enabled": true,
+      "tokenFile": "",
+      "spacingSeconds": 7.5,
+      "market": "US",
+      "language": "en-US",
+      "itemPath": "",
+      "healthCheckHours": 3
+    }
   },
   "payments": {
     "provider": "wallet",
@@ -209,5 +219,13 @@
       "btc": 0,
       "ltc": 0
     }
+  },
+  "trust": {
+    "reviewNewListings": true,
+    "newSupplierMaxListed": 5,
+    "newSupplierHoldHours": 72,
+    "trustedAfterSales": 10,
+    "strikesToBan": 2,
+    "reportWindowHours": 24
   }
 }

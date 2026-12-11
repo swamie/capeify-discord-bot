@@ -48,6 +48,7 @@ You're on an Ubuntu server (22.04 or newer). Install and run the Capeify Discord
    ```
    - The log should show the bot logging in and registering its slash commands. That happens on its own at every start.
    - If it prints a "Wallet setup" warning, tell the owner which coins won't work yet and why. That's not a crash.
+   - "no Microsoft tokens yet" is expected on first start. The owner adds them with `/tokens add`.
    - If it crashes, show the last 50 log lines and stop.
 
 6. **Back up the data.** Set up a daily backup of `/opt/capeify-discord-bot/data` and `/opt/capeify-discord-bot/.env` to `/var/backups/capeify` with root only access, and keep 14 days:
@@ -56,6 +57,9 @@ You're on an Ubuntu server (22.04 or newer). Install and run the Capeify Discord
    echo '15 4 * * * root tar -czf /var/backups/capeify/capeify-$(date +\%F).tgz -C /opt/capeify-discord-bot data .env && find /var/backups/capeify -name "*.tgz" -mtime +14 -delete' | sudo tee /etc/cron.d/capeify-backup
    ```
    Tell the owner to also copy these backups off the server now and then.
+
+## Microsoft tokens (owner does this)
+The code checker uses tokens from the owner's Microsoft accounts. **Never ask for them, never open or print `data/ms-tokens.txt`.** Tell the owner they can add tokens in Discord with `/tokens add` (admin only), or put them in `/opt/capeify-discord-bot/data/ms-tokens.txt`, one per line, owned by `capeify` with mode `600`. `/tokens status` shows which still work.
 
 ## In Discord, after it's running (owner does this)
 

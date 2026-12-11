@@ -2,7 +2,7 @@
 const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, usdExact, ButtonStyle, coinById, t, V2, asEdit } = require('../ui');
-const { products, orders, codes, customers, vouches, setting, db, tx } = require('../db');
+const { products, orders, codes, customers, vouches, setting, db, tx, trust } = require('../db');
 const guild = require('../guild');
 const payments = require('../payments');
 const { applyTier } = require('./tiers');
@@ -154,7 +154,7 @@ function deliveredCard(o, lines) {
     .divider().text(lines.join('\n')).divider().text(t('order.delivered_footer'))
     .row(
       button(`order:vouch:${o.id}`, t('order.vouch_button'), ButtonStyle.Success, '⭐'),
-      button(`order:problem:${o.id}`, t('order.problem_button'), ButtonStyle.Danger),
+      button(`order:problem:${o.id}`, t('order.report_button'), ButtonStyle.Danger, '🚩'),
       button(`order:close:${o.id}`, t('order.close_button'), ButtonStyle.Secondary),
     );
 }
@@ -170,7 +170,7 @@ async function screenOrder(client, o, reprice) {
     if (!res.bad.length) return { ok: true, unknown: res.unknown };
     for (const b of res.bad) {
       const replacement = orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed');
-      const why = b.why === 'live' ? 'used or invalid' : 'record no longer valid';
+      const why = b.why === 'live' ? (b.detail || 'used or invalid') : 'record no longer valid';
       await guild.log(client, new Card().text(`🚫 Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.'}`).payload());
       if (!replacement) return { ok: false, short: true, unknown: [] };
     }
@@ -224,7 +224,7 @@ async function deliver(client, orderId, { force = false } = {}) {
 
   for (const s of res.shares) {
     const sup = await client.users.fetch(s.supplierId).catch(() => null);
-    if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.name, price: usd(s.price), share: usd(s.share), hold: SHOP.supplierHoldHours })).payload()).catch(() => {});
+    if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.name, price: usd(s.price), share: usd(s.share), hold: s.hold })).payload()).catch(() => {});
   }
 
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
@@ -320,24 +320,37 @@ async function postVouch(interaction, orderId, comment) {
 }
 
 // ---------- staff: replace a bad code ----------
+/** Codes on a delivered order, numbered the way the buyer saw them (1, 2, ...). */
+const orderCodes = (orderId) => db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status IN ('sold', 'bad') ORDER BY sold_at, id`).all(orderId);
+
 function replaceCode(orderId, n) {
+  const row = orderCodes(orderId)[n - 1];
+  if (!row) return { error: 'No code with that number on this order.' };
+  return replaceById(orderId, row.id);
+}
+
+/** Flags a sold code bad, takes the supplier's share back and sells the next cheapest code in its place. */
+function replaceById(orderId, codeId) {
   return tx(() => {
     const o = orders.get(orderId);
     if (!o) return { error: 'No order with that number.' };
-    const sold = db.prepare(`SELECT * FROM codes WHERE order_id = ? ORDER BY price_cents, id`).all(orderId);
-    const bad = sold[n - 1];
-    if (!bad) return { error: 'No code with that number on this order.' };
+    const bad = db.prepare('SELECT * FROM codes WHERE id = ? AND order_id = ?').get(codeId, orderId);
+    if (!bad) return { error: 'That code is not on this order.' };
+    if (bad.status === 'bad') return { error: 'That code was already replaced.' };
     db.prepare(`UPDATE codes SET status = 'bad' WHERE id = ?`).run(bad.id);
-    const clawed = db.prepare(`UPDATE ledger SET state = 'reversed' WHERE code_id = ? AND state IN ('held', 'frozen')`).run(bad.id).changes > 0;
-    const next = products.cheapest(o.product_id, 1)[0];
-    if (!next) return { error: 'Marked bad, but no stock left to replace it.', clawed, supplier: bad.supplier_id };
+    const back = trust.clawBack(bad.id);
+    const clawed = back.cents > 0;
+    // Never replace a bad code with another one from the same supplier.
+    const next = db.prepare(`SELECT id FROM codes WHERE product_id = ? AND status = 'available' AND supplier_id != ?
+      ORDER BY price_cents ASC, id ASC LIMIT 1`).get(o.product_id, bad.supplier_id);
+    if (!next) return { error: 'Marked bad, but no stock left to replace it.', clawed, back, supplier: bad.supplier_id, bad };
     db.prepare(`UPDATE codes SET status = 'sold', order_id = ?, sold_at = ? WHERE id = ?`).run(orderId, Date.now(), next.id);
     const row = db.prepare('SELECT * FROM codes WHERE id = ?').get(next.id);
     if (row.supplier_id !== 'house') {
       const share = Math.floor((row.price_cents * (100 - SHOP.houseCutPercent)) / 100);
-      db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + SHOP.supplierHoldHours * 3600000);
+      db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + trust.holdHours(row.supplier_id) * 3600000);
     }
-    return { code: codes.reveal(row), clawed, supplier: bad.supplier_id, order: o };
+    return { code: codes.reveal(row), clawed, back, supplier: bad.supplier_id, bad, order: o };
   });
 }
 
@@ -393,6 +406,8 @@ async function handle(interaction) {
       return deliver(interaction.client, o.id, { force: true });
     }
     if (action === 'problem') {
+      // Buyer on a delivered order: report form (wrong cape, used, invalid). Freezes the supplier's money.
+      if (o.status === 'delivered' && owner) return require('./trust').openReport(interaction, o);
       const role = guild.get('staffRole');
       await interaction.reply(note(t('order.problem_sent')));
       const ping = { content: t('order.problem_staff', { staff: role ? `<@&${role}>` : '', user: `<@${o.user_id}>`, id: o.id }), allowedMentions: { roles: role ? [role] : [], users: [o.user_id] } };
@@ -419,4 +434,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, orderCard, _screenOrder: screenOrder };
+module.exports = { deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, _screenOrder: screenOrder };

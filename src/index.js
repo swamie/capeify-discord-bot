@@ -1,8 +1,9 @@
 require('dotenv').config({ quiet: true });
 const { Client, GatewayIntentBits, Events, REST, Routes, MessageFlags } = require('discord.js');
 const config = require('../config.json');
-const { t, asEdit, note } = require('./ui');
-const { suppliers } = require('./db');
+const { t, asEdit, note, Card } = require('./ui');
+const { suppliers, trust } = require('./db');
+const guild = require('./guild');
 const commands = require('./commands');
 const shop = require('./features/shop');
 const supplierFeature = require('./features/suppliers');
@@ -41,10 +42,24 @@ client.once(Events.ClientReady, async (c) => {
       .catch((e) => console.warn('Could not check NOWPayments coins:', e.message));
   }
 
+  const codecheck = require('./codecheck');
+  if (codecheck.useMicrosoft()) {
+    const ms = require('./checkers/microsoft');
+    const n = ms.tokenCount();
+    console.log(`Code checker: Microsoft, ${n} token(s) in ${ms.tokenFile}`);
+    if (!n) console.warn('Code checker: no Microsoft tokens yet. Add them with /tokens add. Until then new listings go to staff review and paid orders wait for staff.');
+    const tokens = require('./features/tokens');
+    tokens.wireAlerts(client, guild.log);
+    tokens.startHealthChecks();
+  }
+
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
-  setInterval(safe(async () => suppliers.releaseMatured()), 5 * 60 * 1000);
+  setInterval(safe(async () => {
+    suppliers.releaseMatured();
+    for (const id of trust.promote()) await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload());
+  }), 5 * 60 * 1000);
   setInterval(safe(() => panels.endGiveaways(client)), 30 * 1000);
 });
 
@@ -59,6 +74,9 @@ const ROUTES = [
   ['gw:', panels.handle],
   ['support:', panels.handle],
   ['funds:', require('./features/funds').handle],
+  ['rep:', require('./features/trust').handle],
+  ['vet:', require('./features/trust').handle],
+  ['tokens:', require('./features/tokens').handle],
 ];
 
 client.on(Events.InteractionCreate, async (interaction) => {
