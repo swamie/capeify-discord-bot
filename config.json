@@ -4,6 +4,7 @@
     "houseCutPercent": 10,
     "reserveMinutes": 30,
     "maxQuantity": 10,
+    "maxCustomQuantity": 25,
     "supplierHoldHours": 24,
     "minPayoutUsd": 10,
     "minPriceUsd": 0.01,

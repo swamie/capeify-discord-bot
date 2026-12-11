@@ -81,6 +81,27 @@ How many?
 ## shop.qty_option
 {qty} for {total}
 
+## shop.qty_custom
+Custom amount
+
+## shop.qty_custom_desc
+Type any amount up to {max}
+
+## shop.qty_custom_chosen
+{qty} for {total} (custom)
+
+## shop.qty_modal_title
+How many codes?
+
+## shop.qty_modal_label
+Amount
+
+## shop.qty_modal_placeholder
+A number from 1 to {max}
+
+## shop.qty_bad
+That amount doesn't work. Type a whole number from 1 to {max}.
+
 ## shop.confirm_button
 Open order
 
