@@ -10,6 +10,7 @@ const suppliers = require('./features/suppliers');
 const tiers = require('./features/tiers');
 const panels = require('./features/panels');
 const funds = require('./features/funds');
+const vet = require('./features/trust');
 
 const PANELS = {
   welcome: panels.welcomePanel,
@@ -64,7 +65,10 @@ const defs = [
       .addStringOption((o) => o.setName('emoji').setDescription('Emoji')))
     .addSubcommand((s) => s.setName('hide').setDescription('Hide a cape type')
       .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true)))
-    .addSubcommand((s) => s.setName('stock').setDescription('Stock overview')),
+    .addSubcommand((s) => s.setName('stock').setDescription('Stock overview'))
+    .addSubcommand((s) => s.setName('checkname').setDescription('What the code checker must report for this cape')
+      .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true))
+      .addStringOption((o) => o.setName('name').setDescription('Item name the checker returns, eg Crafter Cape').setRequired(true))),
   new SlashCommandBuilder().setName('order').setDescription('Staff order tools').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('info').setDescription('Look up an order').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
     .addSubcommand((s) => s.setName('deliver').setDescription('Mark paid and deliver now').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
@@ -86,6 +90,18 @@ const defs = [
       .addStringOption((o) => o.setName('reason').setDescription('Why (shows in the staff log)')))
     .addSubcommand((s) => s.setName('resume').setDescription('Resume supplier payouts'))
     .addSubcommand((s) => s.setName('status').setDescription('What is held, frozen or paused')),
+  new SlashCommandBuilder().setName('vet').setDescription('Staff: supplier trust, strikes and bans').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addSubcommand((s) => s.setName('info').setDescription('Strikes, sales, reports and money for a supplier')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
+    .addSubcommand((s) => s.setName('trust').setDescription('Skip listing review and use the normal money hold')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
+    .addSubcommand((s) => s.setName('untrust').setDescription('Back to new supplier rules')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
+    .addSubcommand((s) => s.setName('strike').setDescription('Give a strike (bans at the limit)')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Why').setRequired(true)))
+    .addSubcommand((s) => s.setName('ban').setDescription('Ban now: pull their codes and freeze their money')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true))),
   new SlashCommandBuilder().setName('giveaway').setDescription('Giveaways').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('start').setDescription('Start a giveaway here')
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
@@ -130,6 +146,7 @@ async function run(interaction) {
 
   if (name === 'supply') return suppliers.command(interaction);
   if (name === 'funds') return funds.command(interaction);
+  if (name === 'vet') return vet.command(interaction);
 
   if (name === 'product') {
     if (!staff) return interaction.reply(note(t('common.no_permission')));
@@ -147,6 +164,14 @@ async function run(interaction) {
       products.setActive(Number(interaction.options.getString('cape')), false);
       shop.refreshShop(interaction.client);
       return interaction.reply(note('Cape hidden.'));
+    }
+    if (sub === 'checkname') {
+      const pid = Number(interaction.options.getString('cape'));
+      const p = products.get(pid);
+      if (!p) return interaction.reply(note('No cape with that name.'));
+      const name = interaction.options.getString('name').trim();
+      db.prepare('UPDATE products SET check_name = ? WHERE id = ?').run(name, pid);
+      return interaction.reply(note(`Codes listed as **${p.name}** must now unlock **${name}** when checked.`));
     }
     if (sub === 'stock') {
       const rows = db.prepare(`SELECT p.name, c.supplier_id, COUNT(*) n, MIN(c.price_cents) lo, MAX(c.price_cents) hi

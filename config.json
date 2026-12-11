@@ -11,6 +11,7 @@
   },
   "codeCheck": {
     "url": "",
+    "command": [],
     "timeoutSeconds": 10
   },
   "payments": {
@@ -209,5 +210,13 @@
       "btc": 0,
       "ltc": 0
     }
+  },
+  "trust": {
+    "reviewNewListings": true,
+    "newSupplierMaxListed": 5,
+    "newSupplierHoldHours": 72,
+    "trustedAfterSales": 10,
+    "strikesToBan": 2,
+    "reportWindowHours": 24
   }
 }

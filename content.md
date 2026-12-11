@@ -193,10 +193,61 @@ Thanks for buying with Capeify. Your {qty_word} below. Click to reveal.
 **{n}.** ||`{code}`||
 
 ## order.delivered_footer
--# Redeem at minecraft.net/redeem. Code not working? Hit **Get staff** within 24 hours.
+-# Redeem it at minecraft.net/redeem right away. Wrong cape or not working? Hit **Report a problem** within 24 hours.
 
 ## order.dm_intro
 Your Capeify order #{id} is done. Here are your codes:
+
+## order.report_button
+Report a problem
+
+## report.modal_title
+Report a problem
+
+## report.reason_label
+What's wrong?
+
+## report.reason_wrong
+Wrong cape
+
+## report.reason_used
+Already redeemed
+
+## report.reason_invalid
+Code doesn't work
+
+## report.reason_other
+Something else
+
+## report.code_label
+Which code?
+
+## report.note_label
+What happened?
+
+## report.note_placeholder
+Eg: got the Aurora cape, not Experience. Add a screenshot in the ticket.
+
+## report.thanks
+Thanks. Staff have been pinged. Post a screenshot of the redeem page or your capes in this ticket to speed it up.
+
+## report.posted
+{staff} Report #{id} is in. Staff will check it shortly.
+
+## report.already
+You've already reported that code. Staff are on it.
+
+## report.nothing
+Nothing on this order to report.
+
+## report.replaced_buyer
+Sorry about that. Here's a replacement:
+
+## report.refund_buyer
+Sorry about that. Staff will refund **{amount}** to you in the coin you paid with. Post your wallet address here.
+
+## report.dismissed_buyer
+Staff checked your report on order #{id} and couldn't confirm it. Hit **Get staff** if you think that's wrong.
 
 ## order.problem_sent
 Staff have been pinged and will check this ticket shortly.
@@ -291,6 +342,11 @@ Anyone can sell cape codes through Capeify. You set the price, we handle the buy
 **Our cut**
 We keep **{cut}%** of each sale. Your code goes to the buyer straight away. Your money is held for {hold} hours after the sale, so a buyer has time to report a bad code, then it moves to your balance.
 
+**New suppliers**
+Until you've got {trusted} clean sales, staff check your listings, you can have {maxlive} codes live at once and your money is held for {newhold} hours.
+
+**Selling a fake?** If a buyer gets a different cape than you listed, they get a replacement or refund, your share is taken back and you get a strike. {strikes} strikes and you're banned.
+
 ## supplier.apply_button
 Apply
 
@@ -379,6 +435,29 @@ Pulled {count} of your {product} codes from the shop.
 
 ## supply.payout_sent
 Payout request for **{amount}** in {coin} sent. Staff will pay it shortly.
+
+## supply.check_failed
+**{count}** code(s) didn't pass the check and weren't listed:
+{list}
+
+## supply.limit
+New suppliers can have up to **{max}** codes live at once. You've got {live}, so you can add {left} more. The limit goes away once you're trusted.
+
+## supply.added_review
+Got it. **{added}** codes at **{price}** are waiting for a quick staff check, then they go on sale. You'll get a DM. {skipped}
+-# New suppliers' listings are checked and their money is held a bit longer. That stops once you're trusted.
+
+## supply.review_ok_dm
+✅ Your listing of {count}x {product} at {price} is live.
+
+## supply.review_no_dm
+❌ Staff didn't approve your listing of {count}x {product} at {price}. Open a ticket in #support if you want to know why.
+
+## supply.strike_dm
+⚠️ You got a strike ({strikes}/{max}): {why}. The buyer was made whole and your share for that code was taken back. Your other listings are off sale until staff check them again. At {max} strikes you're banned as a supplier.
+
+## supply.banned_dm
+⛔ You've been banned as a supplier. Your listings were pulled and your balance is frozen while staff review it.
 
 ## supply.payout_paused
 Payouts are on hold right now. Your balance is safe. Open a ticket in #support if you have questions.
@@ -855,8 +934,8 @@ Suppliers set their own prices. We always sell you the cheapest one first.
 **Do you check codes?**
 Twice. Once when your ticket opens and again right before we send it. If one fails, the bot swaps in the next one.
 
-**What if my code doesn't work?**
-Hit **Get staff** in your order ticket within 24 hours and we'll swap it.
+**What if I get the wrong cape, or the code doesn't work?**
+Hit **Report a problem** in your order ticket within 24 hours. You get a replacement or a refund, and the supplier pays for it.
 
 **Can I pay with card or PayPal?**
 Not right now. Crypto only.

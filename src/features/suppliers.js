@@ -1,13 +1,16 @@
 // Supplier program: apply, list codes, set prices, balances and payouts.
-const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder } = require('discord.js');
+const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
 const { products, codes, suppliers, setting, funds } = require('../db');
 const guild = require('../guild');
 const { refreshShop } = require('./shop');
+const vet = require('./trust');
+const codecheck = require('../codecheck');
 
 const SHOP = config.shop;
-const vars = () => ({ cut: SHOP.houseCutPercent, hold: SHOP.supplierHoldHours });
+const TR = config.trust || {};
+const vars = () => ({ cut: SHOP.houseCutPercent, hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours, trusted: TR.trustedAfterSales, maxlive: TR.newSupplierMaxListed, strikes: TR.strikesToBan });
 
 function supplierPanel() {
   return new Card().banner('supplier').text(t('supplier.title')).text(t('supplier.body')).divider()
@@ -134,11 +137,25 @@ async function handle(interaction) {
     const pid = Number(interaction.fields.getStringSelectValues('product')[0]);
     const cents = parsePrice(interaction.fields.getTextInputValue('price'));
     if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
-    const list = interaction.fields.getTextInputValue('codes').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    const { added, skipped } = codes.add(pid, house ? 'house' : uid, cents, list);
+    const raw = [...new Set(interaction.fields.getTextInputValue('codes').split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
+    const owner = house ? 'house' : uid;
+    const g = vet.gate(owner, pid, cents, raw.length);
+    if (g.error) return interaction.reply(note(g.error));
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    // Check each code before it goes anywhere: used codes and codes for a different cape are refused.
+    const chk = await codecheck.checkListing(pid, raw);
+    const list = [...chk.good, ...chk.unknown];
+    const p = products.get(pid);
+    if (chk.bad.length) {
+      const wrong = chk.bad.filter((b) => b.wrongItem);
+      await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.name} code(s) that failed the check:\n${chk.bad.map((b) => `- ${b.why}`).join('\n')}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload());
+    }
+    const { added, skipped } = list.length ? codes.add(pid, owner, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
+    await vet.afterAdd(interaction.client, g, added);
     refreshShop(interaction.client);
     const skippedTxt = skipped ? t('supply.skipped', { count: skipped }) : '';
-    return interaction.reply(note(t('supply.added', { added, price: usd(cents), skipped: skippedTxt })));
+    const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: chk.bad.map((b) => `- ${b.why}`).join('\n') })}` : '';
+    return interaction.editReply(asEdit(note(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt)));
   }
   if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {
     if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));

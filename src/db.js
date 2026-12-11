@@ -62,13 +62,19 @@ if (db.prepare('SELECT COUNT(*) c FROM products').get().c === 0) {
 
 const now = () => Date.now();
 
+let txDepth = 0;
+/** Runs fn in one transaction. Nested calls join the outer transaction. */
 function tx(fn) {
+  if (txDepth > 0) return fn();
   db.exec('BEGIN IMMEDIATE');
+  txDepth++;
   try {
     const r = fn();
+    txDepth--;
     db.exec('COMMIT');
     return r;
   } catch (e) {
+    txDepth--;
     db.exec('ROLLBACK');
     throw e;
   }
@@ -97,6 +103,17 @@ const hashCode = (code) => crypto.createHmac('sha256', key()).update(code.trim()
 // ---------- settings ----------
 // Added after v0.1: lets staff freeze one supplier's money.
 try { db.exec('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0'); } catch {}
+// Added for fake listing protection.
+for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER']) {
+  try { db.exec(sql); } catch {}
+}
+db.exec(`
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, product_id INTEGER NOT NULL, price_cents INTEGER NOT NULL,
+  count INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, code_n INTEGER NOT NULL, code_id INTEGER, supplier_id TEXT,
+  user_id TEXT NOT NULL, reason TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL);`);
 
 const setting = {
   get: (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null,
@@ -123,16 +140,17 @@ const products = {
 // ---------- codes ----------
 const codes = {
   /** Adds codes; returns { added, skipped }. */
-  add(productId, supplierId, priceCents, list) {
+  /** status 'review' keeps codes off the shelf until staff approve the listing (reviewId). */
+  add(productId, supplierId, priceCents, list, status = 'available', reviewId = null) {
     let added = 0;
     let skipped = 0;
-    const ins = db.prepare(`INSERT OR IGNORE INTO codes (product_id, supplier_id, price_cents, code_enc, code_hash, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)`);
+    const ins = db.prepare(`INSERT OR IGNORE INTO codes (product_id, supplier_id, price_cents, code_enc, code_hash, created_at, status, review_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
     tx(() => {
       for (const raw of list) {
         const code = raw.trim();
         if (!code) continue;
-        const r = ins.run(productId, supplierId, priceCents, encrypt(code), hashCode(code), now());
+        const r = ins.run(productId, supplierId, priceCents, encrypt(code), hashCode(code), now(), status, reviewId);
         if (r.changes) added++;
         else skipped++;
       }
@@ -214,7 +232,6 @@ const orders = {
   /** Marks paid, sells codes, books supplier shares. Returns { order, codes, shares } or null if already done. */
   fulfill(id) {
     const cutPct = config.shop.houseCutPercent;
-    const holdMs = config.shop.supplierHoldHours * 3600000;
     return tx(() => {
       const o = orders.get(id);
       if (!o || o.status === 'delivered') return null;
@@ -226,9 +243,9 @@ const orders = {
         db.prepare(`UPDATE codes SET status = 'sold', sold_at = ? WHERE id = ?`).run(t, c.id);
         if (c.supplier_id !== 'house') {
           const share = Math.floor((c.price_cents * (100 - cutPct)) / 100);
-          db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + holdMs);
+          db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + trust.holdHours(c.supplier_id) * 3600000);
           db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
-          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share });
+          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold: trust.holdHours(c.supplier_id) });
         }
       }
       db.prepare(`UPDATE orders SET status = 'delivered', paid_at = ? WHERE id = ?`).run(t, id);
@@ -318,6 +335,82 @@ const funds = {
   }),
 };
 
+// ---------- supplier trust, listing reviews, reports ----------
+const TR = config.trust || {};
+const trust = {
+  isTrusted: (id) => id === 'house' || Boolean(suppliers.get(id)?.trusted),
+  /** New suppliers' money waits longer, so a buyer has time to find out the cape is wrong. */
+  holdHours: (id) => (trust.isTrusted(id) ? config.shop.supplierHoldHours : Math.max(TR.newSupplierHoldHours || 0, config.shop.supplierHoldHours)),
+  /** Codes a supplier has on the shelf, waiting for review, or in someone's open order. */
+  liveCount: (id) => db.prepare(`SELECT COUNT(*) n FROM codes WHERE supplier_id = ? AND status IN ('available', 'review', 'reserved')`).get(id).n,
+  cleanSales: (id) => db.prepare(`SELECT COUNT(*) n FROM ledger WHERE supplier_id = ? AND state = 'released'`).get(id).n,
+  setTrusted: (id, on) => db.prepare('UPDATE suppliers SET trusted = ? WHERE user_id = ?').run(on ? 1 : 0, id).changes > 0,
+  /** Trusts suppliers with enough sales that made it through the hold with no strikes. Returns their ids. */
+  promote() {
+    const need = TR.trustedAfterSales || 0;
+    if (!need) return [];
+    const rows = db.prepare(`SELECT s.user_id FROM suppliers s WHERE s.status = 'approved' AND COALESCE(s.trusted, 0) = 0 AND COALESCE(s.strikes, 0) = 0
+      AND (SELECT COUNT(*) FROM ledger l WHERE l.supplier_id = s.user_id AND l.state = 'released') >= ?`).all(need);
+    for (const r of rows) trust.setTrusted(r.user_id, true);
+    return rows.map((r) => r.user_id);
+  },
+  openReview: (supplierId, productId, priceCents) =>
+    db.prepare('INSERT INTO reviews (supplier_id, product_id, price_cents, count, created_at) VALUES (?, ?, ?, 0, ?)').run(supplierId, productId, priceCents, now()).lastInsertRowid,
+  review: (id) => db.prepare('SELECT * FROM reviews WHERE id = ?').get(id),
+  setReviewCount: (id, n) => db.prepare('UPDATE reviews SET count = ? WHERE id = ?').run(n, id),
+  dropReview: (id) => db.prepare('DELETE FROM reviews WHERE id = ?').run(id),
+  /** Approve puts the codes on the shelf, reject pulls them. Returns the review, or null if already handled. */
+  decideReview(id, ok) {
+    return tx(() => {
+      const r = trust.review(id);
+      if (!r || r.status !== 'open') return null;
+      db.prepare('UPDATE reviews SET status = ? WHERE id = ?').run(ok ? 'approved' : 'rejected', id);
+      db.prepare(`UPDATE codes SET status = ? WHERE review_id = ? AND status = 'review'`).run(ok ? 'available' : 'removed', id);
+      return r;
+    });
+  },
+  /** Adds a strike. Bans at config.trust.strikesToBan: pulls their codes and freezes their money. Returns { strikes, banned, pulled }. */
+  strike(id) {
+    return tx(() => {
+      db.prepare('UPDATE suppliers SET strikes = COALESCE(strikes, 0) + 1, trusted = 0 WHERE user_id = ?').run(id);
+      const strikes = suppliers.get(id)?.strikes || 0;
+      if (strikes < (TR.strikesToBan || 2)) return { strikes, banned: false, pulled: 0 };
+      return { strikes, banned: true, pulled: trust.ban(id) };
+    });
+  },
+  /** After a strike: takes the supplier's live listings off sale and puts them back into staff review. Returns new review ids. */
+  requeue(id) {
+    return tx(() => {
+      const groups = db.prepare(`SELECT product_id, price_cents, COUNT(*) n FROM codes WHERE supplier_id = ? AND status = 'available' GROUP BY product_id, price_cents`).all(id);
+      return groups.map((g) => {
+        const rid = trust.openReview(id, g.product_id, g.price_cents);
+        trust.setReviewCount(rid, g.n);
+        db.prepare(`UPDATE codes SET status = 'review', review_id = ? WHERE supplier_id = ? AND product_id = ? AND price_cents = ? AND status = 'available'`).run(rid, id, g.product_id, g.price_cents);
+        return rid;
+      });
+    });
+  },
+  ban(id) {
+    db.prepare(`UPDATE suppliers SET status = 'banned', trusted = 0, frozen = 1 WHERE user_id = ?`).run(id);
+    return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND status IN ('available', 'review')`).run(id).changes;
+  },
+  addReport: (r) =>
+    db.prepare('INSERT INTO reports (order_id, code_n, code_id, supplier_id, user_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(r.orderId, r.codeN, r.codeId, r.supplierId, r.userId, r.reason, r.note || '', now()).lastInsertRowid,
+  report: (id) => db.prepare('SELECT * FROM reports WHERE id = ?').get(id),
+  closeReport: (id, status) => db.prepare(`UPDATE reports SET status = ? WHERE id = ? AND status = 'open'`).run(status, id).changes > 0,
+  /** Takes a bad code's supplier share back: from the hold if it's still there, otherwise out of their balance (it can go negative). */
+  clawBack(codeId) {
+    return tx(() => {
+      const l = db.prepare(`SELECT * FROM ledger WHERE code_id = ? AND state IN ('held', 'frozen', 'released')`).get(codeId);
+      if (!l) return { cents: 0, from: 'none' };
+      db.prepare(`UPDATE ledger SET state = 'reversed' WHERE id = ?`).run(l.id);
+      if (l.state === 'released') db.prepare('UPDATE suppliers SET balance_cents = balance_cents - ? WHERE user_id = ?').run(l.amount_cents, l.supplier_id);
+      return { cents: l.amount_cents, from: l.state === 'released' ? 'balance' : 'hold' };
+    });
+  },
+};
+
 // ---------- vouches, customers ----------
 const vouches = {
   add: (orderId, userId, cents, comment) =>
@@ -352,4 +445,4 @@ const giveaways = {
   end: (id) => db.prepare('UPDATE giveaways SET ended = 1 WHERE id = ?').run(id),
 };
 
-module.exports = { db, tx, setting, products, codes, orders, suppliers, funds, vouches, customers, tickets, giveaways, hashCode };
+module.exports = { db, tx, setting, products, codes, orders, suppliers, funds, trust, vouches, customers, tickets, giveaways, hashCode };

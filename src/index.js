@@ -1,8 +1,9 @@
 require('dotenv').config({ quiet: true });
 const { Client, GatewayIntentBits, Events, REST, Routes, MessageFlags } = require('discord.js');
 const config = require('../config.json');
-const { t, asEdit, note } = require('./ui');
-const { suppliers } = require('./db');
+const { t, asEdit, note, Card } = require('./ui');
+const { suppliers, trust } = require('./db');
+const guild = require('./guild');
 const commands = require('./commands');
 const shop = require('./features/shop');
 const supplierFeature = require('./features/suppliers');
@@ -44,7 +45,10 @@ client.once(Events.ClientReady, async (c) => {
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
-  setInterval(safe(async () => suppliers.releaseMatured()), 5 * 60 * 1000);
+  setInterval(safe(async () => {
+    suppliers.releaseMatured();
+    for (const id of trust.promote()) await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload());
+  }), 5 * 60 * 1000);
   setInterval(safe(() => panels.endGiveaways(client)), 30 * 1000);
 });
 
@@ -59,6 +63,8 @@ const ROUTES = [
   ['gw:', panels.handle],
   ['support:', panels.handle],
   ['funds:', require('./features/funds').handle],
+  ['rep:', require('./features/trust').handle],
+  ['vet:', require('./features/trust').handle],
 ];
 
 client.on(Events.InteractionCreate, async (interaction) => {

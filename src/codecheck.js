@@ -1,34 +1,82 @@
-// Checks cape codes twice: when an order ticket opens, and right after payment, just before delivery.
+// Checks cape codes: when a supplier lists them, when an order ticket opens, and right after payment,
+// just before delivery.
 //
-// Every check does a record check: the code is still reserved for this order, it hasn't been
-// flagged bad, and its supplier is still approved.
+// Every check does a record check: the code is still reserved for this order, it hasn't been flagged bad,
+// and its supplier is still approved.
 //
-// If config.codeCheck.url is set, the bot also asks that service whether each code is still
-// unredeemed. It POSTs {"code": "..."} and expects {"ok": true} or {"ok": false}. Anything else
-// (timeout, error, odd reply) counts as "unknown".
+// Live check (optional): plug in your own code checker in config.json > codeCheck, one of:
+//   "url":     the bot POSTs {"code": "..."} (CODE_CHECK_TOKEN in .env is sent as a Bearer token)
+//   "command": the bot runs the program with the code as its last argument, eg ["python3", "/opt/checker/check.py"]
+// Either way it expects JSON back:
+//   {"ok": true, "item": "Experience Cape"}   unused code, and what it unlocks
+//   {"ok": false, "reason": "redeemed"}       used, invalid or expired
+// "item" is optional. When it's there, the bot makes sure it matches the cape the code is listed as,
+// so nobody can sell an Aurora Cape code as an Experience Cape. Anything else (timeout, error, odd reply)
+// counts as "unknown" and is left to staff.
+const { execFile } = require('node:child_process');
 const config = require('../config.json');
-const { db, codes } = require('./db');
+const { db, codes, products } = require('./db');
 
 const CC = config.codeCheck || {};
+const enabled = () => Boolean(CC.url || (Array.isArray(CC.command) && CC.command.length));
 
-async function liveCheck(code) {
-  if (!CC.url) return 'skipped';
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), (CC.timeoutSeconds || 10) * 1000);
+function parse(body) {
+  if (body?.ok === true) return { state: 'ok', item: typeof body.item === 'string' ? body.item : null };
+  if (body?.ok === false) return { state: 'bad', reason: body.reason || 'used or invalid' };
+  return { state: 'unknown' };
+}
+
+function runCommand(code) {
+  const [cmd, ...args] = CC.command;
+  return new Promise((resolve) => {
+    execFile(cmd, [...args, code], { timeout: (CC.timeoutSeconds || 10) * 1000, maxBuffer: 64 * 1024 }, (err, stdout) => {
+      if (err) return resolve({ state: 'unknown' });
+      try {
+        resolve(parse(JSON.parse(String(stdout).trim().split('\n').pop())));
+      } catch {
+        resolve({ state: 'unknown' });
+      }
+    });
+  });
+}
+
+async function callUrl(code) {
   try {
     const headers = { 'content-type': 'application/json' };
     if (process.env.CODE_CHECK_TOKEN) headers.authorization = `Bearer ${process.env.CODE_CHECK_TOKEN}`;
-    const res = await fetch(CC.url, { method: 'POST', headers, body: JSON.stringify({ code }), signal: ctrl.signal });
-    if (!res.ok) return 'unknown';
-    const body = await res.json().catch(() => null);
-    if (body?.ok === true) return 'ok';
-    if (body?.ok === false) return 'bad';
-    return 'unknown';
+    const res = await fetch(CC.url, { method: 'POST', headers, body: JSON.stringify({ code }), signal: AbortSignal.timeout((CC.timeoutSeconds || 10) * 1000) });
+    if (!res.ok) return { state: 'unknown' };
+    return parse(await res.json().catch(() => null));
   } catch {
-    return 'unknown';
-  } finally {
-    clearTimeout(timer);
+    return { state: 'unknown' };
   }
+}
+
+/** Asks the plugged in checker about one code. Returns { state: 'ok'|'bad'|'unknown'|'skipped', item?, reason? }. */
+async function liveCheck(code) {
+  if (CC.url) return callUrl(code);
+  if (Array.isArray(CC.command) && CC.command.length) return runCommand(code);
+  return { state: 'skipped' };
+}
+
+// ---------- does the item match the listing? ----------
+const norm = (s) => String(s || '').toLowerCase().replace(/minecraft|cape|code|[^a-z0-9]/g, '');
+/** The words a product's code must unlock. products.check_name if set, else the product name. */
+const expectedFor = (product) => norm(product.check_name || product.name);
+function itemMatches(product, item) {
+  if (!item) return true; // checker didn't say, nothing to compare
+  const want = expectedFor(product);
+  const got = norm(item);
+  if (!want || got.length < 3) return false;
+  return got === want || got.includes(want) || (got.length >= 4 && want.includes(got));
+}
+
+/** Runs the live check and the item match for one code. Returns { state, why?, item? }. */
+async function checkOne(code, product) {
+  const r = await liveCheck(code);
+  if (r.state === 'bad') return { state: 'bad', why: r.reason || 'used or invalid' };
+  if (r.state === 'ok' && !itemMatches(product, r.item)) return { state: 'bad', why: `unlocks "${r.item}", not ${product.name}`, item: r.item, wrongItem: true };
+  return { state: r.state, item: r.item };
 }
 
 function recordOk(row, orderId) {
@@ -41,7 +89,7 @@ function recordOk(row, orderId) {
 /**
  * Checks every code reserved for an order.
  * Returns { good: [rows], bad: [{ row, why }], unknown: [rows] }.
- * why is 'record' (bad record) or 'live' (the checker said it's used or invalid).
+ * why is 'record' (bad record) or 'live' (the checker said it's used, invalid or the wrong cape).
  */
 async function checkOrder(orderId) {
   const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved' ORDER BY price_cents, id`).all(orderId);
@@ -51,12 +99,26 @@ async function checkOrder(orderId) {
       out.bad.push({ row, why: 'record' });
       continue;
     }
-    const live = await liveCheck(codes.reveal(row));
-    if (live === 'bad') out.bad.push({ row, why: 'live' });
-    else if (live === 'unknown') out.unknown.push(row);
+    const r = await checkOne(codes.reveal(row), products.get(row.product_id));
+    if (r.state === 'bad') out.bad.push({ row, why: 'live', detail: r.why, wrongItem: r.wrongItem });
+    else if (r.state === 'unknown') out.unknown.push(row);
     else out.good.push(row);
   }
   return out;
 }
 
-module.exports = { checkOrder, liveCheck, enabled: () => Boolean(CC.url) };
+/** Checks codes a supplier is about to list. Returns { good: [code], bad: [{ code, why, wrongItem }], unknown: [code] }. */
+async function checkListing(productId, list) {
+  const product = products.get(productId);
+  const out = { good: [], bad: [], unknown: [] };
+  if (!enabled()) return { good: list, bad: [], unknown: [] };
+  for (const code of list) {
+    const r = await checkOne(code, product);
+    if (r.state === 'bad') out.bad.push({ code, why: r.why, wrongItem: r.wrongItem });
+    else if (r.state === 'unknown') out.unknown.push(code);
+    else out.good.push(code);
+  }
+  return out;
+}
+
+module.exports = { checkOrder, checkListing, liveCheck, itemMatches, enabled };
