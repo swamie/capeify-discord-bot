@@ -235,14 +235,35 @@ async function openOrder(interaction, pid) {
 // (codes.order_id, status 'sold'); look them up on the server with scripts/order-codes.js.
 const revealButton = (o) => button(`order:reveal:${o.id}`, t('order.reveal_button'), ButtonStyle.Primary, '🔒');
 
+// How codes reach the buyer, set live with /setup delivery:
+//   both   (default) DM + Reveal button in the ticket
+//   ticket  Reveal button only, nothing DMed
+//   dm      DM only. If their DMs are closed, the ticket gets a Reveal button instead.
+const DELIVERY_MODES = ['both', 'ticket', 'dm'];
+const deliveryMode = () => (DELIVERY_MODES.includes(setting.get('delivery.mode')) ? setting.get('delivery.mode') : 'both');
+
+/** Sends codes the way the delivery mode says. Returns what the ticket should show. */
+async function sendPrivately(client, o, dmCard) {
+  const mode = deliveryMode();
+  let dmOk = false;
+  if (mode !== 'ticket') {
+    const user = await client.users.fetch(o.user_id).catch(() => null);
+    dmOk = Boolean(user && (await user.send(dmCard.payload()).then(() => true).catch(() => false)));
+  }
+  if (mode === 'ticket') return { mode, dmOk, reveal: true, noteKey: 'order.delivered_ticket_only' };
+  if (!dmOk) return { mode, dmOk, reveal: true, noteKey: 'order.delivered_dm_closed' };
+  if (mode === 'dm') return { mode, dmOk, reveal: false, noteKey: 'order.delivered_dm_only' };
+  return { mode, dmOk, reveal: true, noteKey: 'order.delivered_dm_ok' };
+}
+
 /** The ticket's delivery card. No codes in it. */
-function deliveredCard(o, dmOk = true) {
-  return new Card().banner('strip-delivered').text(t('order.delivered_title'))
+function deliveredCard(o, how = { reveal: true, noteKey: 'order.delivered_dm_ok' }) {
+  const card = new Card().banner('strip-delivered').text(t('order.delivered_title'))
     .text(t('order.delivered_body', { user: `<@${o.user_id}>`, id: o.id, qty_word: o.quantity === 1 ? 'code is' : `${o.quantity} codes are` }))
-    .text(t(dmOk ? 'order.delivered_dm_ok' : 'order.delivered_dm_closed'))
-    .divider().text(t('order.delivered_footer'))
-    .row(revealButton(o))
-    .row(
+    .text(t(how.noteKey))
+    .divider().text(t('order.delivered_footer'));
+  if (how.reveal) card.row(revealButton(o));
+  return card.row(
       button(`order:vouch:${o.id}`, t('order.vouch_button'), ButtonStyle.Success, '⭐'),
       button(`order:problem:${o.id}`, t('order.report_button'), ButtonStyle.Danger, '🚩'),
       button(`order:close:${o.id}`, t('order.close_button'), ButtonStyle.Secondary),
@@ -258,16 +279,14 @@ function codeLines(orderId) {
 
 /** DMs codes to the buyer and posts a code-free note with the Reveal button in the ticket. */
 async function sendCodesToBuyer(client, o, { title, dmLines }) {
-  const user = await client.users.fetch(o.user_id).catch(() => null);
-  const dmOk = Boolean(user && (await user.send(new Card().text(title).text(dmLines.join('\n')).text(t('order.delivered_footer')).payload()).then(() => true).catch(() => false)));
+  const how = await sendPrivately(client, o, new Card().text(title).text(dmLines.join('\n')).text(t('order.delivered_footer')));
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   if (ch) {
-    await ch.send({
-      ...new Card().text(title).text(t(dmOk ? 'order.delivered_dm_ok' : 'order.delivered_dm_closed')).row(revealButton(o)).payload(),
-      allowedMentions: { users: [o.user_id] },
-    }).catch((e) => console.error('codes note', e.message));
+    const card = new Card().text(title).text(t(how.noteKey));
+    if (how.reveal) card.row(revealButton(o));
+    await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('codes note', e.message));
   }
-  return dmOk;
+  return how.dmOk;
 }
 
 // ---------- code checks ----------
@@ -328,9 +347,8 @@ async function deliver(client, orderId, { force = false } = {}) {
   await editOrderCard(client, o, 'order.status_paid');
 
   // Codes go to the buyer's DMs only. The ticket gets a code-free card with a buyer-only Reveal button.
-  const user = await client.users.fetch(o.user_id).catch(() => null);
-  const dmOk = Boolean(user && (await user.send(new Card().text(t('order.dm_intro', { id: o.id })).text(lines.join('\n')).text(t('order.delivered_footer')).payload()).then(() => true).catch(() => false)));
-  if (ch) await ch.send({ ...deliveredCard(o, dmOk).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('deliver', e.message));
+  const how = await sendPrivately(client, o, new Card().text(t('order.dm_intro', { id: o.id })).text(lines.join('\n')).text(t('order.delivered_footer')));
+  if (ch) await ch.send({ ...deliveredCard(o, how).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('deliver', e.message));
 
   for (const s of res.shares) {
     const sup = await client.users.fetch(s.supplierId).catch(() => null);
@@ -338,7 +356,7 @@ async function deliver(client, orderId, { force = false } = {}) {
   }
 
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
-  await guild.log(client, new Card().text(`✅ Delivered order #${o.id} to <@${o.user_id}> · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes sent privately${dmOk ? ' (DM + reveal button)' : ' (DMs closed, reveal button only)'}`).payload());
+  await guild.log(client, new Card().text(`✅ Delivered order #${o.id} to <@${o.user_id}> · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload());
   refreshShop(client);
 }
 
@@ -613,4 +631,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, _screenOrder: screenOrder };
+module.exports = { DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, _screenOrder: screenOrder };
