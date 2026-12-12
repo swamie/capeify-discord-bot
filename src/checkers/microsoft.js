@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../../config.json');
+const accounts = require('./accounts');
 
 const MS = config.codeCheck?.microsoft || {};
 const DATA = path.dirname(process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'x'));
@@ -20,16 +21,45 @@ const SPACING = (MS.spacingSeconds ?? 7.5) * 1000;
 let fetchImpl = (...a) => fetch(...a);
 const url = (code) => `https://purchase.mp.microsoft.com/v7.0/tokenDescriptions/${encodeURIComponent(code)}?market=${MS.market || 'US'}&language=${MS.language || 'en-US'}`;
 let pool = [];
-let poolStamp = 0;
+let manualStamp = -1;
+let manual = [];
 
-function loadTokens() {
+// Account tokens older than this are skipped (a WLID token lasts about 24 hours).
+const RENEW = MS.renew || {};
+const MAX_AGE = (RENEW.tokenMaxAgeHours ?? 22) * 3600000;
+const ALERT_AFTER = (RENEW.alertAfterHours ?? 13) * 3600000;
+
+function readManual() {
   let stat;
-  try { stat = fs.statSync(TOKEN_FILE); } catch { pool = []; return pool; }
-  if (stat.mtimeMs === poolStamp) return pool;
-  poolStamp = stat.mtimeMs;
+  try { stat = fs.statSync(TOKEN_FILE); } catch { manual = []; manualStamp = 0; return manual; }
+  if (stat.mtimeMs === manualStamp) return manual;
+  manualStamp = stat.mtimeMs;
+  manual = fs.readFileSync(TOKEN_FILE, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  return manual;
+}
+
+/**
+ * Every usable token: the ones added by hand with /tokens add (data/ms-tokens.txt, numbered #1, #2...)
+ * plus the fresh ones the renewer saved for each checker account (named after the account).
+ * The bot only reads these. It never signs in.
+ */
+function loadTokens() {
   const old = new Map(pool.map((t) => [t.value, t]));
-  pool = fs.readFileSync(TOKEN_FILE, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
-    .map((value, i) => Object.assign(old.get(value) || { value, nextUse: 0, restUntil: 0, hits: 0, health: 'untested', checkedAt: 0 }, { n: i + 1 }));
+  const fresh = (t) => ({ nextUse: 0, restUntil: 0, hits: 0, health: 'untested', checkedAt: 0, ...t });
+  const now = Date.now();
+  const list = [];
+  const seen = new Set();
+  readManual().forEach((value, i) => {
+    if (seen.has(value)) return;
+    seen.add(value);
+    list.push(Object.assign(old.get(value) || fresh({ value }), { n: i + 1, source: 'manual', label: `#${i + 1}` }));
+  });
+  for (const a of accounts.forBot()) {
+    if (!a.token || seen.has(a.token) || now - a.tokenAt > MAX_AGE) continue;
+    seen.add(a.token);
+    list.push(Object.assign(old.get(a.token) || fresh({ value: a.token }), { n: null, source: 'account', account: a.name, label: a.name, tokenAt: a.tokenAt }));
+  }
+  pool = list;
   return pool;
 }
 
@@ -42,10 +72,12 @@ function markDead(tok, status) {
   tok.health = 'expired';
   tok.checkedAt = Date.now();
   tok.restUntil = Date.now() + 10 * 60000;
-  console.warn(`Code checker: Microsoft token #${tok.n} was refused (${status}). It has probably expired.`);
+  console.warn(`Code checker: Microsoft token ${tok.label} was refused (${status}). It has probably expired.`);
   if (!reported.has(tok.value)) {
     reported.add(tok.value);
-    onAlert(`token #${tok.n} (${mask(tok.value)}) stopped working. Add a fresh one with \`/tokens add\`, then \`/tokens remove which:expired\`.`);
+    onAlert(tok.source === 'account'
+      ? `the token for account **${tok.account}** was refused. The next renewal run replaces it. To renew now, on the server: \`sudo bash scripts/ms-accounts.sh renew ${tok.account}\``
+      : `token #${tok.n} (${mask(tok.value)}) stopped working. Add a fresh one with \`/tokens add\`, then \`/tokens remove which:expired\`.`);
   }
   noneLeftCheck();
 }
@@ -54,9 +86,10 @@ function noneLeftCheck() {
   const alive = tokens.filter((t) => t.health !== 'expired');
   if (alive.length || Date.now() - lastNoneAlert < 3600000) return;
   lastNoneAlert = Date.now();
+  const fix = 'Check the checker accounts on the server (`sudo bash scripts/ms-accounts.sh list`) or add tokens by hand with `/tokens add`.';
   onAlert(tokens.length
-    ? 'no Microsoft tokens are working. New listings go to staff review and paid orders wait for staff until you add fresh ones with `/tokens add`.'
-    : 'there are no Microsoft tokens loaded. New listings go to staff review and paid orders wait for staff until you add some with `/tokens add`.');
+    ? `no Microsoft tokens are working. New listings go to staff review and paid orders wait for staff. ${fix}`
+    : `there are no Microsoft tokens loaded. New listings go to staff review and paid orders wait for staff. ${fix}`);
 }
 
 /** Shows only the end of a token, eg "…a1b2". */
@@ -273,7 +306,7 @@ const testAll = () => queued(async () => {
   const tokens = loadTokens();
   for (const [i, tok] of tokens.entries()) {
     if (i) await sleep(TEST_GAP);
-    out.push({ n: tok.n, masked: mask(tok.value), ...(await testOne(tok)) });
+    out.push({ n: tok.n, label: tok.label, source: tok.source, masked: mask(tok.value), ...(await testOne(tok)) });
   }
   if (tokens.length && !out.some((r) => r.health === 'working')) noneLeftCheck();
   return out;
@@ -281,19 +314,19 @@ const testAll = () => queued(async () => {
 let TEST_GAP = 2000;
 
 /** Last known state of each token without calling Microsoft. */
-const summary = () => loadTokens().map((t) => ({ n: t.n, masked: mask(t.value), health: t.health, checkedAt: t.checkedAt }));
+const summary = () => loadTokens().map((t) => ({ n: t.n, label: t.label, source: t.source, masked: mask(t.value), health: t.health, checkedAt: t.checkedAt }));
 
 function writeTokens(values) {
   fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true });
   const header = '# Microsoft tokens for the code checker, one per line. Managed with /tokens. Keep this file private.\n';
   fs.writeFileSync(TOKEN_FILE, header + values.map((v) => `${v}\n`).join(''), { mode: 0o600 });
   fs.chmodSync(TOKEN_FILE, 0o600);
-  poolStamp = 0;
+  manualStamp = -1;
 }
 
 /** Adds tokens (one per line). Skips blanks and ones already saved. Returns { added, dupes, total }. */
 function addTokens(text) {
-  const have = loadTokens().map((t) => t.value);
+  const have = [...readManual()];
   const lines = String(text).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   const add = [...new Set(lines)].filter((v) => !have.includes(v));
   if (add.length) writeTokens([...have, ...add]);
@@ -303,11 +336,48 @@ function addTokens(text) {
 
 /** Removes tokens. which: 'expired' | 'all' | a token number. Returns how many went. */
 function removeTokens(which) {
-  const tokens = loadTokens();
+  const tokens = loadTokens().filter((t) => t.source === 'manual');
   const keep = tokens.filter((t) => (which === 'all' ? false : which === 'expired' ? t.health !== 'expired' : t.n !== Number(which)));
   const gone = tokens.length - keep.length;
   if (gone) writeTokens(keep.map((t) => t.value));
   return gone;
+}
+
+// ---------- checker account alerts ----------
+// One alert when an account needs attention, and one when no account has a fresh token
+// (the renewal failed several runs in a row). Remembered in data/ms-alerts.json so a restart doesn't repeat them.
+const ALERT_FILE = path.join(DATA, 'ms-alerts.json');
+function alertMemory() {
+  try { return JSON.parse(fs.readFileSync(ALERT_FILE, 'utf8')); } catch { return { accounts: {}, stale: false }; }
+}
+function saveAlertMemory(m) {
+  try { fs.writeFileSync(ALERT_FILE, JSON.stringify(m), { mode: 0o600 }); } catch {}
+}
+
+/** Safe view of the checker accounts (no secrets, no tokens). */
+const accountSummary = () => accounts.forBot().map(({ token, ...v }) => ({ ...v, fresh: Boolean(token) && Date.now() - v.tokenAt <= ALERT_AFTER }));
+
+function accountAlerts() {
+  const list = accounts.forBot();
+  const mem = alertMemory();
+  mem.accounts ||= {};
+  let changed = false;
+  for (const a of list) {
+    const key = a.state === accounts.STATES.ok ? '' : `${a.state}:${a.note}`;
+    if ((mem.accounts[a.name] || '') === key) continue;
+    mem.accounts[a.name] = key;
+    changed = true;
+    if (key) onAlert(`checker account **${a.name}** stopped working: ${a.note || 'needs attention'}. The renewer skips it until it's fixed. See MS-TOKENS.md, "Fixing an account".`);
+  }
+  for (const name of Object.keys(mem.accounts)) if (!list.some((a) => a.name === name)) { delete mem.accounts[name]; changed = true; }
+  const now = Date.now();
+  const stale = list.length > 0 && !list.some((a) => a.token && now - a.tokenAt <= ALERT_AFTER);
+  if (stale !== Boolean(mem.stale)) {
+    mem.stale = stale;
+    changed = true;
+    if (stale) onAlert(`no checker account has a token from the last ${Math.round(ALERT_AFTER / 3600000)} hours, so the 6 hour renewal has failed several times in a row. On the server: \`sudo bash scripts/ms-accounts.sh list\` and \`sudo journalctl -u capeify-ms-renew -n 50\`.`);
+  }
+  if (changed) saveAlertMemory(mem);
 }
 
 module.exports = {
@@ -322,9 +392,11 @@ module.exports = {
   summary,
   addTokens,
   removeTokens,
+  accountSummary,
+  accountAlerts,
   setAlert: (fn) => { onAlert = fn; },
   _test: {
     setFetch: (f) => { fetchImpl = f; },
-    reset: () => { pool = []; poolStamp = 0; sampled = false; catalog.clear(); reported.clear(); lastNoneAlert = 0; TEST_GAP = 0; },
+    reset: () => { pool = []; manualStamp = -1; manual = []; accounts._test.reset(); try { fs.rmSync(ALERT_FILE, { force: true }); } catch {} sampled = false; catalog.clear(); reported.clear(); lastNoneAlert = 0; TEST_GAP = 0; },
   },
 };

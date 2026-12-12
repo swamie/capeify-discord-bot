@@ -1,0 +1,131 @@
+// Microsoft checker accounts: TOTP, the encrypted store, the bot reading account tokens, alerts.
+// Run: npm test
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capeify-ms-'));
+process.env.DB_PATH = path.join(dir, 'test.db');
+process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
+
+const totp = require('../src/checkers/totp');
+const store = require('../src/checkers/accounts');
+const signin = require('../src/checkers/signin');
+const ms = require('../src/checkers/microsoft');
+
+const H = 3600000;
+const acct = (o) => ({ name: 'checker1', email: 'someone@example.com', password: 'pw-SECRET-1', totpSecret: 'JBSWY3DPEHPK3PXP', token: '', tokenAt: 0, state: 'ok', note: '', fails: 0, restUntil: 0, ...o });
+const reset = () => { fs.rmSync(store.FILE, { force: true }); ms._test.reset(); };
+
+test('TOTP matches the RFC 6238 test values', () => {
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'; // "12345678901234567890"
+  assert.equal(totp.code(secret, 59000, { digits: 8 }), '94287082');
+  assert.equal(totp.code(secret, 1111111109000), '081804');
+  assert.equal(totp.code('gezd gnbv gy3t qojq gezd gnbv gy3t qojq', 1234567890000, { digits: 8 }), '89005924');
+  assert.equal(totp.secondsLeft(1000 * 61), 29);
+  assert.ok(totp.isSecret('JBSW Y3DP EHPK 3PXP'));
+  assert.ok(!totp.isSecret('123456'));
+});
+
+test('account store is encrypted and the bot view has no secrets', () => {
+  reset();
+  store.update((l) => l.push(acct({ token: 'WLID1.0=abc-token', tokenAt: Date.now() })));
+  const raw = fs.readFileSync(store.FILE, 'utf8');
+  for (const s of ['someone@example.com', 'pw-SECRET-1', 'JBSWY3DPEHPK3PXP', 'abc-token', 'checker1']) assert.ok(!raw.includes(s), `${s} is in the file`);
+  assert.equal((fs.statSync(store.FILE).mode & 0o777).toString(8), '600');
+  assert.equal(store.load()[0].password, 'pw-SECRET-1');
+  const bot = store.forBot()[0];
+  assert.equal(bot.token, 'WLID1.0=abc-token');
+  assert.equal(bot.email, undefined);
+  assert.equal(bot.password, undefined);
+  assert.equal(bot.totpSecret, undefined);
+  assert.ok(!JSON.stringify(ms.accountSummary()).includes('abc-token'));
+});
+
+test('bot uses fresh account tokens, skips old ones, and manual remove leaves accounts alone', async () => {
+  reset();
+  store.update((l) => {
+    l.push(acct({ token: 'WLID1.0=fresh', tokenAt: Date.now() - 2 * H }));
+    l.push(acct({ name: 'checker2', email: 'b@example.com', token: 'WLID1.0=old', tokenAt: Date.now() - 30 * H }));
+  });
+  const used = [];
+  ms._test.setFetch(async (url, opts) => {
+    used.push(opts.headers.authorization);
+    return new Response(JSON.stringify({ tokenState: 'Active', universalStoreSkuId: '9NXCM2N25KB0/0010' }), { status: 200 });
+  });
+  const r = await ms.check('AAAAA-BBBBB-CCCCC-DDDDD-EEEEE');
+  assert.equal(r.state, 'ok');
+  assert.deepEqual(used, ['WLID1.0=fresh']);
+  const s = ms.summary();
+  assert.deepEqual(s.map((t) => t.label), ['checker1']);
+  assert.equal(ms.removeTokens('all'), 0);
+  assert.equal(ms.tokenCount(), 1);
+});
+
+test('a refused account token alerts once, by account name', async () => {
+  reset();
+  store.update((l) => l.push(acct({ token: 'WLID1.0=dead', tokenAt: Date.now() })));
+  const alerts = [];
+  ms.setAlert((m) => alerts.push(m));
+  ms._test.setFetch(async () => new Response('', { status: 401 }));
+  await ms.check('AAAAA-BBBBB-CCCCC-DDDDD-EEEEE');
+  await ms.check('AAAAA-BBBBB-CCCCC-DDDDD-EEEEE');
+  const about = alerts.filter((m) => m.includes('**checker1**'));
+  assert.equal(about.length, 1);
+  assert.ok(!alerts.join(' ').includes('WLID1.0=dead'));
+});
+
+test('one alert per broken account, one when no token is fresh', () => {
+  reset();
+  const alerts = [];
+  ms.setAlert((m) => alerts.push(m));
+  store.update((l) => {
+    l.push(acct({ token: 'WLID1.0=a', tokenAt: Date.now() - 20 * H, state: 'needs attention', note: 'Microsoft wants a puzzle solved' }));
+    l.push(acct({ name: 'checker2', email: 'b@example.com', token: 'WLID1.0=b', tokenAt: Date.now() - 15 * H }));
+  });
+  ms.accountAlerts();
+  ms.accountAlerts();
+  assert.equal(alerts.length, 2);
+  assert.ok(alerts[0].includes('checker1') && alerts[0].includes('puzzle'));
+  assert.ok(alerts[1].includes('no checker account has a token'));
+  // Fixed: fresh token again, no new alerts, and a later break alerts again.
+  store.update((l) => { Object.assign(l[0], { state: 'ok', note: '', token: 'WLID1.0=c', tokenAt: Date.now() }); });
+  ms.accountAlerts();
+  assert.equal(alerts.length, 2);
+  store.update((l) => { Object.assign(l[0], { state: 'needs attention', note: 'wrong email or password' }); });
+  ms.accountAlerts();
+  assert.equal(alerts.length, 3);
+});
+
+test('sign in helpers: token hosts and the signed in check', () => {
+  assert.ok(signin.tokenHost('https://buynow.production.store-web.dynamics.com/v1/x'));
+  assert.ok(signin.tokenHost('https://purchase.mp.microsoft.com/v7.0/tokenDescriptions/x'));
+  assert.ok(signin.tokenHost('https://microsoft.com/'));
+  assert.ok(!signin.tokenHost('https://evilmicrosoft.com/'));
+  assert.ok(!signin.tokenHost('https://microsoft.com.evil.net/'));
+  assert.ok(signin.isDone('https://account.microsoft.com/billing/redeem'));
+  assert.ok(signin.isDone('https://redeem.microsoft.com/'));
+  assert.ok(!signin.isDone('https://login.live.com/oauth20_authorize.srf'));
+  assert.ok(!signin.isDone('https://account.microsoft.com/auth/complete-signin'));
+  assert.match(signin.madeUpCode(), /^[BCDFGHJKMPQRTVWXY2346789]{25}$/);
+});
+
+test('renew script: due list and a timed out run, printing no secrets', () => {
+  reset();
+  store.update((l) => {
+    l.push(acct({}));
+    l.push(acct({ name: 'broken', email: 'c@example.com', state: 'needs attention' }));
+    l.push(acct({ name: 'resting', email: 'd@example.com', restUntil: Date.now() + H }));
+  });
+  const run = (...a) => execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'ms-renew.js'), ...a], { env: process.env, encoding: 'utf8' });
+  assert.equal(run('--due').trim(), 'checker1');
+  let out = '';
+  for (let i = 0; i < 4; i++) out += run('checker1', '--timed-out');
+  assert.match(out, /checker1: needs attention, failed 4 runs in a row/);
+  assert.ok(!/example\.com|pw-SECRET|JBSWY/.test(out));
+  assert.equal(store.load()[0].state, 'needs attention');
+  assert.match(run('broken'), /skipped, needs attention/);
+});

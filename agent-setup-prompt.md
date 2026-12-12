@@ -59,7 +59,7 @@ You're on an Ubuntu server (22.04 or newer). Install and run the Capeify Discord
    Tell the owner to also copy these backups off the server now and then.
 
 ## Microsoft tokens (owner does this)
-The code checker uses tokens from the owner's Microsoft accounts. **Never ask for them, never open or print `data/ms-tokens.txt`.** Tell the owner they can add tokens in Discord with `/tokens add` (admin only), or put them in `/opt/capeify-discord-bot/data/ms-tokens.txt`, one per line, owned by `capeify` with mode `600`. `/tokens status` shows which still work.
+The code checker uses tokens from the owner's Microsoft accounts. **Never ask for them, never open or print `data/ms-tokens.txt` or `data/ms-accounts.enc`, and never run `scripts/ms-accounts.sh add` or `update` for the owner (they type the passwords themselves).** The server renews tokens every 6 hours from checker accounts, see `MS-TOKENS.md`. Tell the owner they can add tokens in Discord with `/tokens add` (admin only), or put them in `/opt/capeify-discord-bot/data/ms-tokens.txt`, one per line, owned by `capeify` with mode `600`. `/tokens status` shows which still work.
 
 ## In Discord, after it's running (owner does this)
 

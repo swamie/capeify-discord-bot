@@ -3,3 +3,8 @@ node_modules/
 data/
 preview/
 src/store/public/creators/
+.pki/
+.cache/
+.npm/
+.local/
+.config/
