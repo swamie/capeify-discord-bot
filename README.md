@@ -44,7 +44,8 @@ Put the bot's role **above** the tier and supplier roles so it can hand them out
 ## How selling works
 
 - **Suppliers** press Apply on the supplier panel. Staff get Approve/Deny buttons in the staff log.
-- Approved suppliers run `/supply add`, pick the cape, set a price and paste codes (one per line). Duplicates are rejected, even ones already sold.
+- Applying opens a private `supplier-<name>` channel (in the **supplier tickets** category, `/setup channels supplier_tickets:`) with the application and Accept / Decline buttons for staff. Accepted suppliers must press **I agree to the rules** (it says the minimum payout) before anything else works; the time is saved and posted to the staff log. Then their **supplier desk** opens in that channel: add codes, set price, pull codes, wallets, cash out, recent sales, market, pricing guide and undercut alerts. `/supply panel` posts a fresh desk (or the rules, if they haven't agreed yet).
+- Add codes: pick the cape, set a price and paste codes (one per line). Duplicates are rejected, even ones already sold.
 - The shop panel always shows live stock and the lowest price. When someone buys, the bot takes the **cheapest** codes first (oldest first on a tie).
 - The buyer picks a coin and amount, a private ticket opens with the payment details, and the bot checks the payment every 20 seconds. Once paid, codes are posted in the ticket (hidden behind spoilers) and DMed.
 - **Codes are checked twice**: when the ticket opens and again right after payment, just before delivery. A code fails if its record changed (flagged bad, supplier no longer approved) or the code checker says it's used, invalid or a different cape. A failed code is flagged bad and swapped for the next cheapest one. If the second check can't pass (no stock, or the checker doesn't answer), the paid order goes on hold and staff get a **Send code anyway** button.
@@ -76,7 +77,7 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 - **Replace or Refund** takes the supplier's share back (from the hold, or out of their balance if it was already paid, which can go negative), gives them a strike and puts their other listings back into review. A replacement never comes from the same supplier.
 - At `strikesToBan` strikes the supplier is banned: codes pulled, money frozen, role removed. `/vet info|trust|untrust|strike|ban` for staff.
 - The buyer gets the code straight away. Only the **supplier's money** waits: their share (price minus `houseCutPercent`) is held for `supplierHoldHours` so buyers can report a bad code, then it moves to their balance. `/supply payout` sends a request to the staff log with Paid/Reject buttons.
-- Staff stock: `/supply add house:true` (no cut).
+- Staff stock: `/house add` (no cut). Staff only and hidden from everyone else.
 - Bad code? Staff run `/order replace id:<order> code:<n>`. The bot marks it bad, takes back the supplier's share if it's still held, and delivers a fresh code.
 - **Codes are buyer-only.** They're DMed to the buyer, and the ticket only gets an "Order delivered" card with a **Reveal my codes** button that answers privately to the buyer (staff pressing it get nothing). Replacements work the same way. The staff log says who got which order, never the codes, and transcripts hide any code.
 - Admins pick where codes go with `/setup delivery mode:`: **both** (default, DM + Reveal button), **ticket** (Reveal button only, no DM) or **dm** (DMs only, with a Reveal button as backup when DMs are closed). The ticket always gets a delivery message without codes. `/setup show` shows the current mode.
@@ -125,7 +126,8 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 | `/tokens remove which:expired` | Admin | Remove dead tokens (or one by number, or all) |
 | `/tokens test code:` | Admin | Check one code without redeeming it. Always says which cape it is (or that it can't tell) and shows Microsoft's reply |
 | `/tokens learn code: cape:` | Admin | Teach the checker which cape a code's product id is |
-| `/supply add/list/balance/price/remove/payout` | Suppliers | Manage listings and cash out |
+| `/supply panel/add/list/balance/price/remove/payout` | Suppliers | Supplier desk, listings and cash out (minimum `minPayoutUsd`, default $10) |
+| `/house add` | Staff | Add house stock (no cut) |
 | `/maintenance on/off/status` | Admin | Hide the old server behind one maintenance channel, then build the new layout. See below |
 | `/layout sync` | Admin | Tidy the live server to match `layout.json`: moves channels into their categories, fixes bot/@everyone/staff permissions, creates missing ones, posts missing panels. Deletes and renames nothing |
 

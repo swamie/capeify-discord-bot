@@ -372,6 +372,7 @@ async function dmSupplierShares(client, shares, p) {
   for (const s of shares) {
     const sup = await client.users.fetch(s.supplierId).catch(() => null);
     if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.label, price: usd(s.price), share: usd(s.share), hold: s.hold })).payload()).catch(() => {});
+    await require('./suppliers').refreshPanel(client, s.supplierId);
   }
 }
 

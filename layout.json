@@ -225,6 +225,18 @@
       "channels": []
     },
     {
+      "name": "supplier tickets",
+      "aliases": [
+        "supplier-tickets",
+        "supplier desks",
+        "cape suppliers",
+        "suppliers"
+      ],
+      "private": true,
+      "setup": "supplierTickets",
+      "channels": []
+    },
+    {
       "name": "staff",
       "aliases": [
         "staff-only",
