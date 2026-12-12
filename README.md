@@ -56,7 +56,7 @@ The bot asks Microsoft what each code is, without redeeming it (the same call as
 
 | Step | What happens |
 | --- | --- |
-| Tokens | One per line in `data/ms-tokens.txt` (file is `600`, gitignored). Add them in Discord with `/tokens add` or edit the file, it reloads by itself |
+| Tokens | Renewed every 6 hours on the server from checker accounts, see [MS-TOKENS.md](MS-TOKENS.md). Backup: one per line in `data/ms-tokens.txt` (file is `600`, gitignored), add them in Discord with `/tokens add` |
 | Check | `tokenState` Active = unused |
 | Which cape | Learned product ids first (`/tokens learn`, or `productIds` in config), then a cape name in the reply or Microsoft's store catalog. It must be the cape it's listed as. **If the bot can't tell, the code is never passed**: listings go to staff review and orders wait for staff |
 | Pace | One check at a time, `spacingSeconds` (7.5) between uses of the same token. A 429 rests that token |

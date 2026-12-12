@@ -139,8 +139,8 @@ const defs = [
     .addStringOption((o) => o.setName('name').setDescription('New name (only when adding one emoji)').setMaxLength(32)),
   new SlashCommandBuilder().setName('tokens').setDescription('Admin: Microsoft tokens for the code checker').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addSubcommand((s) => s.setName('status').setDescription('Test every token and show which still work'))
-    .addSubcommand((s) => s.setName('add').setDescription('Add fresh tokens (opens a private form)'))
-    .addSubcommand((s) => s.setName('remove').setDescription('Remove tokens')
+    .addSubcommand((s) => s.setName('add').setDescription('Add tokens by hand (backup to the auto renewal, opens a private form)'))
+    .addSubcommand((s) => s.setName('remove').setDescription('Remove tokens added by hand')
       .addStringOption((o) => o.setName('which').setDescription('Which ones').setRequired(true)
         .addChoices({ name: 'Expired ones', value: 'expired' }, { name: 'One by number', value: 'number' }, { name: 'All of them', value: 'all' }))
       .addIntegerOption((o) => o.setName('number').setDescription('Token number from /tokens status').setMinValue(1)))
