@@ -133,15 +133,8 @@
   "middleman": {
     "tiers": [
       {
-        "upTo": 100,
-        "flat": 3
-      },
-      {
-        "upTo": 250,
-        "flat": 4
-      },
-      {
-        "percent": 2
+        "percent": 2,
+        "minFlat": 5
       }
     ]
   },
@@ -276,5 +269,9 @@
         "text": "fairly priced, and trusted. if you are scared to buy capes then this is your chance to do so without worrying"
       }
     ]
+  },
+  "giveaways": {
+    "tagBonusEntries": 1,
+    "tagRoleSyncMinutes": 30
   }
 }

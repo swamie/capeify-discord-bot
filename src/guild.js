@@ -2,7 +2,7 @@
 const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const { setting } = require('./db');
 
-const KEYS = ['vouches', 'tickets', 'staffRole', 'supplierRole', 'staffLog', 'transcripts'];
+const KEYS = ['vouches', 'tickets', 'staffRole', 'supplierRole', 'staffLog', 'transcripts', 'tagRole'];
 const get = (k) => setting.get(`guild.${k}`);
 const set = (k, v) => setting.set(`guild.${k}`, v);
 const ready = () => get('tickets') && get('staffRole');

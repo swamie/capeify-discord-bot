@@ -19,7 +19,7 @@ GlobalFonts.registerFromPath(path.join(F, 'Inter-SemiBold.otf'), 'Semi');
 GlobalFonts.registerFromPath(path.join(F, 'Inter-Medium.otf'), 'Med');
 GlobalFonts.registerFromPath(path.join(F, 'Outfit-Black.woff2'), 'Logo');
 
-const vars = { cut: config.shop.houseCutPercent };
+const vars = { cut: config.shop.houseCutPercent, min: config.shop.minPayoutUsd };
 const BRAND_BLUE = '#33BFFF';
 const txt = (k) => content.t(k, vars).replace(/\s+/g, ' ').trim();
 

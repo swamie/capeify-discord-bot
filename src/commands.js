@@ -31,6 +31,7 @@ const PANELS = {
   news: panels.newsPanel,
   tagperks: panels.tagperksPanel,
   giveaways: panels.giveawaysPanel,
+  prices: require('./features/prices').pricesPanel,
 };
 
 const coinChoices = config.coins.map((c) => ({ name: `${c.label} (${c.name})`, value: c.id }));
@@ -47,6 +48,8 @@ const defs = [
       .addChannelOption((o) => o.setName('general').setDescription('General chat (linked from the welcome panel)').addChannelTypes(ChannelType.GuildText))
       .addChannelOption((o) => o.setName('transcripts').setDescription('Where closed ticket transcripts are posted').addChannelTypes(ChannelType.GuildText)))
     .addSubcommand((s) => s.setName('show').setDescription('Show current setup'))
+    .addSubcommand((s) => s.setName('tagrole').setDescription('Role the bot gives to members wearing the server tag')
+      .addRoleOption((o) => o.setName('role').setDescription('Leave empty to turn the tag role off')))
     .addSubcommand((s) => s.setName('delivery').setDescription('Choose how buyers get their codes')
       .addStringOption((o) => o.setName('mode').setDescription('Where the codes go').setRequired(true).addChoices(
         { name: 'Both: DM + Reveal button in the ticket', value: 'both' },
@@ -159,6 +162,14 @@ async function run(interaction) {
       const lines = guild.KEYS.map((k) => `**${k}**: ${guild.get(k) ? (k.endsWith('Role') ? `<@&${guild.get(k)}>` : `<#${guild.get(k)}>`) : 'not set'}`);
       lines.push(`**delivery**: ${shop.deliveryMode()} (${DELIVERY[shop.deliveryMode()]})`);
       return interaction.reply(note(lines.join('\n')));
+    }
+    if (interaction.options.getSubcommand() === 'tagrole') {
+      const role = interaction.options.getRole('role');
+      guild.set('tagRole', role ? role.id : null);
+      if (!role) return interaction.reply(note('Tag role turned off. Nobody loses the role, the bot just stops handing it out.'));
+      await interaction.reply(note(`Saved. Members wearing the server tag get <@&${role.id}>, and lose it when they take the tag off. Syncing now...`));
+      const r = await require('./features/tag').syncRole(interaction.client);
+      return interaction.followUp(note(r ? `Done: ${r.added} added, ${r.removed} removed. It re-checks every ${config.giveaways?.tagRoleSyncMinutes || 30} minutes.` : 'Could not read the member list. Check the bot can see members and its role is above the tag role.'));
     }
     if (interaction.options.getSubcommand() === 'delivery') {
       const mode = interaction.options.getString('mode');

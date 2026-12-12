@@ -9,6 +9,7 @@ const payments = require('../payments');
 const { applyTier } = require('./tiers');
 const codecheck = require('../codecheck');
 const funds = require('./funds');
+const prices = require('./prices');
 
 const SHOP = config.shop;
 const picks = new Map(); // userId -> { pid, coin, qty }
@@ -38,6 +39,7 @@ let refreshTimer = null;
 function refreshShop(client) {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(async () => {
+    await prices.check(client).catch((e) => console.error('price check', e.message));
     const loc = setting.get('panel.shop');
     if (!loc) return;
     const [chId, msgId] = loc.split(':');

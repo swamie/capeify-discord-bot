@@ -10,16 +10,22 @@ const codecheck = require('../codecheck');
 
 const SHOP = config.shop;
 const TR = config.trust || {};
-const vars = () => ({ cut: SHOP.houseCutPercent, hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours, trusted: TR.trustedAfterSales, maxlive: TR.newSupplierMaxListed, strikes: TR.strikesToBan });
+const vars = () => ({ min: usd(SHOP.minPayoutUsd * 100), cut: SHOP.houseCutPercent, hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours, trusted: TR.trustedAfterSales, maxlive: TR.newSupplierMaxListed, strikes: TR.strikesToBan });
 
 function supplierPanel() {
   return new Card().banner('supplier').text(t('supplier.title')).text(t('supplier.body')).divider()
-    .text(t('supplier.howitworks')).divider().text(t('supplier.fees', vars()))
+    .text(t('supplier.howitworks', vars())).divider().text(t('supplier.fees', vars()))
     .row(button('sup:apply', t('supplier.apply_button'), ButtonStyle.Success, '📦')).text(t('brand.footer'));
 }
 
 const input = (id, label, style = TextInputStyle.Short, required = true, max = 400) =>
   new LabelBuilder().setLabel(label.slice(0, 45)).setTextInputComponent(new TextInputBuilder().setCustomId(id).setStyle(style).setRequired(required).setMaxLength(max));
+
+/** Supplier terms the applicant has to accept before the application form opens. */
+function termsCard() {
+  return new Card().text(t('supplier.terms', vars()))
+    .row(button('sup:terms', t('supplier.terms_accept'), ButtonStyle.Success, '✅'));
+}
 
 function applyModal() {
   return new ModalBuilder().setCustomId('sup:applymodal').setTitle(t('supplier.apply_modal_title').slice(0, 45)).addLabelComponents(
@@ -69,7 +75,7 @@ async function command(interaction) {
   }
   if (sub === 'balance') {
     const s = suppliers.get(uid);
-    return interaction.reply(note(t('supply.balance', { available: usd(s.balance_cents), pending: usd(suppliers.pendingCents(uid)), sold: s.sold_count })));
+    return interaction.reply(note(t('supply.balance', { min: usd(SHOP.minPayoutUsd * 100), available: usd(s.balance_cents), pending: usd(suppliers.pendingCents(uid)), sold: s.sold_count })));
   }
   if (sub === 'price' || sub === 'remove') {
     const pid = Number(interaction.options.getString('cape'));
@@ -121,12 +127,20 @@ async function handle(interaction) {
   if (id === 'sup:apply') {
     const s = suppliers.get(uid);
     if (s && (s.status === 'approved' || s.status === 'pending')) return interaction.reply(note(t('supplier.apply_already')));
+    return interaction.reply(termsCard().payload({ ephemeral: true }));
+  }
+  if (id === 'sup:terms') {
+    const s = suppliers.get(uid);
+    if (s && (s.status === 'approved' || s.status === 'pending')) return interaction.reply(note(t('supplier.apply_already')));
+    setting.set(`supterms.${uid}`, Date.now());
     return interaction.showModal(applyModal());
   }
   if (id === 'sup:applymodal') {
+    const accepted = Number(setting.get(`supterms.${uid}`)) || 0;
+    if (!accepted) return interaction.reply(termsCard().payload({ ephemeral: true }));
     suppliers.setStatus(uid, 'pending');
     const f = (k) => interaction.fields.getTextInputValue(k) || '-';
-    await guild.log(interaction.client, new Card().text(t('supplier.app_staff', { mention: `<@${uid}>`, username: interaction.user.username, q1: f('q1'), q2: f('q2'), q3: f('q3') }))
+    await guild.log(interaction.client, new Card().text(t('supplier.app_staff', { terms: t('supplier.terms_line', { time: `<t:${Math.floor(accepted / 1000)}:R>` }), mention: `<@${uid}>`, username: interaction.user.username, q1: f('q1'), q2: f('q2'), q3: f('q3') }))
       .row(button(`sup:approve:${uid}`, t('supplier.approve_button'), ButtonStyle.Success), button(`sup:deny:${uid}`, t('supplier.deny_button'), ButtonStyle.Danger)).payload());
     return interaction.reply(note(t('supplier.apply_sent')));
   }
@@ -138,7 +152,7 @@ async function handle(interaction) {
     const role = guild.get('supplierRole');
     if (ok && role) await interaction.guild.members.fetch(target).then((m) => m.roles.add(role)).catch(() => {});
     const u = await interaction.client.users.fetch(target).catch(() => null);
-    if (u) await u.send(asEdit(note(t(ok ? 'supplier.approved_dm' : 'supplier.denied_dm')))).catch(() => {});
+    if (u) await u.send(asEdit(note(t(ok ? 'supplier.approved_dm' : 'supplier.denied_dm', vars())))).catch(() => {});
     return interaction.update(asEdit(new Card().text(`${ok ? '✅ Approved' : '❌ Denied'} <@${target}> · by <@${uid}>`).payload()));
   }
   if (id.startsWith('sup:addmodal:')) {

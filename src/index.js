@@ -77,6 +77,9 @@ client.once(Events.ClientReady, async (c) => {
     for (const id of trust.promote()) await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload());
   }), 5 * 60 * 1000);
   setInterval(safe(() => panels.endGiveaways(client)), 30 * 1000);
+  const tag = require('./features/tag');
+  setTimeout(safe(() => tag.syncRole(client)), 60 * 1000);
+  setInterval(safe(() => tag.syncRole(client)), Math.max(5, config.giveaways?.tagRoleSyncMinutes || 30) * 60 * 1000);
 });
 
 const ROUTES = [

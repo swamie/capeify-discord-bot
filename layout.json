@@ -87,16 +87,27 @@
       ],
       "channels": [
         {
-          "name": "cape-codes",
+          "name": "buy-your-cape",
           "aliases": [
+            "cape-codes",
             "buy-cape-codes",
-            "buy-your-cape",
             "buy-capes",
             "capes",
             "shop",
             "store"
           ],
           "panel": "shop"
+        },
+        {
+          "name": "price-changes",
+          "aliases": [
+            "price-tracker",
+            "prices",
+            "price-updates",
+            "price-log",
+            "price-history"
+          ],
+          "panel": "prices"
         },
         {
           "name": "payments",
@@ -167,6 +178,17 @@
           "link": "general"
         },
         {
+          "name": "cape-showoff",
+          "aliases": [
+            "showoff",
+            "show-off",
+            "cape-showcase",
+            "showcase",
+            "cape-pics"
+          ],
+          "chat": true
+        },
+        {
           "name": "giveaways",
           "aliases": [
             "giveaway",
@@ -206,17 +228,6 @@
       ]
     },
     {
-      "name": "tickets",
-      "aliases": [
-        "ticket",
-        "orders",
-        "open-tickets"
-      ],
-      "private": true,
-      "setup": "tickets",
-      "channels": []
-    },
-    {
       "name": "staff",
       "aliases": [
         "staff-only",
@@ -246,6 +257,17 @@
           "chat": true
         }
       ]
+    },
+    {
+      "name": "tickets",
+      "aliases": [
+        "ticket",
+        "orders",
+        "open-tickets"
+      ],
+      "private": true,
+      "setup": "tickets",
+      "channels": []
     }
   ]
 }

@@ -4,6 +4,7 @@ const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
 const transcripts = require('./transcripts');
 const { tickets, giveaways, setting } = require('../db');
+const tag = require('./tag');
 const guild = require('../guild');
 
 // ---------- simple text panels ----------
@@ -24,7 +25,7 @@ function tosPanel() {
   return card;
 }
 const newsPanel = simple('news', 'body');
-const tagperksPanel = simple('tagperks', 'body');
+const tagperksPanel = () => new Card().banner('tagperks').text(t('tagperks.title')).text(t('tagperks.body', { bonus: tag.bonusEntries() })).text(t('brand.footer'));
 const giveawaysPanel = simple('giveaways', 'body');
 const guidePanel = simple('guide', 'body', 'buying', 'glossary');
 const vouchesPanel = simple('vouches', 'body');
@@ -79,7 +80,8 @@ function supportModal() {
 function middlemanFee(cents) {
   for (const tier of config.middleman.tiers) {
     if (tier.upTo === undefined || cents <= tier.upTo * 100) {
-      return tier.flat !== undefined ? tier.flat * 100 : Math.round((cents * tier.percent) / 100);
+      if (tier.flat !== undefined) return tier.flat * 100;
+      return Math.max(Math.round((cents * tier.percent) / 100), Math.round((tier.minFlat || 0) * 100));
     }
   }
   return 0;
@@ -121,8 +123,9 @@ function giveawayCard(g, endedWinners) {
     const list = endedWinners.length ? endedWinners.map((u) => `<@${u}>`).join(', ') : t('giveaway.no_entries');
     c.text(t('giveaway.ended_body', { ends, winnerlist: list }));
   } else {
-    c.text(t('giveaway.body', { ends, winners: g.winners, entries, host: `<@${g.host_id}>` }))
-      .row(button(`gw:enter:${g.id}`, t('giveaway.enter_button'), ButtonStyle.Success, '🎉'));
+    c.text(t('giveaway.body', { ends, winners: g.winners, entries, host: `<@${g.host_id}>` }));
+    if (tag.bonusEntries()) c.text(t('giveaway.tag_note', { bonus: tag.bonusEntries() }));
+    c.row(button(`gw:enter:${g.id}`, t('giveaway.enter_button'), ButtonStyle.Success, '🎉'));
   }
   return c;
 }
@@ -147,9 +150,11 @@ async function endGiveaways(client) {
   for (const g of giveaways.due()) {
     giveaways.end(g.id);
     const pool = giveaways.entries(g.id);
-    const winners = [];
-    while (pool.length && winners.length < g.winners) winners.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
     const ch = await client.channels.fetch(g.channel_id).catch(() => null);
+    // People wearing the server tag when the winners are drawn get bonus entries.
+    const bonus = tag.bonusEntries();
+    const tagged = bonus && pool.length && ch?.guildId ? await tag.wearers(client, ch.guildId) : null;
+    const winners = tag.drawWinners(pool, g.winners, (u) => 1 + (tagged?.has(u) ? bonus : 0));
     const msg = ch && (await ch.messages.fetch(g.message_id).catch(() => null));
     if (msg) await msg.edit({ ...asEdit(giveawayCard(g, winners).payload()), attachments: [] }).catch(() => {});
     if (ch && winners.length) {
@@ -231,7 +236,9 @@ async function handle(interaction) {
     const g = giveaways.get(Number(id.split(':')[2]));
     if (!g || g.ended) return interaction.reply(note(t('common.error')));
     const joined = giveaways.toggle(g.id, uid);
-    await interaction.reply(note(t(joined ? 'giveaway.entered' : 'giveaway.left')));
+    const bonus = tag.bonusEntries();
+    const key = !joined ? 'giveaway.left' : bonus && tag.wearsUser(interaction.user, interaction.guildId) ? 'giveaway.entered_tag' : 'giveaway.entered';
+    await interaction.reply(note(t(key, { bonus, entries: 1 + bonus })));
     return interaction.message.edit({ ...asEdit(giveawayCard(g).payload()), attachments: [] }).catch(() => {});
   }
 }

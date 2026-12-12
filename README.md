@@ -162,4 +162,7 @@ For turning an existing server into Capeify without deleting anything.
 
 - Codes are stored encrypted with `CODE_SECRET`. If you lose that value, stored codes can't be read.
 - Your data lives in `data/capeify.db`. Back it up.
-- The middleman panel opens a ticket with both people and staff and works out the fee. Staff run the actual escrow for now.
+- The middleman panel opens a ticket with both people and staff and works out the fee (2%, $5 minimum, `config.json` > `middleman`). Staff run the actual escrow for now.
+- Supplier applicants have to press **I accept** on the supplier terms (`supplier.terms` in content.md) before the form opens. The staff application card shows when they accepted.
+- The price-changes channel (`/panel prices`) gets a post whenever a cape's lowest price moves, it sells out or it's back in stock.
+- Members wearing the server tag get `config.json` > `giveaways.tagBonusEntries` extra entries, checked when winners are drawn. `/setup tagrole` makes the bot give a role to tag wearers (re-checked every `tagRoleSyncMinutes`).

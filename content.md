@@ -394,7 +394,7 @@ Your price
 List your cape codes and get paid when they sell.
 
 ## banner.supplier.small
-{cut}% cut · Paid in crypto
+{cut}% cut · ${min} min payout
 
 ## supplier.title
 ## Become a supplier
@@ -406,11 +406,14 @@ Anyone can sell cape codes through Capeify. You set the price, we handle the buy
 `1` Hit **Apply** and tell us about your stock.
 `2` Once approved, add codes with `/supply add`.
 `3` The lowest price always sells next, so price smart.
-`4` Your share lands in your balance. Cash out with `/supply payout`.
+`4` Your share lands in your balance. Cash out with `/supply payout` once it reaches **{min}**.
 
 ## supplier.fees
 **Our cut**
 We keep **{cut}%** of each sale. Your code goes to the buyer straight away. Your money is held for {hold} hours after the sale, so a buyer has time to report a bad code, then it moves to your balance.
+
+**Minimum payout: {min}**
+You can only cash out once your balance is **{min} or more**. Anything under that stays safe in your balance until you sell more.
 
 **New suppliers**
 Until you've got {trusted} clean sales, staff check your listings, you can have {maxlive} codes live at once and your money is held for {newhold} hours.
@@ -419,6 +422,26 @@ Until you've got {trusted} clean sales, staff check your listings, you can have 
 
 ## supplier.apply_button
 Apply
+
+## supplier.terms
+### Supplier terms
+Read these before you apply. Pressing **I accept** means you agree to all of them.
+
+**1. Minimum payout is {min}.** You can't cash out until your balance is at least **{min}**. Smaller amounts stay in your balance until you sell more. Network fees come out of each payout.
+**2. Our cut is {cut}%** of every sale. You set your price, the cheapest code always sells first.
+**3. Money is held first.** Each sale is held for {hold} hours ({newhold} hours while you're new) so buyers can report a bad code. Then it moves to your balance.
+**4. New suppliers are limited.** Until you have {trusted} clean sales, staff review your listings and you can have {maxlive} codes live at once.
+**5. Only list real, unused codes** that you got legitimately, for the cape you picked. Every code is checked before it goes on sale.
+**6. Bad or fake codes cost you.** The buyer gets a replacement or refund, your share is taken back and you get a strike. {strikes} strikes and you're banned, and your held money can be kept.
+**7. Check your payout address.** A payout sent to the address you gave us is final, even if the address was wrong.
+**8. Staff decide disputes**, using the ticket, the proof and the blockchain. Their decision is final.
+-# The full Terms of Service still apply.
+
+## supplier.terms_accept
+I accept
+
+## supplier.terms_line
+✅ Accepted the supplier terms {time}
 
 ## supplier.apply_modal_title
 Supplier application
@@ -441,6 +464,7 @@ You're already a supplier or have an application waiting.
 ## supplier.app_staff
 ### New supplier application
 {mention} ({username})
+{terms}
 
 **Capes:** {q1}
 **Volume:** {q2}
@@ -453,7 +477,7 @@ Approve
 Deny
 
 ## supplier.approved_dm
-You're in. You can now add codes with `/supply add`.
+You're in. You can now add codes with `/supply add`. Remember: you can cash out with `/supply payout` once your balance reaches **{min}**.
 
 ## supplier.denied_dm
 Your supplier application wasn't approved this time.
@@ -496,6 +520,7 @@ You have no codes listed right now.
 Ready to cash out: **{available}**
 Unlocking soon: **{pending}**
 Sold so far: **{sold}** codes
+-# You can cash out once you have **{min}** ready.
 
 ## supply.price_updated
 Updated {count} of your {product} codes to **{price}**.
@@ -580,7 +605,7 @@ Escrow
 Trading with someone? Let staff hold the money.
 
 ## banner.middleman.small
-Flat fee under $250 · Logged tickets
+2% fee · $5 minimum
 
 ## middleman.title
 ## Middleman deals
@@ -595,11 +620,9 @@ Buying or selling something with another member? Open a deal and staff hold the 
 `4` Once the goods change hands, staff release the payment.
 
 ## middleman.fee
-**Fees**
-`$0 - $100` · $3 flat
-`$100 - $250` · $4 flat
-`$250+` · 2%
--# Decide between you who covers it. Network fees aren't included.
+**Fee**
+**2%** of the deal value, **$5 minimum**
+-# Deals up to $250 pay $5. Above that it's 2%. Decide between you who covers it. Network fees aren't included.
 
 ## middleman.problem
 -# Stuck? Hit **Get staff** in the ticket and someone will jump in.
@@ -853,6 +876,39 @@ Turn on pings
 ## news.body
 Restocks, price drops and server updates get posted here first.
 
+## banner.prices.headline
+Price Changes
+
+## banner.prices.pill
+Live prices
+
+## banner.prices.sub
+Every price drop, rise and restock, as it happens.
+
+## banner.prices.small
+Lowest price per cape · Posted by the bot
+
+## prices.title
+## Price changes
+
+## prices.body
+The bot posts here every time a cape's lowest price changes, when one sells out and when it comes back. Buy in {shop}.
+
+## prices.down
+📉 {cape} dropped to **{price}** ~~{old}~~ (-{pct}%)
+
+## prices.up
+📈 {cape} went up to **{price}** (was {old}, +{pct}%)
+
+## prices.soldout
+⛔ {cape} sold out (last price {old})
+
+## prices.restock
+✅ {cape} is back in stock from **{price}**
+
+## prices.footer
+-# {time} · lowest price on the shop
+
 ## banner.tagperks.headline
 Tag Perks
 
@@ -899,7 +955,7 @@ Couldn't change that role. Ask staff to check the bot's permissions.
 ## tagperks.body
 Put the Capeify server tag on your profile and you get:
 **·** A special role and colour
-**·** Extra giveaway entries
+**·** **+{bonus}** bonus entry in every giveaway, counted when the winners are drawn
 **·** First look at restocks
 
 ## banner.giveaways.headline
@@ -933,6 +989,13 @@ Enter
 
 ## giveaway.entered
 You're in. Good luck!
+-# Wear the Capeify server tag before the draw and you get extra entries.
+
+## giveaway.entered_tag
+You're in with **{entries} entries** (+{bonus} for wearing the Capeify tag). Keep it on until the draw. Good luck!
+
+## giveaway.tag_note
+-# 🪪 Wearing the Capeify server tag when the timer ends? You get **+{bonus}** bonus entry.
 
 ## giveaway.left
 You've left the giveaway.
