@@ -1,8 +1,9 @@
-// Supplier program: apply, list codes, set prices, balances and payouts.
+// Supplier program: apply (opens a private application ticket), list codes, set prices, balances and payouts.
+// Approved suppliers get a "supplier desk": a private channel with a panel that has every tool on buttons.
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
-const { products, codes, suppliers, setting, funds } = require('../db');
+const { products, codes, suppliers, setting, funds, tickets, trust } = require('../db');
 const guild = require('../guild');
 const { refreshShop } = require('./shop');
 const vet = require('./trust');
@@ -10,7 +11,8 @@ const codecheck = require('../codecheck');
 
 const SHOP = config.shop;
 const TR = config.trust || {};
-const vars = () => ({ cut: SHOP.houseCutPercent, hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours, trusted: TR.trustedAfterSales, maxlive: TR.newSupplierMaxListed, strikes: TR.strikesToBan });
+const vars = () => ({ cut: SHOP.houseCutPercent, hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours, trusted: TR.trustedAfterSales, maxlive: TR.newSupplierMaxListed, strikes: TR.strikesToBan, minpayout: usd(SHOP.minPayoutUsd * 100) });
+const stamp = (ms = Date.now()) => `<t:${Math.floor(ms / 1000)}:f>`;
 
 function supplierPanel() {
   return new Card().banner('supplier').text(t('supplier.title')).text(t('supplier.body')).divider()
@@ -41,6 +43,10 @@ function addModal(house) {
 }
 
 const isApproved = (id) => suppliers.get(id)?.status === 'approved';
+// Suppliers must press "I agree to the rules" (min payout and all) before they can list, use their desk or cash out.
+const agreedKey = (id) => `suprules.${id}`;
+const agreedAt = (id) => Number(setting.get(agreedKey(id))) || null;
+const canSell = (id) => isApproved(id) && Boolean(agreedAt(id));
 
 function parsePrice(raw) {
   const n = Number(String(raw).replace(/[$,\s]/g, ''));
@@ -52,15 +58,22 @@ function parsePrice(raw) {
 async function command(interaction) {
   const sub = interaction.options.getSubcommand();
   const uid = interaction.user.id;
-  const staff = guild.isStaff(interaction.member);
 
-  if (sub === 'add') {
-    const house = interaction.options.getBoolean('house') || false;
-    if (house && !staff) return interaction.reply(note(t('common.no_permission')));
-    if (!house && !isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
-    return interaction.showModal(addModal(house));
-  }
   if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+  if (sub === 'panel') {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const ch = await deskChannel(interaction.guild, interaction.user);
+    if (!ch) return interaction.editReply(asEdit(note(t('common.not_setup'))));
+    // Not agreed yet: the rules come first, the desk opens once they press the button.
+    if (!agreedAt(uid)) {
+      await ch.send({ ...rulesCard(uid).payload(), allowedMentions: { users: [uid] } });
+      return interaction.editReply(asEdit(note(t('apply.agree_first_here', { channel: `<#${ch.id}>` }))));
+    }
+    await postPanel(ch, uid);
+    return interaction.editReply(asEdit(note(t('desk.opened', { channel: `<#${ch.id}>` }))));
+  }
+  if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
+  if (sub === 'add') return interaction.showModal(addModal(false));
 
   if (sub === 'list') {
     const rows = codes.listingsFor(uid);
@@ -78,29 +91,362 @@ async function command(interaction) {
     if (sub === 'remove') {
       const n = codes.pull(uid, pid);
       refreshShop(interaction.client);
+      refreshPanel(interaction.client, uid);
       return interaction.reply(note(t('supply.removed', { count: n, product: p.label })));
     }
     const cents = parsePrice(interaction.options.getNumber('price'));
     if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
     const n = codes.reprice(uid, pid, cents);
     refreshShop(interaction.client);
+    refreshPanel(interaction.client, uid);
+    if (n) await pingUndercut(interaction.client, pid, cents, uid);
     return interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) })));
   }
   if (sub === 'payout') {
     const coin = coinById(interaction.options.getString('coin'));
-    const address = interaction.options.getString('address').trim();
-    if (funds.blocked(uid)) return interaction.reply(note(t('supply.payout_paused')));
-    const s = suppliers.get(uid);
-    const min = SHOP.minPayoutUsd * 100;
-    if (s.balance_cents < min) return interaction.reply(note(t('supply.payout_low', { min: usd(min), available: usd(s.balance_cents) })));
-    const amount = s.balance_cents;
-    const pid = suppliers.requestPayout(uid, amount, coin.id, address);
-    if (!pid) return interaction.reply(note(t('common.error')));
-    await guild.log(interaction.client, new Card().text(t('supply.payout_staff', { id: pid, mention: `<@${uid}>`, amount: usd(amount), coin: coin.label, address }))
-      .row(button(`sup:paid:${pid}`, t('supply.payout_paid_button'), ButtonStyle.Success), button(`sup:reject:${pid}`, t('supply.payout_reject_button'), ButtonStyle.Danger)).payload());
-    return interaction.reply(note(t('supply.payout_sent', { amount: usd(amount), coin: coin.label })));
+    return interaction.reply(note(await payout(interaction.client, uid, coin, interaction.options.getString('address').trim())));
   }
 }
+
+/** /house add: staff only. The command itself is hidden from non-staff, and this checks again. */
+async function houseCommand(interaction) {
+  if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+  return interaction.showModal(addModal(true));
+}
+
+/** Cashes out the whole ready balance. Returns the text to show the supplier. */
+async function payout(client, uid, coin, address) {
+  if (!coin || !address) return t('common.error');
+  if (funds.blocked(uid)) return t('supply.payout_paused');
+  const s = suppliers.get(uid);
+  const min = SHOP.minPayoutUsd * 100;
+  if (s.balance_cents < min) return t('supply.payout_low', { min: usd(min), available: usd(s.balance_cents) });
+  const amount = s.balance_cents;
+  const pid = suppliers.requestPayout(uid, amount, coin.id, address);
+  if (!pid) return t('common.error');
+  await guild.log(client, new Card().text(t('supply.payout_staff', { id: pid, mention: `<@${uid}>`, amount: usd(amount), coin: coin.label, address }))
+    .row(button(`sup:paid:${pid}`, t('supply.payout_paid_button'), ButtonStyle.Success), button(`sup:reject:${pid}`, t('supply.payout_reject_button'), ButtonStyle.Danger)).payload());
+  refreshPanel(client, uid);
+  return t('supply.payout_sent', { amount: usd(amount), coin: coin.label });
+}
+
+// ---------- application ticket ----------
+const appKey = (uid) => `supapp.${uid}`; // "channelId:messageId" of the application card
+const deskKey = (uid) => `supch.${uid}`; // the supplier's private channel
+const panelKey = (uid) => `suppanel.${uid}`; // "channelId:messageId" of their desk panel
+
+/** The application card. status: null (waiting, shows Accept/Decline) or a line saying who decided. */
+function applicationCard(uid, a, status) {
+  const c = new Card().text(t('apply.ticket_title'))
+    .text(t('apply.ticket_details', {
+      mention: `<@${uid}>`, capes: a.q1 || '-', amount: a.q2 || '-', note: a.q3 || '-',
+      strikes: trust.strikesSince(uid, 30 * 86400000), applied: stamp(a.at),
+    }));
+  if (status) return c.divider().text(status);
+  return c.divider().text(t('apply.ticket_welcome', { mention: `<@${uid}>` }))
+    .row(button(`sup:t:accept:${uid}`, t('apply.accept_button'), ButtonStyle.Success, '✅'), button(`sup:t:decline:${uid}`, t('apply.decline_button'), ButtonStyle.Danger));
+}
+
+function rulesCard(uid, readAt) {
+  const c = new Card().text(t('apply.rules_title')).text(t('apply.rules', vars()));
+  if (readAt) return c.divider().text(t('apply.rules_read', { mention: `<@${uid}>`, time: stamp(readAt) }));
+  return c.row(button(`sup:t:read:${uid}`, t('apply.rules_button'), ButtonStyle.Success, '📜'));
+}
+
+/** Old staff-log application card, used when the bot can't open a ticket channel. */
+async function applyToStaffLog(interaction, uid, a) {
+  await guild.log(interaction.client, new Card().text(t('supplier.app_staff', { mention: `<@${uid}>`, username: interaction.user.username, q1: a.q1, q2: a.q2, q3: a.q3 }))
+    .row(button(`sup:approve:${uid}`, t('supplier.approve_button'), ButtonStyle.Success), button(`sup:deny:${uid}`, t('supplier.deny_button'), ButtonStyle.Danger)).payload());
+}
+
+async function openApplication(interaction) {
+  const uid = interaction.user.id;
+  const f = (k) => interaction.fields.getTextInputValue(k) || '-';
+  const a = { q1: f('q1'), q2: f('q2'), q3: f('q3'), at: Date.now() };
+  suppliers.setStatus(uid, 'pending');
+  if (!guild.ready() || !interaction.guild) {
+    await applyToStaffLog(interaction, uid, a);
+    return interaction.reply(note(t('supplier.apply_sent')));
+  }
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  let ch;
+  try {
+    ch = await guild.openTicket(interaction.guild, `supplier-${interaction.user.username}`, [uid], guild.get('supplierTickets'));
+  } catch (e) {
+    console.error('supplier ticket', e.message);
+    await applyToStaffLog(interaction, uid, a);
+    return interaction.editReply(asEdit(note(t('supplier.apply_sent'))));
+  }
+  const tid = tickets.add('supplier', uid, a);
+  tickets.setChannel(tid, ch.id);
+  setting.set(deskKey(uid), ch.id);
+  const msg = await ch.send(applicationCard(uid, a).payload());
+  setting.set(appKey(uid), `${ch.id}:${msg.id}`);
+  const role = guild.get('staffRole');
+  await ch.send({ content: `<@${uid}>${role ? ` <@&${role}>` : ''}`, allowedMentions: { users: [uid], roles: role ? [role] : [] } });
+  await guild.log(interaction.client, new Card().text(t('apply.staff_log', { mention: `<@${uid}>`, channel: `<#${ch.id}>` })).payload());
+  return interaction.editReply(asEdit(note(t('apply.opened', { channel: `<#${ch.id}>` }))));
+}
+
+/** Rewrites the application card with who decided, so the buttons go away. */
+async function closeApplicationCard(client, uid, status) {
+  const [chId, msgId] = (setting.get(appKey(uid)) || '').split(':');
+  if (!chId) return;
+  const ch = await client.channels.fetch(chId).catch(() => null);
+  const msg = ch && (await ch.messages.fetch(msgId).catch(() => null));
+  const tk = ch && tickets.byChannel(ch.id);
+  const a = tk ? JSON.parse(tk.data || '{}') : {};
+  if (msg) await msg.edit({ ...asEdit(applicationCard(uid, a, status).payload()), attachments: [] }).catch(() => {});
+}
+
+// ---------- supplier desk (private channel + panel) ----------
+/** The supplier's private channel: the one saved for them, or a new one. */
+async function deskChannel(g, user) {
+  if (!g) return null;
+  const saved = setting.get(deskKey(user.id));
+  const old = saved && (await g.channels.fetch(saved).catch(() => null));
+  if (old) return old;
+  if (!guild.ready()) return null;
+  const ch = await guild.openTicket(g, `supplier-${user.username}`, [user.id], guild.get('supplierTickets')).catch((e) => { console.error('supplier desk', e.message); return null; });
+  if (!ch) return null;
+  const tid = tickets.add('supplier', user.id, { desk: true, at: Date.now() });
+  tickets.setChannel(tid, ch.id);
+  setting.set(deskKey(user.id), ch.id);
+  return ch;
+}
+
+const pingsOn = (uid) => setting.get(`undercut.${uid}`) !== '0';
+
+function panelCard(uid) {
+  const s = suppliers.get(uid) || { balance_cents: 0 };
+  const sold = suppliers.soldTotals(uid);
+  const live = suppliers.liveCounts(uid);
+  const listings = codes.listingsFor(uid);
+  const wallets = suppliers.addresses(uid);
+  const min = SHOP.minPayoutUsd * 100;
+  const c = new Card()
+    .text(t('desk.title', { mention: `<@${uid}>` }))
+    .text(t('desk.money', { ready: usd(s.balance_cents), held: usd(suppliers.pendingCents(uid)), sold: sold.n, gross: usd(sold.gross), earned: usd(sold.earned) }))
+    .text(t('desk.live', { listed: live.available, review: live.review }))
+    .divider()
+    .text(t('desk.listings_title'))
+    .text(listings.length ? listings.map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, price: usd(r.price_cents), count: r.count })).join('\n') : t('desk.listings_empty'))
+    .divider()
+    .text(t('desk.wallets_title'))
+    .text(wallets.length ? wallets.map((w) => `${coinById(w.coin)?.label || w.coin} · \`${w.address}\``).join('\n') : t('desk.wallets_empty'));
+  const b = (action, key, style = ButtonStyle.Secondary, disabled = false) => button(`sup:p:${action}:${uid}`, t(key), style).setDisabled(disabled);
+  const on = pingsOn(uid);
+  c.row(b('add', 'desk.btn_add', ButtonStyle.Success), b('price', 'desk.btn_price', ButtonStyle.Secondary, !listings.length), b('pull', 'desk.btn_pull', ButtonStyle.Secondary, !listings.length))
+    .row(b('wallets', 'desk.btn_wallets', ButtonStyle.Primary), b('cashout', 'desk.btn_cashout', ButtonStyle.Secondary, !wallets.length || s.balance_cents < min), b('sales', 'desk.btn_sales'))
+    .row(b('market', 'desk.btn_market'), b('guide', 'desk.btn_guide'), b('pings', on ? 'desk.btn_pings_on' : 'desk.btn_pings_off', on ? ButtonStyle.Success : ButtonStyle.Secondary))
+    .text(t('desk.footer', { ...vars(), updated: `<t:${Math.floor(Date.now() / 1000)}:R>` }));
+  return c;
+}
+
+async function postPanel(ch, uid) {
+  const msg = await ch.send(panelCard(uid).payload());
+  setting.set(panelKey(uid), `${ch.id}:${msg.id}`);
+  return msg;
+}
+
+/** Redraws a supplier's desk panel after anything changes. Never throws. */
+async function refreshPanel(client, uid) {
+  try {
+    const [chId, msgId] = (setting.get(panelKey(uid)) || '').split(':');
+    if (!chId) return;
+    const ch = await client.channels.fetch(chId).catch(() => null);
+    const msg = ch && (await ch.messages.fetch(msgId).catch(() => null));
+    if (msg) await msg.edit({ ...asEdit(panelCard(uid).payload()), attachments: [] });
+  } catch (e) {
+    console.error('supplier panel', e.message);
+  }
+}
+
+// Last price each supplier was told about, so a flood of listings doesn't spam them.
+const lastPing = new Map();
+/** Tells suppliers (with pings on) that someone just listed a cape below their cheapest price. */
+async function pingUndercut(client, pid, cents, byId) {
+  const p = products.get(pid);
+  for (const r of suppliers.undercut(pid, cents, byId)) {
+    if (!pingsOn(r.supplier_id)) continue;
+    const k = `${r.supplier_id}:${pid}`;
+    if (lastPing.has(k) && lastPing.get(k) <= cents) continue;
+    lastPing.set(k, cents);
+    const text = t('desk.undercut', { mention: `<@${r.supplier_id}>`, product: p?.label, price: usd(cents), yours: usd(r.price) });
+    const chId = setting.get(deskKey(r.supplier_id));
+    const ch = chId && (await client.channels.fetch(chId).catch(() => null));
+    if (ch) await ch.send({ ...new Card().text(text).payload(), allowedMentions: { users: [r.supplier_id] } }).catch(() => {});
+    else await client.users.fetch(r.supplier_id).then((u) => u.send(new Card().text(text).payload())).catch(() => {});
+  }
+}
+
+function capeSelect(uid, id = 'cape') {
+  const seen = new Map();
+  for (const r of codes.listingsFor(uid)) if (!seen.has(r.product_id)) seen.set(r.product_id, products.get(r.product_id));
+  const opts = [...seen.values()].filter(Boolean).slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), emoji: require('../capes').selectEmoji(p) }));
+  return new StringSelectMenuBuilder().setCustomId(id).setRequired(true).addOptions(opts);
+}
+const coinSelect = (list, id = 'coin') => new StringSelectMenuBuilder().setCustomId(id).setRequired(true)
+  .addOptions(list.slice(0, 25).map((c) => ({ label: `${c.label} (${c.name})`, value: c.id })));
+const selectLabel = (key, menu) => new LabelBuilder().setLabel(t(key).slice(0, 45)).setStringSelectMenuComponent(menu);
+
+function salesText(uid) {
+  const rows = suppliers.recentSales(uid, 10);
+  if (!rows.length) return t('desk.sales_empty');
+  const STATE = { held: 'desk.sale_held', frozen: 'desk.sale_frozen', released: 'desk.sale_ready', reversed: 'desk.sale_reversed' };
+  return [t('desk.sales_title'), ...rows.map((r) => t('desk.sale_line', {
+    product: products.get(r.product_id)?.label || '?', price: usd(r.price_cents), share: usd(r.amount_cents), order: r.order_id,
+    when: `<t:${Math.floor((r.sold_at || Date.now()) / 1000)}:R>`,
+    state: t(STATE[r.state] || 'desk.sale_held', { unlocks: `<t:${Math.floor(r.release_at / 1000)}:R>` }),
+  }))].join('\n');
+}
+
+function marketText(uid) {
+  const rows = suppliers.market(uid);
+  return [t('desk.market_title'), ...rows.map((r) => t('desk.market_line', {
+    product: products.get(r.id)?.label || r.name, listed: r.listed, lowest: r.lowest ? usd(r.lowest) : '-',
+    sold: r.sold_week, mine: r.mine ? t('desk.market_mine', { count: r.mine, price: usd(r.my_lowest) }) : '',
+  })), t('desk.market_footer')].join('\n');
+}
+
+/** Panel buttons and the forms they open. Only the desk's owner can use them. */
+async function handleDesk(interaction) {
+  const id = interaction.customId;
+  const uid = interaction.user.id;
+  const client = interaction.client;
+
+  if (id.startsWith('sup:pm:')) {
+    const what = id.split(':')[2];
+    if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+    if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
+    if (what === 'price' || what === 'pull') {
+      const pid = Number(interaction.fields.getStringSelectValues('cape')[0]);
+      const p = products.get(pid);
+      if (!p) return interaction.reply(note(t('common.error')));
+      if (what === 'pull') {
+        const n = codes.pull(uid, pid);
+        refreshShop(client);
+        await interaction.reply(note(t('supply.removed', { count: n, product: p.label })));
+        return refreshPanel(client, uid);
+      }
+      const cents = parsePrice(interaction.fields.getTextInputValue('price'));
+      if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
+      const n = codes.reprice(uid, pid, cents);
+      refreshShop(client);
+      await interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) })));
+      await refreshPanel(client, uid);
+      if (n) await pingUndercut(client, pid, cents, uid);
+      return;
+    }
+    if (what === 'wallet') {
+      const coin = coinById(interaction.fields.getStringSelectValues('coin')[0]);
+      const address = (interaction.fields.getTextInputValue('address') || '').trim();
+      if (!coin) return interaction.reply(note(t('common.error')));
+      suppliers.setAddress(uid, coin.id, address);
+      await interaction.reply(note(t(address ? 'desk.wallet_saved' : 'desk.wallet_removed', { coin: coin.label })));
+      return refreshPanel(client, uid);
+    }
+    if (what === 'cashout') {
+      const coin = coinById(interaction.fields.getStringSelectValues('coin')[0]);
+      const w = coin && suppliers.addresses(uid).find((x) => x.coin === coin.id);
+      return interaction.reply(note(w ? await payout(client, uid, coin, w.address) : t('desk.no_wallets')));
+    }
+    return;
+  }
+
+  const [, , action, owner] = id.split(':');
+  if (uid !== owner) return interaction.reply(note(t('desk.not_yours')));
+  if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+  if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
+
+  if (action === 'add') return interaction.showModal(addModal(false));
+  if (action === 'price' || action === 'pull') {
+    if (!codes.listingsFor(uid).length) return interaction.reply(note(t('supply.list_empty')));
+    const m = new ModalBuilder().setCustomId(`sup:pm:${action}`).setTitle(t(action === 'price' ? 'desk.price_modal_title' : 'desk.pull_modal_title').slice(0, 45))
+      .addLabelComponents(selectLabel('desk.cape_label', capeSelect(uid)));
+    if (action === 'price') m.addLabelComponents(input('price', t('desk.price_label'), TextInputStyle.Short, true, 10));
+    return interaction.showModal(m);
+  }
+  if (action === 'wallets') {
+    return interaction.showModal(new ModalBuilder().setCustomId('sup:pm:wallet').setTitle(t('desk.wallet_modal_title').slice(0, 45)).addLabelComponents(
+      selectLabel('desk.wallet_coin_label', coinSelect(config.coins)),
+      input('address', t('desk.wallet_address_label'), TextInputStyle.Short, false, 200),
+    ));
+  }
+  if (action === 'cashout') {
+    const saved = suppliers.addresses(uid).map((w) => coinById(w.coin)).filter(Boolean);
+    if (!saved.length) return interaction.reply(note(t('desk.no_wallets')));
+    return interaction.showModal(new ModalBuilder().setCustomId('sup:pm:cashout').setTitle(t('desk.cashout_modal_title').slice(0, 45))
+      .addLabelComponents(selectLabel('desk.cashout_coin_label', coinSelect(saved))));
+  }
+  if (action === 'sales') { await interaction.reply(note(salesText(uid))); return refreshPanel(client, uid); }
+  if (action === 'market') { await interaction.reply(note(marketText(uid))); return refreshPanel(client, uid); }
+  if (action === 'guide') return interaction.reply(note(t('desk.guide', vars())));
+  if (action === 'pings') {
+    setting.set(`undercut.${uid}`, pingsOn(uid) ? '0' : '1');
+    return interaction.update({ ...asEdit(panelCard(uid).payload()), attachments: [] });
+  }
+}
+
+/** Accept, decline and "I've read the rules" in an application ticket. */
+async function handleTicket(interaction) {
+  const id = interaction.customId;
+  const uid = interaction.user.id;
+  const client = interaction.client;
+  const [, , action, target] = id.split(':');
+
+  if (action === 'read') {
+    if (uid !== target) return interaction.reply(note(t('desk.not_yours')));
+    if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+    const at = Date.now();
+    setting.set(agreedKey(uid), at);
+    await interaction.update({ ...asEdit(rulesCard(uid, at).payload()), attachments: [] });
+    await guild.log(client, new Card().text(t('apply.agreed_log', { mention: `<@${uid}>`, time: stamp(at) })).payload());
+    const ch = interaction.channel;
+    await ch.send(new Card().text(t('apply.desk_intro', { mention: `<@${uid}>` })).payload()).catch(() => {});
+    await postPanel(ch, uid);
+    setting.set(deskKey(uid), ch.id);
+    return;
+  }
+
+  if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+  const s = suppliers.get(target);
+
+  if (action === 'accept') {
+    if (s?.status === 'approved') return interaction.reply(note(t('apply.already_decided')));
+    suppliers.setStatus(target, 'approved');
+    const role = guild.get('supplierRole');
+    if (role) await interaction.guild.members.fetch(target).then((m) => m.roles.add(role)).catch(() => {});
+    await interaction.update({ ...asEdit(applicationCard(target, appData(interaction.channel.id), t('apply.accepted', { staff: `<@${uid}>`, time: stamp() })).payload()), attachments: [] });
+    await interaction.channel.send({ ...rulesCard(target).payload(), allowedMentions: { users: [target] } });
+    await interaction.channel.send({ content: `<@${target}>`, allowedMentions: { users: [target] } });
+    await guild.log(client, new Card().text(`✅ <@${uid}> accepted <@${target}> as a supplier in <#${interaction.channel.id}>.`).payload());
+    return;
+  }
+  if (action === 'decline') {
+    if (s?.status === 'approved' || s?.status === 'denied') return interaction.reply(note(t('apply.already_decided')));
+    return interaction.showModal(new ModalBuilder().setCustomId(`sup:t:declined:${target}`).setTitle(t('apply.decline_modal_title').slice(0, 45))
+      .addLabelComponents(input('reason', t('apply.decline_reason_label'), TextInputStyle.Paragraph, true, 500)));
+  }
+  if (action === 'declined') {
+    if (s?.status === 'approved' || s?.status === 'denied') return interaction.reply(note(t('apply.already_decided')));
+    const reason = interaction.fields.getTextInputValue('reason').trim() || '-';
+    suppliers.setStatus(target, 'denied');
+    await closeApplicationCard(client, target, t('apply.declined', { staff: `<@${uid}>`, time: stamp(), reason }));
+    const u = await client.users.fetch(target).catch(() => null);
+    if (u) await u.send(asEdit(note(t('apply.declined_dm', { reason })))).catch(() => {});
+    await guild.log(client, new Card().text(`❌ <@${uid}> declined <@${target}>'s supplier application. Reason: ${reason}`).payload());
+    await interaction.reply({ ...new Card().text(t('apply.closing', { mention: `<@${target}>`, reason })).payload(), allowedMentions: { users: [target] } });
+    setting.set(deskKey(target), null);
+    const tk = tickets.byChannel(interaction.channel.id);
+    if (await require('./transcripts').closeTicket(interaction, target, 60000) && tk) tickets.close(tk.id);
+  }
+}
+
+const appData = (channelId) => {
+  const tk = tickets.byChannel(channelId);
+  try { return tk ? JSON.parse(tk.data || '{}') : {}; } catch { return {}; }
+};
 
 // ---------- components and modals ----------
 const STATUS_WHY = {
@@ -120,16 +466,16 @@ async function handle(interaction) {
 
   if (id === 'sup:apply') {
     const s = suppliers.get(uid);
-    if (s && (s.status === 'approved' || s.status === 'pending')) return interaction.reply(note(t('supplier.apply_already')));
+    if (s && (s.status === 'approved' || s.status === 'pending' || s.status === 'banned')) return interaction.reply(note(t('supplier.apply_already')));
     return interaction.showModal(applyModal());
   }
   if (id === 'sup:applymodal') {
-    suppliers.setStatus(uid, 'pending');
-    const f = (k) => interaction.fields.getTextInputValue(k) || '-';
-    await guild.log(interaction.client, new Card().text(t('supplier.app_staff', { mention: `<@${uid}>`, username: interaction.user.username, q1: f('q1'), q2: f('q2'), q3: f('q3') }))
-      .row(button(`sup:approve:${uid}`, t('supplier.approve_button'), ButtonStyle.Success), button(`sup:deny:${uid}`, t('supplier.deny_button'), ButtonStyle.Danger)).payload());
-    return interaction.reply(note(t('supplier.apply_sent')));
+    const s = suppliers.get(uid);
+    if (s && (s.status === 'approved' || s.status === 'pending' || s.status === 'banned')) return interaction.reply(note(t('supplier.apply_already')));
+    return openApplication(interaction);
   }
+  if (id.startsWith('sup:p:') || id.startsWith('sup:pm:')) return handleDesk(interaction);
+  if (id.startsWith('sup:t:')) return handleTicket(interaction);
   if (id.startsWith('sup:approve:') || id.startsWith('sup:deny:')) {
     if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
     const target = id.split(':')[2];
@@ -145,6 +491,7 @@ async function handle(interaction) {
     const house = id.endsWith(':house');
     if (house && !guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
     if (!house && !isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+    if (!house && !agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
     const pid = Number(interaction.fields.getStringSelectValues('product')[0]);
     const cents = parsePrice(interaction.fields.getTextInputValue('price'));
     if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
@@ -177,6 +524,10 @@ async function handle(interaction) {
     // Codes the checker couldn't check are never put on sale. They wait in their own staff review.
     const held = chk.unknown.length ? await vet.holdUnchecked(interaction.client, owner, pid, cents, chk.unknown, chk.unknownWhy) : 0;
     refreshShop(interaction.client);
+    if (!house) {
+      refreshPanel(interaction.client, uid);
+      if (added && g.status === 'available') pingUndercut(interaction.client, pid, cents, uid).catch(() => {});
+    }
     const skippedTxt = skipped ? t('supply.skipped', { count: skipped }) : '';
     const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: chk.bad.map((b) => `- ${b.why}`).join('\n') })}` : '';
     const heldTxt = held ? `\n${t('supply.check_held', { count: held })}` : '';
@@ -199,4 +550,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { supplierPanel, command, handle };
+module.exports = { supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, _test: { panelCard, applicationCard, rulesCard, salesText, marketText } };

@@ -15,6 +15,7 @@ const commands = require('../src/commands');
 const shop = require('../src/features/shop');
 const panels = require('../src/features/panels');
 const config = require('../config.json');
+const supT = require('../src/features/suppliers')._test;
 
 // ---------- sample data ----------
 const sample = { experience: [5999, 6499], purple: [2200, 2300], menace: [1800], home: [1500, 1650], copper: [1200] };
@@ -26,6 +27,12 @@ addStock(prods[1].id, sample.purple);
 addStock(prods[2].id, sample.menace);
 addStock(prods[3].id, sample.home);
 addStock(prods[4].id, sample.copper);
+// a sample supplier for the supplier desk preview
+db.suppliers.setStatus('1', 'approved');
+db.codes.add(prods[2].id, '1', 1800, ['SAMPLE-SUP-1', 'SAMPLE-SUP-2']);
+db.codes.add(prods[3].id, '1', 1500, ['SAMPLE-SUP-3']);
+db.suppliers.setAddress('1', 'ltc', 'ltc1qsample0supplier0wallet0address');
+db.db.exec("UPDATE suppliers SET balance_cents = 640 WHERE user_id = '1'");
 const names = { '111': 'shop', '112': 'guide', '113': 'payments', '114': 'vouches', '115': 'support', '116': 'rules', '117': 'faq' };
 for (const [id, name] of Object.entries(names)) db.setting.set(`panelch.${name}`, id);
 
@@ -141,6 +148,13 @@ const extras = [
   [new Card().banner('strip-deal').text(t('middleman.ticket_title', { id: 77 })).text(t('middleman.ticket_body', { mention: '<@1>', other: '<@2>', item: 'OG Minecon account', amount: usd(40000), coin: coin.label, fee: usd(panels.middlemanFee(40000)) })).row(...panels.ticketButtons(77)), 'deal-77-steve', 'Middleman ticket'],
   [new Card().banner('strip-support').text(t('support.ticket_body', { mention: '<@1>', q1: 'Code says already redeemed', q2: '1042' })).row(...panels.ticketButtons(78)), 'support-78-steve', 'Support ticket'],
   [panels.giveawayCard(gw), 'giveaways', 'A running giveaway'],
+  [supT.applicationCard('1', { q1: 'Menace, Home, Purple Heart', q2: 'About 20 a week', q3: 'Been selling on other servers for a few months', at: now }), 'supplier-steve', 'Supplier application ticket'],
+  [supT.applicationCard('1', { q1: 'Menace, Home, Purple Heart', q2: 'About 20 a week', q3: '-', at: now }, t('apply.accepted', { staff: '<@2>', time: `<t:${Math.floor(now / 1000)}:f>` })), 'supplier-steve', 'Application after staff accept'],
+  [supT.rulesCard('1'), 'supplier-steve', 'Supplier rules (must agree first)'],
+  [supT.rulesCard('1', now), 'supplier-steve', 'Supplier rules after agreeing'],
+  [supT.panelCard('1'), 'supplier-steve', 'Supplier desk'],
+  [new Card().text(supT.marketText('1')), 'supplier-steve', 'Desk: Market button', true],
+  [new Card().text(t('desk.undercut', { mention: '<@1>', product: prods[2].name, price: usd(1700), yours: usd(1800) })), 'supplier-steve', 'Undercut alert'],
 ];
 
 const css = fs.readFileSync(path.join(__dirname, 'preview.css'), 'utf8');

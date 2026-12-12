@@ -44,6 +44,7 @@ const defs = [
       .addRoleOption((o) => o.setName('staff_role').setDescription('Staff role').setRequired(true))
       .addChannelOption((o) => o.setName('staff_log').setDescription('Private staff channel for logs, applications and payouts').addChannelTypes(ChannelType.GuildText).setRequired(true))
       .addRoleOption((o) => o.setName('supplier_role').setDescription('Role given to approved suppliers'))
+      .addChannelOption((o) => o.setName('supplier_tickets').setDescription('Category for supplier application tickets and desks').addChannelTypes(ChannelType.GuildCategory))
       .addChannelOption((o) => o.setName('general').setDescription('General chat (linked from the welcome panel)').addChannelTypes(ChannelType.GuildText))
       .addChannelOption((o) => o.setName('transcripts').setDescription('Where closed ticket transcripts are posted').addChannelTypes(ChannelType.GuildText)))
     .addSubcommand((s) => s.setName('show').setDescription('Show current setup'))
@@ -58,7 +59,8 @@ const defs = [
     .addStringOption((o) => o.setName('name').setDescription('Which panel').setRequired(true).addChoices(...Object.keys(PANELS).map((k) => ({ name: k, value: k })))),
   new SlashCommandBuilder().setName('reload').setDescription('Reload the text from content.md').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
   new SlashCommandBuilder().setName('supply').setDescription('Supplier tools')
-    .addSubcommand((s) => s.setName('add').setDescription('Add cape codes to the shop').addBooleanOption((o) => o.setName('house').setDescription('Staff: add as house stock (no cut)')))
+    .addSubcommand((s) => s.setName('add').setDescription('Add cape codes to the shop'))
+    .addSubcommand((s) => s.setName('panel').setDescription('Open your supplier desk (your private channel with all your tools)'))
     .addSubcommand((s) => s.setName('list').setDescription('See your listed codes'))
     .addSubcommand((s) => s.setName('balance').setDescription('See your balance'))
     .addSubcommand((s) => s.setName('price').setDescription('Change the price of your codes')
@@ -69,6 +71,9 @@ const defs = [
     .addSubcommand((s) => s.setName('payout').setDescription('Cash out your balance')
       .addStringOption((o) => o.setName('coin').setDescription('Coin').setRequired(true).addChoices(...coinChoices))
       .addStringOption((o) => o.setName('address').setDescription('Your wallet address').setRequired(true))),
+  // Staff only, and hidden from everyone else. House stock used to be an option on /supply add, where anyone could see it.
+  new SlashCommandBuilder().setName('house').setDescription('Staff: house stock (no supplier, no cut)').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addSubcommand((s) => s.setName('add').setDescription('Add cape codes as house stock')),
   new SlashCommandBuilder().setName('product').setDescription('Manage capes for sale').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('add').setDescription('Add a cape type')
       .addStringOption((o) => o.setName('name').setDescription('Name, eg Migrator cape').setRequired(true))
@@ -172,6 +177,8 @@ async function run(interaction) {
     guild.set('staffLog', interaction.options.getChannel('staff_log').id);
     const sr = interaction.options.getRole('supplier_role');
     if (sr) guild.set('supplierRole', sr.id);
+    const st = interaction.options.getChannel('supplier_tickets');
+    if (st) guild.set('supplierTickets', st.id);
     const gen = interaction.options.getChannel('general');
     if (gen) setting.set('panelch.general', gen.id);
     const tr = interaction.options.getChannel('transcripts');
@@ -198,6 +205,7 @@ async function run(interaction) {
   }
 
   if (name === 'supply') return suppliers.command(interaction);
+  if (name === 'house') return suppliers.houseCommand(interaction);
   if (name === 'funds') return funds.command(interaction);
   if (name === 'vet') return vet.command(interaction);
   if (name === 'tokens') return tokens.command(interaction);

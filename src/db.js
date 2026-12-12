@@ -116,6 +116,10 @@ CREATE TABLE IF NOT EXISTS reviews (
 CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, code_n INTEGER NOT NULL, code_id INTEGER, supplier_id TEXT,
   user_id TEXT NOT NULL, reason TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL);`);
+// Supplier desk: when each strike happened (for "strikes in the last 30 days") and saved payout wallets.
+db.exec(`
+CREATE TABLE IF NOT EXISTS strike_log (id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS payout_addresses (supplier_id TEXT NOT NULL, coin TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY (supplier_id, coin));`);
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS orders_web_token ON orders(web_token_hash) WHERE web_token_hash IS NOT NULL`);
 
 // One code, one buyer. The website and Discord share this database, and these triggers make the database itself
@@ -333,6 +337,30 @@ const suppliers = {
     });
   },
   payout: (pid) => db.prepare('SELECT * FROM payouts WHERE id = ?').get(pid),
+  addresses: (id) => db.prepare('SELECT coin, address FROM payout_addresses WHERE supplier_id = ? ORDER BY coin').all(id),
+  setAddress: (id, coin, address) => (address
+    ? db.prepare(`INSERT INTO payout_addresses (supplier_id, coin, address) VALUES (?, ?, ?)
+      ON CONFLICT(supplier_id, coin) DO UPDATE SET address = excluded.address`).run(id, coin, address)
+    : db.prepare('DELETE FROM payout_addresses WHERE supplier_id = ? AND coin = ?').run(id, coin)),
+  /** Codes sold and what they made (bad codes that were taken back don't count). */
+  soldTotals: (id) => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(c.price_cents),0) gross, COALESCE(SUM(l.amount_cents),0) earned
+    FROM ledger l JOIN codes c ON c.id = l.code_id WHERE l.supplier_id = ? AND l.state != 'reversed'`).get(id),
+  recentSales: (id, n = 10) => db.prepare(`SELECT l.order_id, l.amount_cents, l.state, l.release_at, c.product_id, c.price_cents, c.sold_at
+    FROM ledger l JOIN codes c ON c.id = l.code_id WHERE l.supplier_id = ? ORDER BY l.id DESC LIMIT ?`).all(id, n),
+  /** { available, review } counts of a supplier's unsold codes. */
+  liveCounts: (id) => db.prepare(`SELECT COALESCE(SUM(status = 'available'),0) available, COALESCE(SUM(status = 'review'),0) review
+    FROM codes WHERE supplier_id = ? AND status IN ('available', 'review')`).get(id),
+  /** Other suppliers whose cheapest listing of a cape is now above `cents` (they just got undercut). */
+  undercut: (productId, cents, byId) => db.prepare(`SELECT supplier_id, MIN(price_cents) price FROM codes
+    WHERE product_id = ? AND status = 'available' AND supplier_id NOT IN (?, 'house') GROUP BY supplier_id HAVING MIN(price_cents) > ?`).all(productId, byId, cents),
+  /** Per cape: what's on the shelf, the cheapest price, this supplier's share of it, and sales in the last 7 days. */
+  market: (id) => db.prepare(`SELECT p.id, p.name,
+      (SELECT COUNT(*) FROM codes c WHERE c.product_id = p.id AND c.status = 'available') listed,
+      (SELECT MIN(price_cents) FROM codes c WHERE c.product_id = p.id AND c.status = 'available') lowest,
+      (SELECT COUNT(*) FROM codes c WHERE c.product_id = p.id AND c.status = 'available' AND c.supplier_id = ?) mine,
+      (SELECT MIN(price_cents) FROM codes c WHERE c.product_id = p.id AND c.status = 'available' AND c.supplier_id = ?) my_lowest,
+      (SELECT COUNT(*) FROM codes c WHERE c.product_id = p.id AND c.status = 'sold' AND c.sold_at > ?) sold_week
+    FROM products p WHERE p.active = 1 ORDER BY p.id`).all(id, id, now() - 7 * 86400000),
   resolvePayout(pid, paid) {
     return tx(() => {
       const p = suppliers.payout(pid);
@@ -380,6 +408,7 @@ const trust = {
   /** Codes a supplier has on the shelf, waiting for review, or in someone's open order. */
   liveCount: (id) => db.prepare(`SELECT COUNT(*) n FROM codes WHERE supplier_id = ? AND status IN ('available', 'review', 'reserved')`).get(id).n,
   cleanSales: (id) => db.prepare(`SELECT COUNT(*) n FROM ledger WHERE supplier_id = ? AND state = 'released'`).get(id).n,
+  strikesSince: (id, ms) => db.prepare('SELECT COUNT(*) n FROM strike_log WHERE supplier_id = ? AND created_at > ?').get(id, now() - ms).n,
   setTrusted: (id, on) => db.prepare('UPDATE suppliers SET trusted = ? WHERE user_id = ?').run(on ? 1 : 0, id).changes > 0,
   /** Trusts suppliers with enough sales that made it through the hold with no strikes. Returns their ids. */
   promote() {
@@ -409,6 +438,7 @@ const trust = {
   strike(id) {
     return tx(() => {
       db.prepare('UPDATE suppliers SET strikes = COALESCE(strikes, 0) + 1, trusted = 0 WHERE user_id = ?').run(id);
+      db.prepare('INSERT INTO strike_log (supplier_id, created_at) VALUES (?, ?)').run(id, now());
       const strikes = suppliers.get(id)?.strikes || 0;
       if (strikes < (TR.strikesToBan || 2)) return { strikes, banned: false, pulled: 0 };
       return { strikes, banned: true, pulled: trust.ban(id) };

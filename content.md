@@ -403,10 +403,10 @@ List your cape codes and get paid when they sell.
 Anyone can sell cape codes through Capeify. You set the price, we handle the buyers, payments and delivery.
 
 ## supplier.howitworks
-`1` Hit **Apply** and tell us about your stock.
-`2` Once approved, add codes with `/supply add`.
-`3` The lowest price always sells next, so price smart.
-`4` Your share lands in your balance. Cash out with `/supply payout`.
+`1` Hit **Apply** and tell us about your stock. A private channel opens for you and staff.
+`2` Once you're accepted, read the supplier rules and agree to them.
+`3` Your supplier desk opens in that channel: add codes, set prices and cash out from there.
+`4` The lowest price always sells next, so price smart. Cash out once you have **{minpayout}** or more.
 
 ## supplier.fees
 **Our cut**
@@ -414,6 +414,9 @@ We keep **{cut}%** of each sale. Your code goes to the buyer straight away. Your
 
 **New suppliers**
 Until you've got {trusted} clean sales, staff check your listings, you can have {maxlive} codes live at once and your money is held for {newhold} hours.
+
+**Cashing out**
+The minimum payout is **{minpayout}**. Anything under that stays safe in your balance until it gets there.
 
 **Selling a fake?** If a buyer gets a different cape than you listed, they get a replacement or refund, your share is taken back and you get a strike. {strikes} strikes and you're banned.
 
@@ -433,7 +436,7 @@ Roughly how many codes, and how often?
 Anything else we should know?
 
 ## supplier.apply_sent
-Application sent. Staff will get back to you here.
+Application sent. Staff will get back to you soon.
 
 ## supplier.apply_already
 You're already a supplier or have an application waiting.
@@ -453,7 +456,7 @@ Approve
 Deny
 
 ## supplier.approved_dm
-You're in. You can now add codes with `/supply add`.
+You're in. Run `/supply panel` to read and agree to the supplier rules, then your supplier desk opens.
 
 ## supplier.denied_dm
 Your supplier application wasn't approved this time.
@@ -546,7 +549,7 @@ Got it. **{added}** codes at **{price}** are waiting for a quick staff check, th
 Payouts are on hold right now. Your balance is safe. Open a ticket in #support if you have questions.
 
 ## supply.payout_low
-You need at least **{min}** ready to cash out. You have **{available}**.
+The minimum payout is **{min}** and you have **{available}** ready. Your balance stays put and keeps growing with each sale until it reaches {min}.
 
 ## supply.payout_staff
 ### Payout request #{id}
@@ -567,6 +570,244 @@ Your payout #{id} was rejected and the amount went back to your balance. Ask sta
 
 ## supply.sold_dm
 One of your {product} codes just sold for **{price}**. Your **{share}** is held for {hold} hours, then it moves to your balance.
+
+# Supplier application ticket (opens when someone applies)
+
+## apply.opened
+Your application is in. Head to {channel}, staff will reply there.
+
+## apply.staff_log
+📦 New supplier application from {mention}: {channel}
+
+## apply.ticket_title
+### 📦 Supplier application
+
+## apply.ticket_details
+{mention} wants to sell cape codes with us.
+
+**Capes** {capes}
+**How many** {amount}
+**Note** {note}
+**Strikes in the last 30 days** {strikes}
+**Applied** {applied}
+
+## apply.ticket_welcome
+Hey {mention}, thanks for applying. Only you and staff can see this channel. Someone from the team will look over your application and reply right here, so keep an eye on it.
+
+## apply.accept_button
+Accept
+
+## apply.decline_button
+Decline
+
+## apply.accepted
+✅ **Accepted** by {staff} · {time}
+
+## apply.declined
+❌ **Declined** by {staff} · {time}
+**Reason:** {reason}
+
+## apply.already_decided
+This application has already been handled.
+
+## apply.decline_modal_title
+Decline application
+
+## apply.decline_reason_label
+Reason (the applicant sees this)
+
+## apply.declined_dm
+Your supplier application wasn't accepted this time.
+**Reason:** {reason}
+You're welcome to apply again later.
+
+## apply.closing
+{mention}, your application wasn't accepted this time.
+**Reason:** {reason}
+This channel closes in a minute. Staff keep a copy.
+
+## apply.rules_title
+### 📜 Supplier rules
+Read these before you start. Your desk opens once you agree.
+
+## apply.rules
+`1` Only list codes that are unused and that you own. Every code is checked when you add it and checked again before a buyer gets it.
+`2` List each code as the cape it really is. A wrong cape means a strike, and your share for that code is taken back.
+`3` You set your price. We keep **{cut}%** of each sale and the rest is yours.
+`4` The cheapest code on the shelf sells first. Same price? The one listed earlier goes first.
+`5` Your money from a sale is held for **{hold} hours** ({newhold} hours while you're new) so buyers can report a bad code. After that it moves to your balance.
+`6` **The minimum payout is {minpayout}.** You can't cash out less than that. Anything under {minpayout} stays in your balance until it gets there, so please don't open a ticket to cash out a smaller amount.
+`7` Payouts are sent in crypto to the wallet you save on your desk. Double check the address, we can't get back a payment sent to a wrong one.
+`8` New suppliers can have **{maxlive}** codes live at once and their listings are checked by staff. That stops after {trusted} clean sales.
+`9` **{strikes} strikes** and you're out. Your codes come off sale and your money is frozen while staff review it.
+`10` Don't sell a code here and somewhere else at the same time. Take it back off your desk first.
+
+## apply.rules_button
+I agree to the rules
+
+## apply.rules_read
+✅ {mention} agreed to these rules · {time}
+
+## apply.agreed_log
+📜 {mention} agreed to the supplier rules · {time}
+
+## apply.agree_first
+You need to agree to the supplier rules first. Run `/supply panel` and press **I agree to the rules**.
+
+## apply.agree_first_here
+The supplier rules are waiting for you in {channel}. Press **I agree to the rules** and your desk opens.
+
+## apply.desk_intro
+You're all set, {mention}. This is your supplier desk. Everything you need is on the buttons below, and it updates on its own as you sell.
+-# Lost it? Run `/supply panel` to post a fresh one.
+
+# Supplier desk (the panel in each supplier's private channel)
+
+## desk.opened
+Your supplier desk is in {channel}.
+
+## desk.title
+### 📦 Supplier desk
+{mention}
+
+## desk.money
+## {ready} ready to cash out
+-# {held} still on hold from recent sales
+**Sold** {sold} codes · {gross} in sales · {earned} yours after our cut
+
+## desk.live
+**On the shelf** {listed} codes · **Waiting for a staff check** {review}
+
+## desk.listings_title
+**Your listings**
+
+## desk.listings_empty
+Nothing listed yet. Press **Add codes** to get started.
+
+## desk.wallets_title
+**Payout wallets**
+
+## desk.wallets_empty
+No wallet saved. Press **Wallets** to add one, you need it to cash out.
+
+## desk.footer
+-# Minimum payout {minpayout} · Updated {updated}
+
+## desk.btn_add
+Add codes
+
+## desk.btn_price
+Set price
+
+## desk.btn_pull
+Pull codes
+
+## desk.btn_wallets
+Wallets
+
+## desk.btn_cashout
+Cash out
+
+## desk.btn_sales
+My sales
+
+## desk.btn_market
+Market
+
+## desk.btn_guide
+Pricing guide
+
+## desk.btn_pings_on
+Undercut alerts: on
+
+## desk.btn_pings_off
+Undercut alerts: off
+
+## desk.not_yours
+That button isn't for you.
+
+## desk.cape_label
+Which cape?
+
+## desk.price_modal_title
+Set a new price
+
+## desk.price_label
+New price per code (USD)
+
+## desk.pull_modal_title
+Pull codes off sale
+
+## desk.wallet_modal_title
+Payout wallet
+
+## desk.wallet_coin_label
+Coin
+
+## desk.wallet_address_label
+Address (leave empty to remove it)
+
+## desk.wallet_saved
+Saved your {coin} wallet.
+
+## desk.wallet_removed
+Removed your {coin} wallet.
+
+## desk.no_wallets
+Save a payout wallet first with the **Wallets** button.
+
+## desk.cashout_modal_title
+Cash out your balance
+
+## desk.cashout_coin_label
+Pay me in
+
+## desk.sales_title
+### Your last sales
+
+## desk.sales_empty
+No sales yet. Once a code sells it shows up here.
+
+## desk.sale_line
+{product} · **{price}** · you get {share} · order #{order} · {when} · {state}
+
+## desk.sale_held
+unlocks {unlocks}
+
+## desk.sale_frozen
+frozen by staff
+
+## desk.sale_ready
+in your balance
+
+## desk.sale_reversed
+taken back (bad code)
+
+## desk.market_title
+### Market right now
+
+## desk.market_line
+{product} · {listed} on the shelf · cheapest **{lowest}** · {sold} sold this week{mine}
+
+## desk.market_mine
+ · yours: {count} from {price}
+
+## desk.market_footer
+-# The cheapest code sells next. Price under the cheapest one to sell first.
+
+## desk.guide
+### How pricing works
+You pick the price per code. When a buyer orders, the shop hands out the **cheapest** codes first. If two suppliers ask the same price, the code listed earlier goes first.
+
+We keep **{cut}%** of the price and you get the rest. Your share is held for {hold} hours ({newhold} hours while you're new), then it lands in your balance.
+
+**Tips**
+- Check **Market** to see the cheapest price for each cape.
+- Turn on **Undercut alerts** to hear when someone lists under you.
+- Cash out once you have **{minpayout}** or more.
+
+## desk.undercut
+🔔 {mention}, someone just listed **{product}** at **{price}**, under your **{yours}**. Their codes sell before yours now. Use **Set price** on your desk if you want to match or beat it.
 
 # Middleman
 
