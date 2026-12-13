@@ -60,6 +60,11 @@ async function visible(page, sel) {
   try { return (await page.locator(sel).count()) > 0; } catch { return false; }
 }
 
+/** True if the visible email box already holds something (so we're past the email step). */
+async function emailFilled(page) {
+  try { return Boolean((await page.locator(EMAIL).first().inputValue({ timeout: 1000 })).trim()); } catch { return false; }
+}
+
 async function bodyText(page) {
   try { return (await page.locator('body').innerText({ timeout: 2000 })).toLowerCase(); } catch { return ''; }
 }
@@ -89,6 +94,7 @@ async function submit(page) {
 
 // Pages that need a person. Checked after the normal steps, so "other ways to sign in" gets a try first.
 const NEEDS_PERSON = [
+  [/almost there.*one more step to verify|just one more step to verify/s, 'Microsoft wants a code sent to the account\'s backup email or phone ("almost there"). Finish it by hand once with ms-accounts.sh open'],
   [/help us protect your account|help us secure your account/, 'Microsoft wants an extra check ("help us protect your account")'],
   [/verify your identity|we need to verify|confirm your identity/, 'Microsoft wants to verify the identity (email or SMS code)'],
   [/we (just )?sent a code|enter the code we sent|text me a code|email me a code|send code/, 'Microsoft wants an email or SMS code'],
@@ -130,7 +136,9 @@ async function signIn(page, acc, deadline) {
     if (codeTries && WRONG_CODE.test(text)) throw new SignInError('code', 'wrong 2FA code (check the 2FA secret)');
 
     // Email box. Don't type it again for 5 seconds, the box stays up a moment after Next.
-    if (await visible(page, EMAIL) && !(await visible(page, PASSWORD))) {
+    // login.microsoftonline.com loads the password box on the email step too (it counts as visible),
+    // so an empty email box means it's still the email step even if a password box shows.
+    if (await visible(page, EMAIL) && (!(await visible(page, PASSWORD)) || !(await emailFilled(page)))) {
       if (Date.now() - emailAt < 5000) continue;
       if (clicks.email && WRONG_LOGIN.test(text)) throw new SignInError('login', 'wrong email (Microsoft does not know it)');
       if (!once('email', 3)) throw new SignInError('login', 'the email was not accepted');
@@ -143,7 +151,7 @@ async function signIn(page, acc, deadline) {
     // Password box. Don't type it again for 12 seconds, the box stays up a moment after Next.
     if (await visible(page, PASSWORD)) {
       if (Date.now() - pwAt < 12000) continue;
-      if (pwTries >= 2) throw new SignInError('login', 'wrong email or password');
+      if (pwTries >= 2) throw new SignInError('login', 'the password page did not move on after 2 tries (wrong email or password?)');
       pwTries++;
       pwAt = Date.now();
       await page.locator(PASSWORD).first().fill(acc.password);
