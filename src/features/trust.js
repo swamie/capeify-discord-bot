@@ -235,6 +235,11 @@ async function command(interaction) {
   const user = interaction.options.getUser('supplier');
   const s = suppliers.get(user.id);
   if (!s) return interaction.reply(note(`<@${user.id}> isn't a supplier.`));
+  if (sub === 'remove') {
+    const r = await require('./suppliers').removeSupplier(interaction.client, interaction.guild, user.id, interaction.user.id);
+    if (!r) return interaction.reply(note(`<@${user.id}> isn't a pending or current supplier (status: ${s.status}).`));
+    return interaction.reply(note(`🚫 <@${user.id}> is no longer a supplier (was ${r.was}). ${r.pulled} codes pulled from sale.${r.balance ? ` Their balance of ${usd(r.balance)} is left as is, pay it out by hand if they're owed it.` : ''}${r.channel ? ` They no longer see <#${r.channel}>.` : ''}`));
+  }
   if (sub === 'info') {
     const live = trust.liveCount(user.id);
     const reports = db.prepare(`SELECT status, COUNT(*) n FROM reports WHERE supplier_id = ? GROUP BY status`).all(user.id).map((x) => `${x.status} ${x.n}`).join(', ') || 'none';

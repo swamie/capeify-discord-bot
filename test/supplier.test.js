@@ -107,5 +107,37 @@ test('undercut alerts toggle', async () => {
   await sup.handle(r.i);
   assert.equal(setting.get(`undercut.${A}`), '0');
   assert.match(text(r.out.updates[0]), /Undercut alerts: off/);
+});
+
+test('/vet remove takes a pending or approved supplier off the list, codes pulled, can apply again', async () => {
+  const C = '333';
+  const P = '444';
+  suppliers.setStatus(C, 'approved');
+  setting.set(`suprules.${C}`, Date.now());
+  const ins = db.prepare(`INSERT INTO codes (product_id, supplier_id, price_cents, code_enc, code_hash, status, created_at) VALUES (?, ?, 500, 'x', ?, ?, ?)`);
+  ins.run(pid, C, 'rm-h1', 'available', Date.now());
+  ins.run(pid, C, 'rm-h2', 'review', Date.now());
+  ins.run(pid, C, 'rm-h3', 'sold', Date.now());
+  const client = { channels: { fetch: async () => null }, users: { fetch: async () => null } };
+
+  const r = await sup.removeSupplier(client, null, C, A);
+  assert.deepEqual({ was: r.was, pulled: r.pulled }, { was: 'approved', pulled: 2 });
+  assert.equal(suppliers.get(C).status, 'removed');
+  assert.equal(sup.agreedAt(C), null);
+  const left = db.prepare(`SELECT status, COUNT(*) n FROM codes WHERE supplier_id = ? GROUP BY status ORDER BY status`).all(C).map((x) => `${x.status}:${x.n}`);
+  assert.deepEqual(left, ['removed:2', 'sold:1']);
+  assert.equal(await sup.removeSupplier(client, null, C, A), null, 'removing twice does nothing');
+
+  suppliers.setStatus(P, 'pending');
+  assert.equal((await sup.removeSupplier(client, null, P, A)).was, 'pending');
+
+  // Removed (not banned) people can press Apply again.
+  const { i, out } = fake('sup:apply', C);
+  await sup.handle(i);
+  assert.equal(out.modals.length, 1);
+
+  const vet = defs.find((d) => d.name === 'vet').toJSON();
+  assert.ok(vet.options.some((o) => o.name === 'remove'));
+  await new Promise((r) => setTimeout(r, 3500)); // the shop refresh runs 3s later, let it finish
   db.close();
 });

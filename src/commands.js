@@ -124,7 +124,9 @@ const defs = [
       .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true))
       .addStringOption((o) => o.setName('reason').setDescription('Why').setRequired(true)))
     .addSubcommand((s) => s.setName('ban').setDescription('Ban now: pull their codes and freeze their money')
-      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true))),
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
+    .addSubcommand((s) => s.setName('remove').setDescription('Remove a pending or current supplier (no ban, they can apply again)')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier (pick them or paste their user ID)').setRequired(true))),
   new SlashCommandBuilder().setName('giveaway').setDescription('Giveaways').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('start').setDescription('Start a giveaway here')
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))

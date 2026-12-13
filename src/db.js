@@ -456,6 +456,8 @@ const trust = {
       });
     });
   },
+  /** Takes a supplier's codes off sale (live and in review). Returns how many. */
+  pullCodes: (id) => db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND status IN ('available', 'review')`).run(id).changes,
   ban(id) {
     db.prepare(`UPDATE suppliers SET status = 'banned', trusted = 0, frozen = 1 WHERE user_id = ?`).run(id);
     return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND status IN ('available', 'review')`).run(id).changes;

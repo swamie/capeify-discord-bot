@@ -551,4 +551,30 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, _test: { panelCard, applicationCard, rulesCard, salesText, marketText } };
+/**
+ * Staff: takes someone off the supplier list, pending or approved. Supplier access is bound to the
+ * user ID in the database (status 'approved'), so this is what actually removes it. Their codes come
+ * off sale, they lose their desk channel, and their balance stays as it is (staff can still pay it
+ * out). Unlike a ban they can apply again later. Returns null if they weren't pending or approved.
+ */
+async function removeSupplier(client, g, uid, byId) {
+  const s = suppliers.get(uid);
+  if (!s || !['pending', 'approved'].includes(s.status)) return null;
+  const was = s.status;
+  suppliers.setStatus(uid, 'removed');
+  const pulled = trust.pullCodes(uid);
+  setting.set(agreedKey(uid), null);
+  setting.set(`supterms.${uid}`, null);
+  const by = byId ? ` by <@${byId}>` : '';
+  if (was === 'pending') await closeApplicationCard(client, uid, `🚫 Removed${by} ${stamp()}`).catch(() => {});
+  const chId = setting.get(deskKey(uid));
+  const ch = chId && (await client.channels.fetch(chId).catch(() => null));
+  if (ch?.permissionOverwrites) await ch.permissionOverwrites.delete(uid).catch(() => {});
+  const role = guild.get('supplierRole');
+  if (role && g) await g.members.fetch(uid).then((m) => m.roles.remove(role)).catch(() => {});
+  await guild.log(client, new Card().text(`🚫 <@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)} left as is.`).payload()).catch(() => {});
+  if (pulled) require('./shop').refreshShop(client);
+  return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
+}
+
+module.exports = { supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, _test: { panelCard, applicationCard, rulesCard, salesText, marketText } };
