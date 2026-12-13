@@ -126,7 +126,7 @@ async function payout(client, uid, coin, address) {
   const pid = suppliers.requestPayout(uid, amount, coin.id, address);
   if (!pid) return t('common.error');
   await guild.log(client, new Card().text(t('supply.payout_staff', { id: pid, mention: `<@${uid}>`, amount: usd(amount), coin: coin.label, address }))
-    .row(button(`sup:paid:${pid}`, t('supply.payout_paid_button'), ButtonStyle.Success), button(`sup:reject:${pid}`, t('supply.payout_reject_button'), ButtonStyle.Danger)).payload());
+    .row(button(`sup:paid:${pid}`, t('supply.payout_paid_button'), ButtonStyle.Success), button(`sup:reject:${pid}`, t('supply.payout_reject_button'), ButtonStyle.Danger)).payload(), 'actions');
   refreshPanel(client, uid);
   return t('supply.payout_sent', { amount: usd(amount), coin: coin.label });
 }
@@ -157,7 +157,7 @@ function rulesCard(uid, readAt) {
 /** Old staff-log application card, used when the bot can't open a ticket channel. */
 async function applyToStaffLog(interaction, uid, a) {
   await guild.log(interaction.client, new Card().text(t('supplier.app_staff', { mention: `<@${uid}>`, username: interaction.user.username, q1: a.q1, q2: a.q2, q3: a.q3 }))
-    .row(button(`sup:approve:${uid}`, t('supplier.approve_button'), ButtonStyle.Success), button(`sup:deny:${uid}`, t('supplier.deny_button'), ButtonStyle.Danger)).payload());
+    .row(button(`sup:approve:${uid}`, t('supplier.approve_button'), ButtonStyle.Success), button(`sup:deny:${uid}`, t('supplier.deny_button'), ButtonStyle.Danger)).payload(), 'actions');
 }
 
 async function openApplication(interaction) {
@@ -185,7 +185,7 @@ async function openApplication(interaction) {
   setting.set(appKey(uid), `${ch.id}:${msg.id}`);
   const role = guild.get('staffRole');
   await ch.send({ content: `<@${uid}>${role ? ` <@&${role}>` : ''}`, allowedMentions: { users: [uid], roles: role ? [role] : [] } });
-  await guild.log(interaction.client, new Card().text(t('apply.staff_log', { mention: `<@${uid}>`, channel: `<#${ch.id}>` })).payload());
+  await guild.log(interaction.client, new Card().text(t('apply.staff_log', { mention: `<@${uid}>`, channel: `<#${ch.id}>` })).payload(), 'actions');
   return interaction.editReply(asEdit(note(t('apply.opened', { channel: `<#${ch.id}>` }))));
 }
 
@@ -402,7 +402,7 @@ async function handleTicket(interaction) {
     const at = Date.now();
     setting.set(agreedKey(uid), at);
     await interaction.update({ ...asEdit(rulesCard(uid, at).payload()), attachments: [] });
-    await guild.log(client, new Card().text(t('apply.agreed_log', { mention: `<@${uid}>`, time: stamp(at) })).payload());
+    await guild.log(client, new Card().text(t('apply.agreed_log', { mention: `<@${uid}>`, time: stamp(at) })).payload(), 'suppliers');
     const ch = interaction.channel;
     await ch.send(new Card().text(t('apply.desk_intro', { mention: `<@${uid}>` })).payload()).catch(() => {});
     await postPanel(ch, uid);
@@ -420,8 +420,10 @@ async function handleTicket(interaction) {
     if (role) await interaction.guild.members.fetch(target).then((m) => m.roles.add(role)).catch(() => {});
     await interaction.update({ ...asEdit(applicationCard(target, appData(interaction.channel.id), t('apply.accepted', { staff: `<@${uid}>`, time: stamp() })).payload()), attachments: [] });
     await interaction.channel.send({ ...rulesCard(target).payload(), allowedMentions: { users: [target] } });
-    await interaction.channel.send({ content: `<@${target}>`, allowedMentions: { users: [target] } });
-    await guild.log(client, new Card().text(`✅ <@${uid}> accepted <@${target}> as a supplier in <#${interaction.channel.id}>.`).payload());
+    await interaction.channel.send({ content: t('apply.accepted_ping', { mention: `<@${target}>` }), allowedMentions: { users: [target] } });
+    const who = await client.users.fetch(target).catch(() => null);
+    if (who) await who.send(asEdit(note(t('apply.accepted_dm', { channel: `<#${interaction.channel.id}>` })))).catch(() => {});
+    await guild.log(client, new Card().text(`✅ <@${uid}> accepted <@${target}> as a supplier in <#${interaction.channel.id}>.`).payload(), 'suppliers');
     return;
   }
   if (action === 'decline') {
@@ -436,7 +438,7 @@ async function handleTicket(interaction) {
     await closeApplicationCard(client, target, t('apply.declined', { staff: `<@${uid}>`, time: stamp(), reason }));
     const u = await client.users.fetch(target).catch(() => null);
     if (u) await u.send(asEdit(note(t('apply.declined_dm', { reason })))).catch(() => {});
-    await guild.log(client, new Card().text(`❌ <@${uid}> declined <@${target}>'s supplier application. Reason: ${reason}`).payload());
+    await guild.log(client, new Card().text(`❌ <@${uid}> declined <@${target}>'s supplier application. Reason: ${reason}`).payload(), 'suppliers');
     await interaction.reply({ ...new Card().text(t('apply.closing', { mention: `<@${target}>`, reason })).payload(), allowedMentions: { users: [target] } });
     setting.set(deskKey(target), null);
     const tk = tickets.byChannel(interaction.channel.id);
@@ -518,7 +520,7 @@ async function handle(interaction) {
     const p = products.get(pid);
     if (chk.bad.length) {
       const wrong = chk.bad.filter((b) => b.wrongItem);
-      await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${chk.bad.map((b) => `- ${b.why}`).join('\n')}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload());
+      await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${chk.bad.map((b) => `- ${b.why}`).join('\n')}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
     }
     const { added, skipped } = list.length ? codes.add(pid, owner, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
     await vet.afterAdd(interaction.client, g, added);
@@ -572,7 +574,7 @@ async function removeSupplier(client, g, uid, byId) {
   if (ch?.permissionOverwrites) await ch.permissionOverwrites.delete(uid).catch(() => {});
   const role = guild.get('supplierRole');
   if (role && g) await g.members.fetch(uid).then((m) => m.roles.remove(role)).catch(() => {});
-  await guild.log(client, new Card().text(`🚫 <@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)} left as is.`).payload()).catch(() => {});
+  await guild.log(client, new Card().text(`🚫 <@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)} left as is.`).payload(), 'suppliers').catch(() => {});
   if (pulled) require('./shop').refreshShop(client);
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }

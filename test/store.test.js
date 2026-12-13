@@ -13,6 +13,7 @@ process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
 delete process.env.STORE_ORIGIN;
 
 const dbm = require('../src/db');
+const { withFee } = require('../src/fees'); // buyer service fee on top of the code prices
 const { products, orders, codes, db } = dbm;
 const store = require('../src/store/server');
 
@@ -63,15 +64,15 @@ test('website shows the same lowest price and stock as the Discord shop', async 
   const res = await fetch(`${base}/api/catalog`).then((r) => r.json());
   const p = res.products.find((x) => x.id === pid);
   const discord = products.stock().find((x) => x.id === pid);
-  assert.equal(p.minPrice, discord.min_price);
-  assert.equal(p.minPrice, 300);
+  assert.equal(p.minPrice, withFee(discord.min_price), 'shown with the service fee included');
+  assert.equal(p.minPrice, withFee(300));
   assert.equal(p.stock, discord.stock);
   assert.deepEqual(p.prices, products.cheapest(pid, 25).map((c) => c.price_cents));
 });
 
 test('last code: a website order blocks a Discord order', async () => {
   const pid = shelf([250]);
-  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 250 }, asVisitor());
+  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(250) }, asVisitor());
   assert.equal(r.status, 201);
   assert.equal(orders.reserve('discord-user-1', pid, 1, 'ltc', 30), null, 'Discord must not get the code the website holds');
   const cat = await fetch(`${base}/api/catalog`).then((x) => x.json());
@@ -81,7 +82,7 @@ test('last code: a website order blocks a Discord order', async () => {
 test('last code: a Discord order blocks a website order', async () => {
   const pid = shelf([250]);
   assert.ok(orders.reserve('discord-user-2', pid, 1, 'ltc', 30));
-  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 250 }, asVisitor());
+  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(250) }, asVisitor());
   assert.equal(r.status, 409);
   assert.equal((await r.json()).error, 'out_of_stock');
 });
@@ -124,17 +125,17 @@ test('the database refuses to hand a held or sold code to another order', () => 
 
 test('price went up between page load and checkout: nothing is reserved', async () => {
   const pid = shelf([200, 200]);
-  const r = await post('/api/checkout', { productId: pid, quantity: 2, coin: 'ltc', expectedTotalCents: 300 }, asVisitor());
+  const r = await post('/api/checkout', { productId: pid, quantity: 2, coin: 'ltc', expectedTotalCents: withFee(300) }, asVisitor());
   assert.equal(r.status, 409);
   const body = await r.json();
   assert.equal(body.error, 'price_changed');
-  assert.equal(body.totalCents, 400);
+  assert.equal(body.totalCents, withFee(400));
   assert.equal(products.cheapest(pid, 5).length, 2, 'codes still on the shelf');
 });
 
 test('private order page: payment screen, codes only after delivery, only with the token', async () => {
   const pid = shelf([150, 150]);
-  const r = await post('/api/checkout', { productId: pid, quantity: 2, coin: 'ltc', expectedTotalCents: 300 }, asVisitor());
+  const r = await post('/api/checkout', { productId: pid, quantity: 2, coin: 'ltc', expectedTotalCents: withFee(300) }, asVisitor());
   const { token, ref } = await r.json();
   await settle();
   const row = orders.get(ref);
@@ -168,7 +169,7 @@ test('private order page: payment screen, codes only after delivery, only with t
 test('buyer can cancel before paying and the codes go straight back', async () => {
   const pid = shelf([120]);
   const h = asVisitor();
-  const { token } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 120 }, h).then((x) => x.json());
+  const { token } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(120) }, h).then((x) => x.json());
   await settle();
   assert.equal(products.cheapest(pid, 1).length, 0);
   const c = await post('/api/order/cancel', {}, { ...h, 'x-order-token': token });
@@ -180,7 +181,7 @@ test('buyer can cancel before paying and the codes go straight back', async () =
 test('failed code check cancels the website order and frees the shelf', async () => {
   const pid = shelf([130]);
   screenResult.ok = false;
-  const { token } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 130 }, asVisitor()).then((x) => x.json());
+  const { token } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(130) }, asVisitor()).then((x) => x.json());
   await settle();
   screenResult.ok = true;
   const v = await getOrder(token).then((x) => x.json());
@@ -192,14 +193,14 @@ test('one visitor cannot hold the whole shelf', async () => {
   const pid = shelf([100, 100, 100, 100, 100]);
   const h = asVisitor();
   const codesSeen = [];
-  for (let i = 0; i < 3; i++) codesSeen.push((await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 100 }, h)).status);
+  for (let i = 0; i < 3; i++) codesSeen.push((await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(100) }, h)).status);
   assert.deepEqual(codesSeen, [201, 201, 429]);
   assert.equal(products.cheapest(pid, 5).length, 3);
 });
 
 test('cross-site POSTs are refused', async () => {
   const pid = shelf([100]);
-  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 100 }, { ...asVisitor(), origin: 'https://evil.example' });
+  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(100) }, { ...asVisitor(), origin: 'https://evil.example' });
   assert.equal(r.status, 403);
   const form = await fetch(`${base}/api/checkout`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'productId=1' });
   assert.equal(form.status, 403);
@@ -207,7 +208,7 @@ test('cross-site POSTs are refused', async () => {
 
 test('bad input is rejected', async () => {
   const pid = shelf([100]);
-  for (const body of [{ productId: pid, quantity: 0, coin: 'ltc', expectedTotalCents: 100 }, { productId: pid, quantity: 1, coin: 'doge', expectedTotalCents: 100 }, { productId: pid, quantity: 999, coin: 'ltc', expectedTotalCents: 100 }]) {
+  for (const body of [{ productId: pid, quantity: 0, coin: 'ltc', expectedTotalCents: withFee(100) }, { productId: pid, quantity: 1, coin: 'doge', expectedTotalCents: withFee(100) }, { productId: pid, quantity: 999, coin: 'ltc', expectedTotalCents: withFee(100) }]) {
     assert.equal((await post('/api/checkout', body, asVisitor())).status, 400);
   }
 });
@@ -233,7 +234,7 @@ test('website orders are not swept up as half-opened Discord orders', () => {
 
 test('terms must be accepted', async () => {
   const pid = shelf([100]);
-  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 100, acceptTerms: false }, asVisitor());
+  const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(100), acceptTerms: false }, asVisitor());
   assert.equal(r.status, 400);
   assert.equal((await r.json()).error, 'terms');
 });
@@ -254,9 +255,9 @@ test('email delivery: needs a valid email, and sends the codes once after delive
   try {
     const pid = shelf([200]);
     const h = asVisitor();
-    const bad = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 200, email: 'nope' }, h);
+    const bad = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(200), email: 'nope' }, h);
     assert.equal(bad.status, 400);
-    const { token, ref } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: 200, email: 'Buyer@Example.com' }, h).then((x) => x.json());
+    const { token, ref } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(200), email: 'Buyer@Example.com' }, h).then((x) => x.json());
     await settle();
     assert.equal(orders.get(ref).web_email, 'buyer@example.com');
     const v = await getOrder(token).then((x) => x.json());

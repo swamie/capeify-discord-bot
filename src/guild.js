@@ -2,7 +2,7 @@
 const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const { setting } = require('./db');
 
-const KEYS = ['vouches', 'tickets', 'supplierTickets', 'staffRole', 'supplierRole', 'staffLog', 'transcripts', 'tagRole'];
+const KEYS = ['vouches', 'tickets', 'supplierTickets', 'staffRole', 'supplierRole', 'staffLog', 'logActions', 'logOrders', 'logSuppliers', 'transcripts', 'tagRole'];
 const get = (k) => setting.get(`guild.${k}`);
 const set = (k, v) => setting.set(`guild.${k}`, v);
 const ready = () => get('tickets') && get('staffRole');
@@ -32,8 +32,14 @@ async function openTicket(guild, name, userIds, parent) {
   });
 }
 
-async function log(client, payload) {
-  const id = get('staffLog');
+// Staff log channels by kind. Anything without a kind, or a kind whose channel isn't set, goes to staffLog.
+//   actions:   needs a staff decision or a hand fix (reviews, payout requests, reports, refunds, stuck orders)
+//   orders:    deliveries, cancels and other order events
+//   suppliers: applications decided, rules agreed, strikes, bans, trust, money freezes
+const LOG_KEYS = { actions: 'logActions', orders: 'logOrders', suppliers: 'logSuppliers' };
+
+async function log(client, payload, kind) {
+  const id = (LOG_KEYS[kind] && get(LOG_KEYS[kind])) || get('staffLog');
   if (!id) return null;
   const ch = await client.channels.fetch(id).catch(() => null);
   return ch ? ch.send(payload).catch(() => null) : null;

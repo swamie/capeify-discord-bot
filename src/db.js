@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('../config.json');
+const { buyerFee } = require('./fees');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'capeify.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -106,7 +107,7 @@ try { db.exec('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0'); } ca
 // Added for fake listing protection.
 for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER', 'ALTER TABLE orders ADD COLUMN pay_seen_at INTEGER',
   // Website store (src/store): where the order came from, a hash of the buyer's private link, a hash of their IP.
-  "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT']) {
+  'ALTER TABLE orders ADD COLUMN fee_cents INTEGER DEFAULT 0', "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT']) {
   try { db.exec(sql); } catch {}
 }
 db.exec(`
@@ -155,9 +156,10 @@ const products = {
       FROM products p LEFT JOIN codes c ON c.product_id = p.id AND c.status = 'available'
       WHERE p.active = 1 GROUP BY p.id ORDER BY p.id`).all(),
   /** The N cheapest available prices (cheapest first, oldest first on ties). */
-  cheapest: (productId, n) =>
-    db.prepare(`SELECT id, price_cents FROM codes WHERE product_id = ? AND status = 'available'
-      ORDER BY price_cents ASC, id ASC LIMIT ?`).all(productId, n),
+  /** The n cheapest codes on sale. buyer: skip codes that buyer listed themselves (a supplier buying). */
+  cheapest: (productId, n, buyer = null) =>
+    db.prepare(`SELECT id, price_cents FROM codes WHERE product_id = ? AND status = 'available' AND supplier_id != ?
+      ORDER BY price_cents ASC, id ASC LIMIT ?`).all(productId, buyer || '', n),
 };
 
 // ---------- codes ----------
@@ -217,13 +219,15 @@ const orders = {
   /** extra: { source, webTokenHash, webIpHash, maxTotalCents } for website orders. maxTotalCents: null if the price went up. */
   reserve(userId, productId, qty, coin, holdMinutes, extra = {}) {
     return tx(() => {
-      const picks = products.cheapest(productId, qty);
+      const picks = products.cheapest(productId, qty, userId);
       if (picks.length < qty) return null;
-      const total = picks.reduce((s, c) => s + c.price_cents, 0);
+      const sub = picks.reduce((s, c) => s + c.price_cents, 0);
+      const fee = buyerFee(sub);
+      const total = sub + fee;
       if (extra.maxTotalCents != null && total > extra.maxTotalCents) return { priceChanged: true, total_cents: total };
       const t = now();
-      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, coin, created_at, expires_at, source, web_token_hash, web_ip_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(userId, productId, qty, total, coin, t, t + holdMinutes * 60000,
+      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, fee_cents, coin, created_at, expires_at, source, web_token_hash, web_ip_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(userId, productId, qty, total, fee, coin, t, t + holdMinutes * 60000,
         extra.source || 'discord', extra.webTokenHash || null, extra.webIpHash || null).lastInsertRowid;
       const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
       for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
@@ -241,7 +245,7 @@ const orders = {
   rereserve(id) {
     return tx(() => {
       const o = orders.get(id);
-      const picks = products.cheapest(o.product_id, o.quantity);
+      const picks = products.cheapest(o.product_id, o.quantity, o.user_id);
       if (picks.length < o.quantity) return false;
       const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
       for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
@@ -257,12 +261,13 @@ const orders = {
     return tx(() => {
       const o = orders.get(id);
       db.prepare(`UPDATE codes SET status = ? WHERE id = ?`).run(status, codeId);
-      const next = products.cheapest(o.product_id, 1)[0];
+      const next = products.cheapest(o.product_id, 1, o.user_id)[0];
       if (!next) return null;
       if (!db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`).run(id, next.id).changes) throw new Error('race');
       if (reprice) {
-        const total = db.prepare(`SELECT COALESCE(SUM(price_cents),0) s FROM codes WHERE order_id = ? AND status = 'reserved'`).get(id).s;
-        db.prepare('UPDATE orders SET total_cents = ? WHERE id = ?').run(total, id);
+        const sub = db.prepare(`SELECT COALESCE(SUM(price_cents),0) s FROM codes WHERE order_id = ? AND status = 'reserved'`).get(id).s;
+        const fee = buyerFee(sub);
+        db.prepare('UPDATE orders SET total_cents = ?, fee_cents = ? WHERE id = ?').run(sub + fee, fee, id);
       }
       return next.id;
     });

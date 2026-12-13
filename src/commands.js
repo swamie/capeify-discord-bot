@@ -43,11 +43,14 @@ const defs = [
       .addChannelOption((o) => o.setName('vouches').setDescription('Where vouch cards go').addChannelTypes(ChannelType.GuildText).setRequired(true))
       .addChannelOption((o) => o.setName('tickets').setDescription('Category for order and deal tickets').addChannelTypes(ChannelType.GuildCategory).setRequired(true))
       .addRoleOption((o) => o.setName('staff_role').setDescription('Staff role').setRequired(true))
-      .addChannelOption((o) => o.setName('staff_log').setDescription('Private staff channel for logs, applications and payouts').addChannelTypes(ChannelType.GuildText).setRequired(true))
+      .addChannelOption((o) => o.setName('staff_log').setDescription('Private staff channel for system logs (and anything below that is not set)').addChannelTypes(ChannelType.GuildText).setRequired(true))
       .addRoleOption((o) => o.setName('supplier_role').setDescription('Role given to approved suppliers'))
       .addChannelOption((o) => o.setName('supplier_tickets').setDescription('Category for supplier application tickets and desks').addChannelTypes(ChannelType.GuildCategory))
       .addChannelOption((o) => o.setName('general').setDescription('General chat (linked from the welcome panel)').addChannelTypes(ChannelType.GuildText))
-      .addChannelOption((o) => o.setName('transcripts').setDescription('Where closed ticket transcripts are posted').addChannelTypes(ChannelType.GuildText)))
+      .addChannelOption((o) => o.setName('transcripts').setDescription('Where closed ticket transcripts are posted').addChannelTypes(ChannelType.GuildText))
+      .addChannelOption((o) => o.setName('staff_actions').setDescription('Logs that need a staff decision: reviews, payouts, reports, stuck orders').addChannelTypes(ChannelType.GuildText))
+      .addChannelOption((o) => o.setName('order_logs').setDescription('Order logs: deliveries and cancels').addChannelTypes(ChannelType.GuildText))
+      .addChannelOption((o) => o.setName('supplier_logs').setDescription('Supplier logs: accepted, declined, strikes, bans, money freezes').addChannelTypes(ChannelType.GuildText)))
     .addSubcommand((s) => s.setName('show').setDescription('Show current setup'))
     .addSubcommand((s) => s.setName('tagrole').setDescription('Role the bot gives to members wearing the server tag')
       .addRoleOption((o) => o.setName('role').setDescription('Leave empty to turn the tag role off')))
@@ -196,6 +199,10 @@ async function run(interaction) {
     if (gen) setting.set('panelch.general', gen.id);
     const tr = interaction.options.getChannel('transcripts');
     if (tr) guild.set('transcripts', tr.id);
+    for (const [opt, key] of [['staff_actions', 'logActions'], ['order_logs', 'logOrders'], ['supplier_logs', 'logSuppliers']]) {
+      const c = interaction.options.getChannel(opt);
+      if (c) guild.set(key, c.id);
+    }
     return interaction.reply(note('Saved. Now post panels with `/panel`.'));
   }
 
@@ -328,7 +335,7 @@ async function run(interaction) {
         const msg = await ch.messages.fetch(o.message_id).catch(() => null);
         if (msg) await msg.edit({ ...asEdit(shop.orderCard(orders.get(o.id), 'order.status_cancelled').payload()), attachments: [] }).catch(() => {});
       }
-      await guild.log(interaction.client, new Card().text(`🚫 <@${interaction.user.id}> cancelled order #${o.id} for <@${o.user_id}>. Its codes are back on sale.`).payload());
+      await guild.log(interaction.client, new Card().text(`🚫 <@${interaction.user.id}> cancelled order #${o.id} for <@${o.user_id}>. Its codes are back on sale.`).payload(), 'orders');
       return interaction.reply(note(`🚫 Cancelled order #${o.id}. Its codes are back on sale and <@${o.user_id}> can open a new one.`));
     }
     if (sub === 'info') {

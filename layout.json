@@ -248,6 +248,33 @@
           "setup": "staffLog"
         },
         {
+          "name": "staff-actions",
+          "aliases": [
+            "staff-action",
+            "needs-action",
+            "approvals",
+            "to-do"
+          ],
+          "setup": "logActions"
+        },
+        {
+          "name": "order-logs",
+          "aliases": [
+            "order-log",
+            "orders-log",
+            "sales-log"
+          ],
+          "setup": "logOrders"
+        },
+        {
+          "name": "supplier-logs",
+          "aliases": [
+            "supplier-log",
+            "suppliers-log"
+          ],
+          "setup": "logSuppliers"
+        },
+        {
           "name": "staff-chat",
           "aliases": [
             "staff-talk",

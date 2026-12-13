@@ -65,7 +65,7 @@ client.once(Events.ClientReady, async (c) => {
     screen: (o) => shop.screenOrder(client, o, true),
     provider: payments.active(),
     refresh: () => shop.refreshShop(client),
-    log: (text) => guild.log(client, new Card().text(text).payload()).catch(() => {}),
+    log: (text) => guild.log(client, new Card().text(text).payload(), 'orders').catch(() => {}),
     nameOf: (id) => { const u = client.users.cache.get(id); return u ? (u.globalName || u.username) : null; },
   });
 
@@ -74,7 +74,7 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
   setInterval(safe(async () => {
     suppliers.releaseMatured();
-    for (const id of trust.promote()) await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload());
+    for (const id of trust.promote()) await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload(), 'suppliers');
   }), 5 * 60 * 1000);
   setInterval(safe(() => panels.endGiveaways(client)), 30 * 1000);
   const tag = require('./features/tag');

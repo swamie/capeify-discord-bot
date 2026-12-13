@@ -3,6 +3,7 @@ const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle,
 const config = require('../../config.json');
 const capes = require('../capes');
 const { Card, button, note, usd, usdExact, ButtonStyle, coinById, t, V2, asEdit } = require('../ui');
+const { withFee, feePercent } = require('../fees');
 const { products, orders, codes, customers, vouches, setting, db, tx, trust } = require('../db');
 const guild = require('../guild');
 const payments = require('../payments');
@@ -20,13 +21,13 @@ function shopPanel() {
   const card = new Card().banner('shop').text(t('shop.title')).text(t('shop.body')).divider().text(t('shop.howitworks')).divider();
   const inStock = stock.filter((p) => p.stock > 0);
   if (inStock.length) {
-    card.text([t('shop.stock_header'), ...inStock.map((p) => t('shop.stock_line', { emoji: p.emoji, name: p.name, price: usd(p.min_price), stock: p.stock }))].join('\n'));
+    card.text([t('shop.stock_header'), ...inStock.map((p) => t('shop.stock_line', { emoji: p.emoji, name: p.name, price: usdExact(withFee(p.min_price)), stock: p.stock }))].join('\n'));
   } else {
     card.text(t('shop.stock_empty'));
   }
   const menu = new StringSelectMenuBuilder().setCustomId('shop:pick').setPlaceholder(t('shop.select_placeholder'));
   if (inStock.length) {
-    menu.addOptions(inStock.slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), description: t('shop.select_option', { price: usd(p.min_price), stock: p.stock }).slice(0, 100), emoji: capes.selectEmoji(p) })));
+    menu.addOptions(inStock.slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), description: t('shop.select_option', { price: usdExact(withFee(p.min_price)), stock: p.stock }).slice(0, 100), emoji: capes.selectEmoji(p) })));
   } else {
     menu.addOptions({ label: 'Sold out', value: 'none' }).setDisabled(true);
   }
@@ -55,21 +56,21 @@ const maxCustom = () => Math.max(SHOP.maxCustomQuantity || 25, SHOP.maxQuantity)
 function chooser(userId, pid) {
   const p = products.get(pid);
   const st = picks.get(userId) || {};
-  const avail = products.cheapest(pid, maxCustom());
+  const avail = products.cheapest(pid, maxCustom(), userId); // a supplier never gets their own codes
   if (!p || !avail.length) return note(t('shop.out_of_stock'));
   if (st.qty > avail.length) st.qty = undefined; // stock dropped below the custom amount
-  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usd(avail[0].price_cents) }));
+  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usdExact(withFee(avail[0].price_cents)), fee: feePercent(), feemin: usdExact(Math.round(SHOP.buyerFeeMinUsd * 100)) }));
   const coinMenu = new StringSelectMenuBuilder().setCustomId(`shop:coin:${pid}`).setPlaceholder(t('shop.coin_placeholder'))
     .addOptions(config.coins.map((c) => ({ label: `${c.label} · ${c.name}`, value: c.id, default: st.coin === c.id })));
-  const totalFor = (n) => avail.slice(0, n).reduce((sum, c) => sum + c.price_cents, 0);
+  const totalFor = (n) => withFee(avail.slice(0, n).reduce((sum, c) => sum + c.price_cents, 0)); // what they pay, fee included
   const preset = Math.min(SHOP.maxQuantity, avail.length);
   const qtyOpts = [];
   for (let i = 1; i <= preset; i++) {
-    qtyOpts.push({ label: t('shop.qty_option', { qty: i, total: usd(totalFor(i)) }).slice(0, 100), value: String(i), default: st.qty === i && !st.custom });
+    qtyOpts.push({ label: t('shop.qty_option', { qty: i, total: usdExact(totalFor(i)) }).slice(0, 100), value: String(i), default: st.qty === i && !st.custom });
   }
   // A typed amount above the presets shows as its own picked option, so "Custom amount" can be picked again to change it.
   if (st.custom && st.qty > preset) {
-    qtyOpts.push({ label: t('shop.qty_custom_chosen', { qty: st.qty, total: usd(totalFor(st.qty)) }).slice(0, 100), value: String(st.qty), default: true });
+    qtyOpts.push({ label: t('shop.qty_custom_chosen', { qty: st.qty, total: usdExact(totalFor(st.qty)) }).slice(0, 100), value: String(st.qty), default: true });
   }
   if (avail.length > preset) {
     qtyOpts.push({ label: t('shop.qty_custom').slice(0, 100), description: t('shop.qty_custom_desc', { max: avail.length }).slice(0, 100), value: 'custom', emoji: '✏️' });
@@ -94,7 +95,7 @@ function orderCard(o, statusKey) {
   const p = products.get(o.product_id);
   const coin = coinById(o.coin);
   const card = new Card().banner('strip-order').text(t('order.title', { id: o.id }))
-    .text(t('order.summary', { qty: o.quantity, product: p?.label, total: usdExact(o.total_cents), coin: coin?.label }));
+    .text(t(o.fee_cents ? 'order.summary_fee' : 'order.summary', { qty: o.quantity, product: p?.label, price: usdExact(o.total_cents - (o.fee_cents || 0)), fee: usdExact(o.fee_cents || 0), pct: feePercent(), total: usdExact(o.total_cents), coin: coin?.label }));
   if (o.status === 'pending') {
     card.divider().text(t('order.pay_header')).text(t('order.pay_body', { amount: o.pay_amount, coin: coin?.label, address: o.pay_address, network: t(`order.network_${coin?.kind || 'utxo'}`, { name: coin?.name }) }));
     if (o.provider === 'wallet' && o.last_status !== 'check_hold') card.image(payments.providers.wallet.qrFile(o.id), 'pay-qr.png').text(t('order.qr_note'));
@@ -150,13 +151,13 @@ async function liveOpenOrder(client, userId) {
     const k = `ticketgone.${open.id}`;
     if (!setting.get(k)) {
       setting.set(k, '1');
-      await guild.log(client, new Card().text(`⚠️ Order #${open.id}'s ticket was deleted but a payment was already seen, so its codes are still held. Use \`/order deliver\` or \`/order cancel\`. Buyer <@${open.user_id}>`).payload());
+      await guild.log(client, new Card().text(`⚠️ Order #${open.id}'s ticket was deleted but a payment was already seen, so its codes are still held. Use \`/order deliver\` or \`/order cancel\`. Buyer <@${open.user_id}>`).payload(), 'actions');
     }
     return null;
   }
   if (ch === 'gone') {
     orders.release(open.id, 'expired');
-    await guild.log(client, new Card().text(`🧹 Order #${open.id}'s ticket was deleted while it was still open, so it was closed and its codes went back on sale.`).payload());
+    await guild.log(client, new Card().text(`🧹 Order #${open.id}'s ticket was deleted while it was still open, so it was closed and its codes went back on sale.`).payload(), 'orders');
     refreshShop(client);
     return null;
   }
@@ -303,7 +304,7 @@ async function screenOrder(client, o, reprice) {
     for (const b of res.bad) {
       const replacement = orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed');
       const why = b.why === 'live' ? (b.detail || 'used or invalid') : 'record no longer valid';
-      await guild.log(client, new Card().text(`🚫 Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.'}`).payload());
+      await guild.log(client, new Card().text(`🚫 Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.'}`).payload(), 'orders');
       if (!replacement) return { ok: false, short: true, unknown: [] };
     }
   }
@@ -324,7 +325,7 @@ async function holdForStaff(client, o, reason) {
       allowedMentions: { roles: role ? [role] : [] },
     }).catch((e) => console.error('hold', e.message));
   }
-  await guild.log(client, new Card().text(`⏸️ Order #${o.id} is paid but on hold: ${reason}. <#${o.channel_id}>`).payload());
+  await guild.log(client, new Card().text(`⏸️ Order #${o.id} is paid but on hold: ${reason}. <#${o.channel_id}>`).payload(), 'actions');
 }
 
 async function deliver(client, orderId, { force = false } = {}) {
@@ -341,7 +342,7 @@ async function deliver(client, orderId, { force = false } = {}) {
   const o = res.order;
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   if (res.short) {
-    await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid but is missing codes. Sort it out by hand.`).payload());
+    await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid but is missing codes. Sort it out by hand.`).payload(), 'actions');
     return;
   }
   const p = products.get(o.product_id);
@@ -352,7 +353,7 @@ async function deliver(client, orderId, { force = false } = {}) {
       console.error(`order #${o.id} email:`, e.message);
       return false;
     });
-    await guild.log(client, new Card().text(`✅ Delivered website order #${o.id} · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes on the buyer's private order page${mailed ? ' and emailed' : ''}`).payload());
+    await guild.log(client, new Card().text(`✅ Delivered website order #${o.id} · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes on the buyer's private order page${mailed ? ' and emailed' : ''}`).payload(), 'orders');
     refreshShop(client);
     return;
   }
@@ -366,7 +367,7 @@ async function deliver(client, orderId, { force = false } = {}) {
   await dmSupplierShares(client, res.shares, p);
 
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
-  await guild.log(client, new Card().text(`✅ Delivered order #${o.id} to <@${o.user_id}> · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload());
+  await guild.log(client, new Card().text(`✅ Delivered order #${o.id} to <@${o.user_id}> · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload(), 'orders');
   refreshShop(client);
 }
 
@@ -390,7 +391,7 @@ async function paymentSeenNote(client, o, status) {
   const text = t(status === 'partial' ? 'order.payment_partial_msg' : 'order.payment_seen_msg', { user: `<@${o.user_id}>`, id: o.id, coin: coin?.label || o.coin });
   await ch.send({ ...new Card().text(text).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('payment note', e.message));
   if (status === 'partial') {
-    await guild.log(client, new Card().text(`⚠️ Order #${o.id} is only part paid. The timer is stopped and its codes are held until it's sorted: the buyer can send the rest, or use \`/order deliver\` or \`/order cancel\`. <#${o.channel_id}>`).payload());
+    await guild.log(client, new Card().text(`⚠️ Order #${o.id} is only part paid. The timer is stopped and its codes are held until it's sorted: the buyer can send the rest, or use \`/order deliver\` or \`/order cancel\`. <#${o.channel_id}>`).payload(), 'actions');
   }
 }
 
@@ -420,7 +421,7 @@ async function pollPayments(client) {
             const k = `latepay.${o.id}`;
             if (!setting.get(k)) {
               setting.set(k, '1');
-              await guild.log(client, new Card().text(`⚠️ Order #${o.id} got a payment after it expired and there's no stock to hold for it. Refund or deliver by hand when it confirms. <#${o.channel_id}>`).payload());
+              await guild.log(client, new Card().text(`⚠️ Order #${o.id} got a payment after it expired and there's no stock to hold for it. Refund or deliver by hand when it confirms. <#${o.channel_id}>`).payload(), 'actions');
             }
             continue;
           }
@@ -432,7 +433,7 @@ async function pollPayments(client) {
       if (status === 'paid') {
         if (o.status === 'expired' && !orders.rereserve(o.id)) {
           orders.update(o.id, { status: 'paid_no_stock' });
-          await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid after it expired and there's no stock left. Refund or deliver by hand. <#${o.channel_id}>`).payload());
+          await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid after it expired and there's no stock left. Refund or deliver by hand. <#${o.channel_id}>`).payload(), 'actions');
           continue;
         }
         if (o.status === 'expired') orders.update(o.id, { status: 'pending' });
@@ -549,7 +550,7 @@ async function handle(interaction) {
     picks.set(uid, st);
     if (id.startsWith('shop:coin:')) st.coin = interaction.values[0];
     else if (interaction.values[0] === 'custom') {
-      const max = products.cheapest(pid, maxCustom()).length;
+      const max = products.cheapest(pid, maxCustom(), uid).length;
       if (!max) return interaction.update(asEdit(note(t('shop.out_of_stock'))));
       return interaction.showModal(qtyModal(pid, max));
     } else {
@@ -560,7 +561,7 @@ async function handle(interaction) {
   }
   if (id.startsWith('shop:qtymodal:')) {
     const pid = Number(id.split(':')[2]);
-    const max = products.cheapest(pid, maxCustom()).length;
+    const max = products.cheapest(pid, maxCustom(), uid).length;
     const raw = interaction.fields.getTextInputValue('qty').trim();
     const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
     if (!max) return interaction.reply(note(t('shop.out_of_stock')));
@@ -630,7 +631,7 @@ async function handle(interaction) {
       // Deal may have gone wrong: freeze the supplier's money on this order until staff look at it.
       const frozeLine = await funds.holdOrder(interaction.client, o.id, 'bot', '', { quiet: true });
       await interaction.channel.send(ping);
-      return guild.log(interaction.client, new Card().text(`🆘 <@${o.user_id}> hit Get staff on delivered order #${o.id} <#${o.channel_id}>.\n${frozeLine}`).row(funds.releaseButton(o.id), funds.freezeButton(o.id)).payload());
+      return guild.log(interaction.client, new Card().text(`🆘 <@${o.user_id}> hit Get staff on delivered order #${o.id} <#${o.channel_id}>.\n${frozeLine}`).row(funds.releaseButton(o.id), funds.freezeButton(o.id)).payload(), 'actions');
     }
     if (action === 'vouch') {
       if (!owner) return interaction.reply(note(t('order.not_yours')));

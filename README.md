@@ -116,7 +116,7 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 | `/product add`, `/product remove`, `/product hide`, `/product stock` | Staff | Add a cape (or bring a removed one back), remove one (unsold codes go back to suppliers, refused while in an open order), hide, see stock |
 | `/order info`, `/order deliver`, `/order replace`, `/order cancel` | Staff | Order tools. `cancel` takes an order number or a buyer and puts the codes back on sale |
 | `/giveaway start` | Staff | Giveaway with an Enter button |
-| `/funds hold/release` | Staff | Freeze one order's supplier money (deal gone wrong). It won't release after 24h until staff release it |
+| `/funds hold/release` | Staff | Freeze one order's supplier money (deal gone wrong). It won't release after its hold until staff release it |
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |
 | `/funds pause/resume`, `/funds status` | Staff | Pause every payout, see what's held or frozen |
 | `/stealemoji emoji: name:` | Staff | Copy emojis into the server: paste up to 10, or an emoji ID or image link. Animated works. Shows slots left |

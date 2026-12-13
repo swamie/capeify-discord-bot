@@ -52,7 +52,7 @@ async function afterAdd(client, g, added) {
   if (g.status !== 'review') return;
   if (!added) return trust.dropReview(g.reviewId);
   trust.setReviewCount(g.reviewId, added);
-  await guild.log(client, reviewCard(trust.review(g.reviewId), added));
+  await guild.log(client, reviewCard(trust.review(g.reviewId), added), 'actions');
 }
 
 /**
@@ -65,7 +65,7 @@ async function holdUnchecked(client, supplierId, productId, priceCents, list, wh
   if (!added) { trust.dropReview(rid); return 0; }
   trust.setReviewCount(rid, added);
   const extra = `⚠️ **Not checked:** ${why}. Fix the checker (\`/tokens status\`), then approve. Approved codes are still checked again when someone orders them and before delivery.`;
-  await guild.log(client, reviewCard(trust.review(rid), added, extra));
+  await guild.log(client, reviewCard(trust.review(rid), added, extra), 'actions');
   return added;
 }
 
@@ -77,12 +77,12 @@ async function giveStrike(interaction, supplierId, why) {
     const role = guild.get('supplierRole');
     if (role) await interaction.guild?.members.fetch(supplierId).then((m) => m.roles.remove(role)).catch(() => {});
     if (user) await user.send(asEdit(note(t('supply.banned_dm')))).catch(() => {});
-    await guild.log(interaction.client, new Card().text(`⛔ <@${supplierId}> hit ${r.strikes} strikes and is banned as a supplier. ${r.pulled} codes pulled from sale, their money is frozen. Reason: ${why}`).payload());
+    await guild.log(interaction.client, new Card().text(`⛔ <@${supplierId}> hit ${r.strikes} strikes and is banned as a supplier. ${r.pulled} codes pulled from sale, their money is frozen. Reason: ${why}`).payload(), 'suppliers');
   } else {
     const reviews = trust.requeue(supplierId);
     if (user) await user.send(asEdit(note(t('supply.strike_dm', { strikes: r.strikes, max: TR.strikesToBan || 2, why })))).catch(() => {});
-    await guild.log(interaction.client, new Card().text(`⚠️ Strike ${r.strikes}/${TR.strikesToBan || 2} for <@${supplierId}>: ${why}. Trust removed. Their ${reviews.length ? 'listings are off sale until you review them below' : 'new listings need review'}.`).payload());
-    for (const rid of reviews) await guild.log(interaction.client, reviewCard(trust.review(rid), trust.review(rid).count));
+    await guild.log(interaction.client, new Card().text(`⚠️ Strike ${r.strikes}/${TR.strikesToBan || 2} for <@${supplierId}>: ${why}. Trust removed. Their ${reviews.length ? 'listings are off sale until you review them below' : 'new listings need review'}.`).payload(), 'suppliers');
+    for (const rid of reviews) await guild.log(interaction.client, reviewCard(trust.review(rid), trust.review(rid).count), 'actions');
   }
   return r;
 }
@@ -164,7 +164,7 @@ async function submitReport(interaction, orderId) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const id = trust.addReport({ orderId: o.id, codeN: list.indexOf(code) + 1, codeId, supplierId: code.supplier_id, userId: o.user_id, reason, note: noteTxt });
   funds.holdOrder(o.id); // freeze this order's supplier money while staff look
-  await guild.log(interaction.client, reportCard(trust.report(id)));
+  await guild.log(interaction.client, reportCard(trust.report(id)), 'actions');
   const role = guild.get('staffRole');
   await interaction.channel?.send({ content: t('report.posted', { staff: role ? `<@&${role}>` : '', id }), allowedMentions: { roles: role ? [role] : [] } }).catch(() => {});
   return interaction.editReply(asEdit(note(t('report.thanks'))));
@@ -214,7 +214,7 @@ async function decideReport(interaction, action, id) {
       back = trust.clawBack(code.id);
     }
     await sendToBuyer(interaction.client, o, new Card().text(t('report.refund_buyer', { amount: usd(code.price_cents) })));
-    await guild.log(interaction.client, new Card().text(`💸 Send <@${o.user_id}> a refund of **${usd(code.price_cents)}** for order #${o.id} from the wallet, in the coin they paid with (${o.coin.toUpperCase()}).`).payload());
+    await guild.log(interaction.client, new Card().text(`💸 Send <@${o.user_id}> a refund of **${usd(code.price_cents)}** for order #${o.id} from the wallet, in the coin they paid with (${o.coin.toUpperCase()}).`).payload(), 'actions');
     line = `💸 Refund owed: ${usd(code.price_cents)}${back.cents ? ` (${usd(back.cents)} taken back from the supplier's ${back.from})` : ''}`;
   }
   trust.closeReport(id, action === 'replace' ? 'replaced' : 'refunded');
@@ -252,7 +252,7 @@ async function command(interaction) {
   }
   if (sub === 'trust' || sub === 'untrust') {
     trust.setTrusted(user.id, sub === 'trust');
-    await guild.log(interaction.client, new Card().text(`${sub === 'trust' ? '✅' : '↩️'} <@${user.id}> ${sub === 'trust' ? 'marked trusted' : 'no longer trusted'} by <@${interaction.user.id}>.`).payload());
+    await guild.log(interaction.client, new Card().text(`${sub === 'trust' ? '✅' : '↩️'} <@${user.id}> ${sub === 'trust' ? 'marked trusted' : 'no longer trusted'} by <@${interaction.user.id}>.`).payload(), 'suppliers');
     return interaction.reply(note(sub === 'trust' ? `✅ <@${user.id}> is trusted. Their listings skip review and their money is held ${config.shop.supplierHoldHours}h.` : `↩️ <@${user.id}> is back to new supplier rules.`));
   }
   if (sub === 'strike') {
@@ -263,7 +263,7 @@ async function command(interaction) {
     const pulled = trust.ban(user.id);
     const role = guild.get('supplierRole');
     if (role) await interaction.guild?.members.fetch(user.id).then((m) => m.roles.remove(role)).catch(() => {});
-    await guild.log(interaction.client, new Card().text(`⛔ <@${user.id}> banned as a supplier by <@${interaction.user.id}>. ${pulled} codes pulled, money frozen.`).payload());
+    await guild.log(interaction.client, new Card().text(`⛔ <@${user.id}> banned as a supplier by <@${interaction.user.id}>. ${pulled} codes pulled, money frozen.`).payload(), 'suppliers');
     require('./shop').refreshShop(interaction.client);
     return interaction.reply(note(`⛔ Banned. ${pulled} codes pulled from sale and their money is frozen. Use \`/funds unfreeze\` if you need to pay out what they're owed.`));
   }

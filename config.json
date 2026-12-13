@@ -2,10 +2,12 @@
   "accentColor": "#6A2BFF",
   "shop": {
     "houseCutPercent": 10,
+    "buyerFeePercent": 7.5,
+    "buyerFeeMinUsd": 0.5,
     "reserveMinutes": 30,
     "maxQuantity": 10,
     "maxCustomQuantity": 25,
-    "supplierHoldHours": 24,
+    "supplierHoldHours": 12,
     "minPayoutUsd": 10,
     "minPriceUsd": 0.01,
     "maxPriceUsd": 5000
@@ -229,7 +231,7 @@
   "trust": {
     "reviewNewListings": true,
     "newSupplierMaxListed": 5,
-    "newSupplierHoldHours": 72,
+    "newSupplierHoldHours": 24,
     "trustedAfterSales": 10,
     "strikesToBan": 2,
     "reportWindowHours": 24

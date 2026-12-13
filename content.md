@@ -49,6 +49,7 @@ Pick a cape below, choose how many and pay with crypto. Your code drops in a pri
 
 ## shop.stock_header
 **In stock right now**
+-# Prices include the service fee, what you see is what you pay.
 
 ## shop.stock_line
 {emoji} **{name}** from **{price}** · {stock} left
@@ -71,6 +72,7 @@ That cape just sold out. Try another one or check back soon.
 ## shop.choose_body
 Cheapest code right now is **{price}**. We always sell the cheapest code first.
 Pick a coin and how many you want.
+-# Prices include our {fee}% service fee (at least {feemin} per order).
 
 ## shop.coin_placeholder
 Pick a coin
@@ -127,6 +129,13 @@ Your order is open in {channel}.
 
 ## order.summary
 **{qty}x {product}**
+Total: **{total}**
+Coin: **{coin}**
+
+## order.summary_fee
+**{qty}x {product}**
+Price: **{price}**
+Service fee ({pct}%): **{fee}**
 Total: **{total}**
 Coin: **{coin}**
 
@@ -620,6 +629,12 @@ Decline application
 ## apply.decline_reason_label
 Reason (the applicant sees this)
 
+## apply.accepted_ping
+🎉 {mention} you've been **accepted as a supplier**! Read the rules above and press the button to agree, then your supplier desk opens right here.
+
+## apply.accepted_dm
+🎉 You've been accepted as a Capeify supplier! Head to {channel}, read the rules and press the button to agree. Your supplier desk opens there.
+
 ## apply.declined_dm
 Your supplier application wasn't accepted this time.
 **Reason:** {reason}
@@ -1029,7 +1044,9 @@ Suppliers can list codes at $1 to $5,000 each, and there is no minimum stock, so
 Codes that fail either check are removed, and the listing may be removed with them. Listing a code you know is used or invalid can get you banned and your held funds withheld.
 
 ### 6. Fees and payouts
-**Shop cut.** Capeify keeps 10% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, but the supplier's money stays on hold for 24 hours.
+**Shop cut.** Capeify keeps 10% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, but the supplier's money stays on hold for 24 hours (12 hours for trusted suppliers).
+
+**Service fee.** Buyers pay a 7.5% service fee on top of the cape price, at least $0.50 per order. Prices in the shop already include it, and the order shows the price, the fee and the total before you pay.
 **Payouts.** After the hold, the money is paid out to the wallet address you gave us, once your balance reaches the $10 minimum. Check that address carefully. A payout sent to a wrong address is your loss. Network fees come out of the payout.
 **House stock.** If the code comes from our own stock, no supplier is paid.
 **Release is final.** Once a payout is sent, it can't be reversed.
@@ -1459,6 +1476,9 @@ Capeify | Minecraft Cape Codes
 
 ## web.description
 Minecraft cape codes, sourced directly from events. Pay with crypto, get your code the moment the payment confirms.
+
+## web.summary_fee
+Service fee
 
 ## web.discord_url
 https://discord.gg/capeify

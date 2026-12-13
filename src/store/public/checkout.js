@@ -9,7 +9,10 @@
 
   const product = () => cat && cat.products.find((p) => p.id === current);
   const maxFor = (p) => Math.min(p.prices.length, cat.maxQuantity);
-  const totalFor = (p, n) => p.prices.slice(0, n).reduce((s, c) => s + c, 0);
+  const subFor = (p, n) => p.prices.slice(0, n).reduce((s, c) => s + c, 0);
+  // Same service fee as the server: a percent of the order, at least minCents per order.
+  const feeFor = (sub) => (!sub || !cat.fee ? 0 : Math.max(Math.round((sub * (cat.fee.percent || 0)) / 100), cat.fee.minCents || 0));
+  const totalFor = (p, n) => subFor(p, n) + feeFor(subFor(p, n));
   const qty = () => Math.max(1, parseInt($('qty').value, 10) || 1);
 
   function showErr(msg) {
@@ -84,9 +87,10 @@
     $('qty').max = String(max);
     $('qtyNote').textContent = C.t('hero_in_stock', { stock: p.stock });
     const total = totalFor(p, n);
-    $('sumEach').textContent = C.money(p.minPrice);
+    $('sumEach').textContent = C.money(p.prices[0] || 0);
     $('sumQty').textContent = n > 1 ? 'x ' + n : C.t('summary_each');
-    $('sumSub').textContent = C.money(total);
+    $('sumSub').textContent = C.money(subFor(p, n));
+    $('sumFee').textContent = C.money(feeFor(subFor(p, n)));
     $('sumTotal').textContent = C.money(total);
     $('eachNote').classList.toggle('hidden', p.prices.slice(0, n).every((c) => c === p.prices[0]));
     $('payBtn').disabled = busy;

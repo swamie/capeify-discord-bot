@@ -18,6 +18,7 @@ const QRCode = require('qrcode');
 const config = require('../../config.json');
 const content = require('../content');
 const { products, orders, codes, db, crypt } = require('../db');
+const { withFee } = require('../fees');
 const email = require('./email');
 
 const S = { port: 8080, host: '127.0.0.1', maxOpenPerIp: 2, maxOpenOrders: 60, checkoutPerTenMinutes: 6, ...(config.store || {}) };
@@ -130,6 +131,7 @@ function reviews(nameOf) {
   return live.length >= 3 ? live : (S.reviews || []).slice(0, 3);
 }
 
+const feePublic = () => ({ percent: Number(config.shop.buyerFeePercent) || 0, minCents: Math.round((Number(config.shop.buyerFeeMinUsd) || 0) * 100) });
 const coinsPublic = () => config.coins.map((c) => ({ id: c.id, label: c.label, name: c.name, color: c.color }));
 
 /** Same shelf, same rule as the Discord panel: cheapest code first. prices[i] is the price of the (i+1)th cheapest code. */
@@ -138,7 +140,7 @@ function catalog() {
     id: p.id,
     name: p.name,
     stock: p.stock,
-    minPrice: p.min_price,
+    minPrice: p.min_price == null ? p.min_price : withFee(p.min_price), // one code, service fee included
     prices: p.stock ? products.cheapest(p.id, maxQty()).map((c) => c.price_cents) : [],
     key: capeKey(p) || String(p.id),
     texture: textureFor(p),
@@ -312,7 +314,7 @@ function createStore(hooks) {
       }
       if (p === '/api/catalog') {
         return json(res, 200, {
-          products: catalog(), coins: coinsPublic(), maxQuantity: maxQty(), reserveMinutes: SHOP.reserveMinutes,
+          products: catalog(), coins: coinsPublic(), fee: feePublic(), maxQuantity: maxQty(), reserveMinutes: SHOP.reserveMinutes,
           emailDelivery: email.enabled(), reviews: reviews(nameOf),
           creators: (S.creators || []).map((c) => ({ ...c, image: c.image && fs.existsSync(path.join(PUBLIC, 'creators', path.basename(c.image))) ? `/creators/${path.basename(c.image)}` : null })),
         });
