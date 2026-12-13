@@ -24,7 +24,7 @@ More accounts = more lookup speed. Proxies don't help.
 ## Setup (once)
 
 1. Update and install: `cd /opt/capeify-discord-bot && sudo git pull && sudo bash scripts/setup-ubuntu.sh`
-2. Add each account: `sudo bash scripts/ms-accounts.sh add` (name, email, password, 2FA secret. The password and secret are hidden while you type)
+2. Add each account: `sudo bash scripts/ms-accounts.sh add` (name, email, password, 2FA secret. Everything shows while you type, so run `clear` afterwards if someone could see your screen)
 3. Get its first token: `sudo bash scripts/ms-accounts.sh renew <name>`
 4. Check: `sudo bash scripts/ms-accounts.sh list`, and `/tokens status` in Discord
 

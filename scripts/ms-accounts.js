@@ -1,6 +1,6 @@
 // Admin tool for the Microsoft checker accounts. Run it on the server through scripts/ms-accounts.sh,
-// never in Discord. Passwords and 2FA secrets are typed here with nothing echoed, saved encrypted
-// in data/ms-accounts.enc, and never printed again.
+// never in Discord. Passwords and 2FA secrets are typed here (shown on screen so you can check them),
+// saved encrypted in data/ms-accounts.enc, and never printed again.
 //
 //   list               names, state and token age
 //   add                asks for a name, email, password and 2FA secret
@@ -15,15 +15,11 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true
 const store = require('../src/checkers/accounts');
 const totp = require('../src/checkers/totp');
 
-function ask(question, { hidden = false } = {}) {
+function ask(question) {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    if (hidden) {
-      rl._writeToOutput = (s) => { if (s.includes(question)) rl.output.write(s); };
-    }
     rl.question(question, (a) => {
       rl.close();
-      if (hidden) process.stdout.write('\n');
       resolve(a.trim());
     });
   });
@@ -47,7 +43,7 @@ function list() {
 
 async function askSecret(keep) {
   for (;;) {
-    const s = await ask(keep ? '2FA secret (Enter keeps the old one, hidden): ' : '2FA secret, the long key from authenticator setup (hidden): ', { hidden: true });
+    const s = await ask(keep ? '2FA secret (Enter keeps the old one): ' : '2FA secret, the long key from authenticator setup: ');
     if (!s && keep) return null;
     if (totp.isSecret(s)) return totp.clean(s);
     console.log("That doesn't look like a 2FA secret. It's the long letters and numbers key (base32), not a 6 digit code.");
@@ -66,7 +62,7 @@ async function add() {
   const email = await ask('Microsoft email: ');
   if (!/^\S+@\S+\.\S+$/.test(email)) { console.log('That is not an email. Nothing saved.'); return 1; }
   if (have.some((a) => store.normal(a.email) === store.normal(email))) { console.log('That email is already saved under another name. Nothing saved.'); return 1; }
-  const password = await ask('Password (hidden): ', { hidden: true });
+  const password = await ask('Password: ');
   if (!password) { console.log('No password. Nothing saved.'); return 1; }
   const totpSecret = await askSecret(false);
   store.update((l) => { l.push({ name, email, password, totpSecret, token: '', tokenAt: 0, state: store.STATES.ok, note: '', fails: 0, restUntil: 0, addedAt: Date.now() }); });
@@ -78,7 +74,7 @@ async function update(name) {
   const acc = store.find(store.load(), name);
   if (!acc) { console.log(`No account called ${name}.`); return 1; }
   const email = await ask('New email (Enter keeps the old one): ');
-  const password = await ask('New password (Enter keeps the old one, hidden): ', { hidden: true });
+  const password = await ask('New password (Enter keeps the old one): ');
   const totpSecret = await askSecret(true);
   store.update((l) => {
     const a = store.find(l, name);
