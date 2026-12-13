@@ -325,8 +325,9 @@ function plan(guild) {
       }
     }
   }
-  const ticketsCat = entries.find((e) => e.kind === 'cat' && e.def.setup === 'tickets')?.match?.id || guildCfg.get('tickets');
-  const extra = pool.filter((c) => !used.has(c.id) && c.type !== ChannelType.GuildCategory && !archives.has(c.parentId) && !(ticketsCat && c.parentId === ticketsCat));
+  // Ticket categories fill up with ticket channels: those are never "not in layout".
+  const ticketCats = new Set(['tickets', 'supplierTickets'].flatMap((k) => [entries.find((e) => e.kind === 'cat' && e.def.setup === k)?.match?.id, guildCfg.get(k)]).filter(Boolean));
+  const extra = pool.filter((c) => !used.has(c.id) && c.type !== ChannelType.GuildCategory && !archives.has(c.parentId) && !ticketCats.has(c.parentId));
   return { entries, extra };
 }
 

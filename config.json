@@ -24,7 +24,13 @@
       "itemPath": "",
       "catalogLookup": true,
       "productIds": {},
-      "healthCheckHours": 3
+      "healthCheckHours": 3,
+      "renew": {
+        "tokenMaxAgeHours": 22,
+        "alertAfterHours": 13,
+        "tooManyTriesWaitHours": 12,
+        "failsBeforeAttention": 4
+      }
     }
   },
   "payments": {

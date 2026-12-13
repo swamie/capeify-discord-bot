@@ -25,11 +25,15 @@ function statusCard(rows, { tested = true, top = '' } = {}) {
   ].filter(Boolean).join('\n');
   const list = rows.length
     ? rows.map((r) => `${ICON[r.health] || '❔'} #${r.n} \`${r.masked}\` ${r.health}${r.http ? ` (${r.http})` : ''}${tested ? '' : ` · checked ${ago(r.checkedAt)}`}`).join('\n')
-    : 'Add some with `/tokens add`.';
+    : 'None yet. Add checker accounts on the server (MS-TOKENS.md), or tokens by hand with `/tokens add`.';
+  const accs = ms.accountSummary();
+  const accList = accs.length
+    ? accs.map((a) => `${a.state === 'ok' ? (a.fresh ? '🟢' : '🟡') : '🔴'} **${a.name}** ${a.state}, token ${a.hasToken ? ago(a.tokenAt) : 'none'}${a.state !== 'ok' && a.note ? `\n-# ${a.note}` : ''}`).join('\n')
+    : '-# No checker accounts yet. Add them on the server: `sudo bash scripts/ms-accounts.sh add`';
   const tip = rows.some((r) => r.health === 'expired')
     ? '-# Swap the expired ones: `/tokens add` with fresh tokens, then `/tokens remove which:expired`.'
-    : '-# Tokens usually last about a day. The bot tests them every few hours and posts in the staff log when one dies.';
-  return new Card().text('### 🔑 Code checker tokens').text(head).divider().text(list).text(tip)
+    : '-# Account tokens renew on the server every 6 hours. Tokens added by hand last about a day. The staff log gets a post when one stops working.';
+  return new Card().text('### 🔑 Code checker tokens').text(head).divider().text(list).divider().text(`**Checker accounts** (renewed every 6 hours)\n${accList}`).text(tip)
     .row(button('tokens:test', 'Test all now', ButtonStyle.Secondary, '🔄'), button('tokens:add', 'Add tokens', ButtonStyle.Primary, '➕'))
     .payload({ ephemeral: true });
 }
@@ -133,7 +137,12 @@ function wireAlerts(client, log) {
 /** Tests every token every few hours so dead ones are caught before a buyer is waiting. */
 function startHealthChecks() {
   const hours = config.codeCheck?.microsoft?.healthCheckHours ?? 3;
-  if (!codecheck.useMicrosoft() || !hours) return;
+  if (!codecheck.useMicrosoft()) return;
+  // Checker accounts: alert once when one breaks, or when none has a fresh token.
+  const alerts = () => { try { ms.accountAlerts(); } catch (e) { console.warn(`Code checker: ${e.message}`); } };
+  setTimeout(alerts, 30000);
+  setInterval(alerts, 5 * 60000);
+  if (!hours) return;
   setTimeout(() => ms.testAll().catch(() => {}), 60000);
   setInterval(() => ms.testAll().catch(() => {}), hours * 3600000);
 }

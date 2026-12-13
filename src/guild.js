@@ -2,7 +2,7 @@
 const { ChannelType, PermissionFlagsBits } = require('discord.js');
 const { setting } = require('./db');
 
-const KEYS = ['vouches', 'tickets', 'staffRole', 'supplierRole', 'staffLog', 'transcripts', 'tagRole'];
+const KEYS = ['vouches', 'tickets', 'supplierTickets', 'staffRole', 'supplierRole', 'staffLog', 'transcripts', 'tagRole'];
 const get = (k) => setting.get(`guild.${k}`);
 const set = (k, v) => setting.set(`guild.${k}`, v);
 const ready = () => get('tickets') && get('staffRole');
@@ -15,7 +15,8 @@ function isStaff(member) {
 }
 
 /** Creates a private text channel only the given users and staff can see. */
-async function openTicket(guild, name, userIds) {
+/** parent: category id, defaults to the tickets category. */
+async function openTicket(guild, name, userIds, parent) {
   const staff = get('staffRole');
   const overwrites = [
     { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
@@ -26,7 +27,7 @@ async function openTicket(guild, name, userIds) {
   return guild.channels.create({
     name: name.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 90),
     type: ChannelType.GuildText,
-    parent: get('tickets') || undefined,
+    parent: parent || get('tickets') || undefined,
     permissionOverwrites: overwrites,
   });
 }
