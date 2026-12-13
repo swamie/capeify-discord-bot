@@ -35,12 +35,14 @@ case "$cmd" in
     exec 9>"$LOCK"; chown "$APP_USER" "$LOCK"
     flock -n 9 || { echo "A renewal is running right now. Try again in a few minutes."; exit 1; }
     DISP=":99"
-    as_app Xvfb "$DISP" -screen 0 1440x900x24 -nolisten tcp >/dev/null 2>&1 &
-    XPID=$!
+    # 9>&- so the screen and VNC don't hold the renewal lock. They're stopped by name on exit,
+    # because sudo ignores a kill sent from this script's own process group.
+    stop_screen() { pkill -u "$APP_USER" -f "x11vnc -display $DISP" 2>/dev/null; pkill -u "$APP_USER" -f "Xvfb $DISP" 2>/dev/null; }
+    stop_screen
+    as_app Xvfb "$DISP" -screen 0 1440x900x24 -nolisten tcp >/dev/null 2>&1 9>&- &
     sleep 1
-    as_app x11vnc -display "$DISP" -localhost -rfbport 5900 -nopw -forever -quiet >/dev/null 2>&1 &
-    VPID=$!
-    trap 'kill $VPID $XPID 2>/dev/null' EXIT
+    as_app x11vnc -display "$DISP" -localhost -rfbport 5900 -nopw -forever -quiet >/dev/null 2>&1 9>&- &
+    trap stop_screen EXIT
     sleep 1
     echo
     echo "Chrome is starting on a virtual screen. To see it:"
