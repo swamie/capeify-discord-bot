@@ -107,7 +107,7 @@ try { db.exec('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0'); } ca
 // Added for fake listing protection.
 for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER', 'ALTER TABLE orders ADD COLUMN pay_seen_at INTEGER',
   // Website store (src/store): where the order came from, a hash of the buyer's private link, a hash of their IP.
-  'ALTER TABLE orders ADD COLUMN fee_cents INTEGER DEFAULT 0', "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT']) {
+  'ALTER TABLE orders ADD COLUMN fee_cents INTEGER DEFAULT 0', 'ALTER TABLE payouts ADD COLUMN coin_units TEXT', 'ALTER TABLE payouts ADD COLUMN approved_at INTEGER', 'ALTER TABLE payouts ADD COLUMN approved_by TEXT', 'ALTER TABLE payouts ADD COLUMN tx TEXT', 'ALTER TABLE payouts ADD COLUMN msg TEXT', "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT']) {
   try { db.exec(sql); } catch {}
 }
 db.exec(`
@@ -366,11 +366,19 @@ const suppliers = {
       (SELECT MIN(price_cents) FROM codes c WHERE c.product_id = p.id AND c.status = 'available' AND c.supplier_id = ?) my_lowest,
       (SELECT COUNT(*) FROM codes c WHERE c.product_id = p.id AND c.status = 'sold' AND c.sold_at > ?) sold_week
     FROM products p WHERE p.active = 1 ORDER BY p.id`).all(id, id, now() - 7 * 86400000),
-  resolvePayout(pid, paid) {
+  /** Staff approved a payout: lock in the coin amount they'll send. Pressing Approve again re-quotes. */
+  approvePayout(pid, units, by) {
+    return db.prepare(`UPDATE payouts SET status = 'approved', coin_units = ?, approved_at = ?, approved_by = ? WHERE id = ? AND status IN ('requested', 'approved')`)
+      .run(String(units), now(), by, pid).changes > 0;
+  },
+  /** Where the payout's staff card is ("channelId:messageId"), so the watcher can update it. */
+  setPayoutMsg: (pid, loc) => db.prepare('UPDATE payouts SET msg = ? WHERE id = ?').run(loc, pid),
+  approvedPayouts: () => db.prepare(`SELECT * FROM payouts WHERE status = 'approved' ORDER BY id`).all(),
+  resolvePayout(pid, paid, txid = null) {
     return tx(() => {
       const p = suppliers.payout(pid);
-      if (!p || p.status !== 'requested') return null;
-      db.prepare('UPDATE payouts SET status = ? WHERE id = ?').run(paid ? 'paid' : 'rejected', pid);
+      if (!p || !['requested', 'approved'].includes(p.status)) return null;
+      db.prepare('UPDATE payouts SET status = ?, tx = COALESCE(?, tx) WHERE id = ?').run(paid ? 'paid' : 'rejected', txid, pid);
       if (!paid) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(p.amount_cents, p.supplier_id);
       return p;
     });
@@ -400,7 +408,7 @@ const funds = {
     heldCents: db.prepare(`SELECT COALESCE(SUM(amount_cents),0) s FROM ledger WHERE state = 'held'`).get().s,
     frozenOrders: db.prepare(`SELECT order_id, SUM(amount_cents) cents FROM ledger WHERE state = 'frozen' GROUP BY order_id ORDER BY order_id`).all(),
     frozenSuppliers: db.prepare(`SELECT user_id, balance_cents FROM suppliers WHERE frozen = 1`).all(),
-    openPayouts: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) s FROM payouts WHERE status = 'requested'`).get(),
+    openPayouts: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) s FROM payouts WHERE status IN ('requested', 'approved')`).get(),
   }),
 };
 

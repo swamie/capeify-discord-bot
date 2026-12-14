@@ -247,6 +247,8 @@ const wallet = {
     if (config.coins.some((c) => c.kind === 'eth' || c.kind === 'erc20') && !env('ETHERSCAN_API_KEY')) out.push('ETH and tokens need ETHERSCAN_API_KEY');
     return out;
   },
+  /** Shared pieces for supplier payouts (src/payments/payouts.js). */
+  lib: { usdPrice, toUnits, fmt, payUri, getJson, solRpc, etherscan, CHAINS, QR_DIR },
   _test: { deriveAddress, toUnits, taggedUnits, fmt, payUri, setFetch: (f) => { fetchImpl = f; cache.clear(); } },
 };
 

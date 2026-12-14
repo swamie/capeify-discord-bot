@@ -572,6 +572,33 @@ The minimum payout is **{min}** and you have **{available}** ready. Your balance
 ## supply.payout_paid_button
 Mark paid
 
+## supply.payout_approve_button
+Approve & pay
+
+## supply.payout_requote_button
+New quote
+
+## supply.payout_approved
+**Send exactly `{amount} {coin}`** to the address above ({usd} at the price {time})
+Scan the QR code with your wallet app, or copy the address and amount.
+-# Pay link: `{uri}`
+-# Approved by {staff}. The bot is watching {mention}'s wallet and marks this paid by itself once the payment confirms. Prices move, so press **New quote** if you send it much later.
+
+## supply.payout_seen
+🔄 **Payment seen**, waiting for the network to confirm it. This card updates by itself. [View the transaction]({link})
+
+## supply.payout_done
+✅ Paid payout #{id} · {amount} ({coinAmount}) to {mention} · [View the transaction]({link})
+
+## supply.payout_quote_failed
+Couldn't get the {coin} price right now ({error}). Try **Approve & pay** again in a minute.
+
+## supply.payout_check_warn
+⚠️ The bot couldn't look up this wallet on the {coin} network ({error}). Check the address with the supplier before sending. If you send anyway and the bot doesn't spot it, press **Mark paid**.
+
+## supply.payout_paid_dm_tx
+💸 Your payout #{id} for {amount} was sent: **{coinAmount}**. [View the transaction]({link})
+
 ## supply.payout_reject_button
 Reject
 

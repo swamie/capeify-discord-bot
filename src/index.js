@@ -72,6 +72,8 @@ client.once(Events.ClientReady, async (c) => {
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
+  // Approved supplier payouts: spot the staff payment on its chain and mark the payout paid.
+  setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
   setInterval(safe(async () => {
     suppliers.releaseMatured();
     for (const id of trust.promote()) await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload(), 'suppliers');

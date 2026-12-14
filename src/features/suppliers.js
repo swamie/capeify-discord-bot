@@ -8,6 +8,7 @@ const guild = require('../guild');
 const { refreshShop } = require('./shop');
 const vet = require('./trust');
 const codecheck = require('../codecheck');
+const payouts = require('../payments/payouts');
 
 const SHOP = config.shop;
 const TR = config.trust || {};
@@ -125,8 +126,8 @@ async function payout(client, uid, coin, address) {
   const amount = s.balance_cents;
   const pid = suppliers.requestPayout(uid, amount, coin.id, address);
   if (!pid) return t('common.error');
-  await guild.log(client, new Card().text(t('supply.payout_staff', { id: pid, mention: `<@${uid}>`, amount: usd(amount), coin: coin.label, address }))
-    .row(button(`sup:paid:${pid}`, t('supply.payout_paid_button'), ButtonStyle.Success), button(`sup:reject:${pid}`, t('supply.payout_reject_button'), ButtonStyle.Danger)).payload(), 'actions');
+  const msg = await guild.log(client, payoutCard(suppliers.payout(pid)).payload(), 'actions');
+  if (msg) suppliers.setPayoutMsg(pid, `${msg.channelId}:${msg.id}`);
   refreshPanel(client, uid);
   return t('supply.payout_sent', { amount: usd(amount), coin: coin.label });
 }
@@ -290,6 +291,72 @@ function capeSelect(uid, id = 'cape') {
 const coinSelect = (list, id = 'coin') => new StringSelectMenuBuilder().setCustomId(id).setRequired(true)
   .addOptions(list.slice(0, 25).map((c) => ({ label: `${c.label} (${c.name})`, value: c.id })));
 const selectLabel = (key, menu) => new LabelBuilder().setLabel(t(key).slice(0, 45)).setStringSelectMenuComponent(menu);
+
+/**
+ * The payout request card in staff actions. Requested: Approve & pay / Mark paid / Reject.
+ * Approved: the locked coin amount, pay link and QR, and the bot is watching the supplier's wallet.
+ * Seen: a matching payment is on its way, only Mark paid is left (in case the chain API stalls).
+ */
+function payoutCard(p, { warn = '', seen = null } = {}) {
+  const coin = coinById(p.coin);
+  const c = new Card().text(t('supply.payout_staff', { id: p.id, mention: `<@${p.supplier_id}>`, amount: usd(p.amount_cents), coin: coin?.label || p.coin, address: p.address }));
+  const approved = p.status === 'approved' && coin && p.coin_units;
+  if (approved && seen) c.text(t('supply.payout_seen', { link: payouts.txLink(coin, seen) }));
+  else if (approved) {
+    c.text(t('supply.payout_approved', {
+      amount: payouts.amountOf(p, coin), coin: coin.label, usd: usd(p.amount_cents), time: `<t:${Math.floor(p.approved_at / 1000)}:R>`,
+      uri: payouts.uriOf(p, coin), staff: `<@${p.approved_by}>`, mention: `<@${p.supplier_id}>`,
+    }));
+    c.image(payouts.qrFile(p.id), 'payout-qr.png');
+  }
+  if (warn) c.text(warn);
+  const row = [];
+  if (!seen) row.push(button(`sup:payok:${p.id}`, t(approved ? 'supply.payout_requote_button' : 'supply.payout_approve_button'), approved ? ButtonStyle.Secondary : ButtonStyle.Success));
+  row.push(button(`sup:paid:${p.id}`, t('supply.payout_paid_button'), seen ? ButtonStyle.Success : ButtonStyle.Secondary));
+  if (!seen) row.push(button(`sup:reject:${p.id}`, t('supply.payout_reject_button'), ButtonStyle.Danger));
+  return c.row(...row);
+}
+
+async function editPayoutCard(client, p, card) {
+  const [ch, msg] = (p.msg || '').split(':');
+  if (!ch || !msg) return;
+  const c = await client.channels.fetch(ch).catch(() => null);
+  const m = c && (await c.messages.fetch(msg).catch(() => null));
+  if (m) await m.edit({ ...asEdit(card.payload()), attachments: [] }).catch((e) => console.warn(`payout #${p.id} card: ${e.message}`));
+}
+
+async function finishPayout(client, p, coin, txid) {
+  const done = suppliers.resolvePayout(p.id, true, txid);
+  if (!done) return;
+  const vars = { id: p.id, amount: usd(p.amount_cents), coinAmount: `${payouts.amountOf(p, coin)} ${coin.label}`, mention: `<@${p.supplier_id}>`, link: payouts.txLink(coin, txid) };
+  await editPayoutCard(client, p, new Card().text(t('supply.payout_done', vars)));
+  const u = await client.users.fetch(p.supplier_id).catch(() => null);
+  if (u) await u.send(asEdit(note(t('supply.payout_paid_dm_tx', vars)))).catch(() => {});
+}
+
+// Payouts whose "payment seen" card is already up, so it is only edited once.
+const payoutSeen = new Set();
+let watchingPayouts = false;
+/** Runs every minute: looks for each approved payout's payment on its chain and marks it paid once it confirms. */
+async function watchPayouts(client) {
+  if (watchingPayouts) return;
+  watchingPayouts = true;
+  try {
+    for (const p of suppliers.approvedPayouts()) {
+      const coin = coinById(p.coin);
+      if (!coin || !p.coin_units) continue;
+      let r;
+      try { r = await payouts.check(p, coin); } catch (e) { console.warn(`payout #${p.id} check: ${e.message}`); continue; }
+      if (r.state === 'paid') await finishPayout(client, p, coin, r.tx);
+      else if (r.state === 'confirming' && !payoutSeen.has(p.id)) {
+        payoutSeen.add(p.id);
+        await editPayoutCard(client, p, payoutCard(p, { seen: r.tx }));
+      }
+    }
+  } finally {
+    watchingPayouts = false;
+  }
+}
 
 /** The supplier's own view shows their last 10 sales. Staff see every sale (as many as fit) plus totals. */
 function salesText(uid, staff = false) {
@@ -549,6 +616,30 @@ async function handle(interaction) {
     const alreadyTxt = already.length ? `\n${alreadyText(already)}` : '';
     return interaction.editReply(asEdit(note(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt + heldTxt + alreadyTxt)));
   }
+  if (id.startsWith('sup:payok:')) {
+    if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+    const pid = Number(id.split(':')[2]);
+    const req = suppliers.payout(pid);
+    if (!req || !['requested', 'approved'].includes(req.status)) return interaction.reply(note('Already handled.'));
+    if (funds.blocked(req.supplier_id)) {
+      return interaction.reply(note(funds.paused() ? '⏸️ Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `🧊 <@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
+    }
+    const coin = coinById(req.coin);
+    if (!coin) return interaction.reply(note(t('common.error')));
+    await interaction.deferUpdate();
+    let q;
+    try { q = await payouts.quote(req, coin); } catch (e) {
+      return interaction.followUp(note(t('supply.payout_quote_failed', { coin: coin.label, error: e.message })));
+    }
+    suppliers.approvePayout(pid, q.units, uid);
+    suppliers.setPayoutMsg(pid, `${interaction.channelId}:${interaction.message.id}`);
+    payoutSeen.delete(pid);
+    const p = suppliers.payout(pid);
+    // Look the wallet up once now, so a typo in the address shows before anyone sends money.
+    let warn = '';
+    try { await payouts.check(p, coin); } catch (e) { warn = t('supply.payout_check_warn', { coin: coin.label, error: e.message }); }
+    return interaction.editReply({ ...asEdit(payoutCard(p, { warn }).payload()), attachments: [] });
+  }
   if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {
     if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
     const pid = Number(id.split(':')[2]);
@@ -561,7 +652,7 @@ async function handle(interaction) {
     if (!p) return interaction.reply(note('Already handled.'));
     const u = await interaction.client.users.fetch(p.supplier_id).catch(() => null);
     if (u) await u.send(asEdit(note(t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) })))).catch(() => {});
-    return interaction.update(asEdit(new Card().text(`${paid ? '✅ Paid' : '❌ Rejected'} payout #${pid} · ${usd(p.amount_cents)} to <@${p.supplier_id}> · by <@${uid}>`).payload()));
+    return interaction.update({ ...asEdit(new Card().text(`${paid ? '✅ Paid' : '❌ Rejected'} payout #${pid} · ${usd(p.amount_cents)} to <@${p.supplier_id}> · by <@${uid}>`).payload()), attachments: [] });
   }
 }
 
@@ -591,4 +682,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, _test: { panelCard, applicationCard, rulesCard, salesText, marketText } };
+module.exports = { supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard } };
