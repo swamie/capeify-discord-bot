@@ -291,15 +291,25 @@ const coinSelect = (list, id = 'coin') => new StringSelectMenuBuilder().setCusto
   .addOptions(list.slice(0, 25).map((c) => ({ label: `${c.label} (${c.name})`, value: c.id })));
 const selectLabel = (key, menu) => new LabelBuilder().setLabel(t(key).slice(0, 45)).setStringSelectMenuComponent(menu);
 
-function salesText(uid) {
-  const rows = suppliers.recentSales(uid, 10);
-  if (!rows.length) return t('desk.sales_empty');
+/** The supplier's own view shows their last 10 sales. Staff see every sale (as many as fit) plus totals. */
+function salesText(uid, staff = false) {
+  const rows = suppliers.recentSales(uid, staff ? 500 : 10);
+  if (!rows.length) return t(staff ? 'desk.sales_empty_staff' : 'desk.sales_empty', { mention: `<@${uid}>` });
   const STATE = { held: 'desk.sale_held', frozen: 'desk.sale_frozen', released: 'desk.sale_ready', reversed: 'desk.sale_reversed' };
-  return [t('desk.sales_title'), ...rows.map((r) => t('desk.sale_line', {
+  const lines = rows.map((r) => t('desk.sale_line', {
     product: products.get(r.product_id)?.label || '?', price: usd(r.price_cents), share: usd(r.amount_cents), order: r.order_id,
     when: `<t:${Math.floor((r.sold_at || Date.now()) / 1000)}:R>`,
     state: t(STATE[r.state] || 'desk.sale_held', { unlocks: `<t:${Math.floor(r.release_at / 1000)}:R>` }),
-  }))].join('\n');
+  }));
+  if (!staff) return [t('desk.sales_title'), ...lines].join('\n');
+  const tot = suppliers.soldTotals(uid);
+  const head = t('desk.sales_title_staff', { mention: `<@${uid}>`, n: tot.n, gross: usd(tot.gross), earned: usd(tot.earned), ready: usd(suppliers.get(uid)?.balance_cents || 0), held: usd(suppliers.pendingCents(uid)) });
+  // One message holds about 4000 characters, so keep the newest lines that fit and say how many are left out.
+  const out = [];
+  let len = head.length + 120;
+  for (const l of lines) { if (len + l.length + 1 > 3900) break; out.push(l); len += l.length + 1; }
+  if (out.length < lines.length) out.push(t('desk.sales_more', { n: lines.length - out.length }));
+  return [head, ...out].join('\n');
 }
 
 function marketText(uid) {
@@ -356,6 +366,8 @@ async function handleDesk(interaction) {
   }
 
   const [, , action, owner] = id.split(':');
+  // Staff can open any supplier's sales from their desk; every other button is the supplier's own.
+  if (action === 'sales' && uid !== owner && guild.isStaff(interaction.member)) return interaction.reply(note(salesText(owner, true)));
   if (uid !== owner) return interaction.reply(note(t('desk.not_yours')));
   if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
   if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));

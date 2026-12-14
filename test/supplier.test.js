@@ -94,6 +94,24 @@ test('desk buttons need the rules agreement and only work for their owner', asyn
   assert.equal(r.out.modals.length, 1);
 });
 
+test('staff can open any supplier\'s Sales, others still cannot', async () => {
+  let r = fake(`sup:p:sales:${A}`, B);
+  await sup.handle(r.i);
+  assert.match(text(r.out.replies[0]), /isn't for you/);
+
+  const admin = { permissions: { has: () => true }, roles: { cache: new Map() } };
+  r = fake(`sup:p:sales:${A}`, B, { member: admin });
+  await sup.handle(r.i);
+  assert.match(text(r.out.replies[0]), new RegExp(`<@${A}>`));
+  assert.doesNotMatch(text(r.out.replies[0]), /isn't for you|\[desk\./);
+
+  // staff still can't press the supplier's other buttons
+  r = fake(`sup:p:add:${A}`, B, { member: admin });
+  await sup.handle(r.i);
+  assert.match(text(r.out.replies[0]), /isn't for you/);
+  assert.match(text(sup._test.panelCard(A).payload()), /"Sales"/);
+});
+
 test('only staff can accept or decline an application', async () => {
   suppliers.setStatus('333', 'pending');
   const r = fake('sup:t:accept:333', A);

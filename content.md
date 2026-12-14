@@ -728,7 +728,7 @@ Wallets
 Cash out
 
 ## desk.btn_sales
-My sales
+Sales
 
 ## desk.btn_market
 Market
@@ -786,6 +786,16 @@ Pay me in
 
 ## desk.sales_empty
 No sales yet. Once a code sells it shows up here.
+
+## desk.sales_empty_staff
+{mention} hasn't sold anything yet.
+
+## desk.sales_title_staff
+### {mention}'s sales
+**{n}** sold · {gross} in sales · {earned} theirs after our cut · {ready} ready to cash out · {held} on hold
+
+## desk.sales_more
+-# {n} older sales didn't fit in this message.
 
 ## desk.sale_line
 {product} · **{price}** · you get {share} · order #{order} · {when} · {state}
