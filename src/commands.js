@@ -1,5 +1,6 @@
 // Slash command definitions and handlers.
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require('discord.js');
+const STAT_PERIODS = Object.entries(require('./features/stats').PERIODS).map(([value, p]) => ({ name: p.label, value }));
 const config = require('../config.json');
 const { Card, note, usd, usdExact, t, asEdit } = require('./ui');
 const content = require('./content');
@@ -116,6 +117,11 @@ const defs = [
       .addStringOption((o) => o.setName('reason').setDescription('Why (shows in the staff log)')))
     .addSubcommand((s) => s.setName('resume').setDescription('Resume supplier payouts'))
     .addSubcommand((s) => s.setName('status').setDescription('What is held, frozen or paused')),
+  new SlashCommandBuilder().setName('stats').setDescription('Staff: sales numbers').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addSubcommand((s) => s.setName('summary').setDescription('Money, orders, top capes, suppliers and buyers')
+      .addStringOption((o) => o.setName('period').setDescription('Which period (default: last 7 days)').addChoices(...STAT_PERIODS)))
+    .addSubcommand((s) => s.setName('export').setDescription('Download every sale as a spreadsheet (CSV)')
+      .addStringOption((o) => o.setName('period').setDescription('Which period (default: all time)').addChoices(...STAT_PERIODS))),
   new SlashCommandBuilder().setName('vet').setDescription('Staff: supplier trust, strikes and bans').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('info').setDescription('Strikes, sales, reports and money for a supplier')
       .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
@@ -227,6 +233,7 @@ async function run(interaction) {
   if (name === 'supply') return suppliers.command(interaction);
   if (name === 'house') return suppliers.houseCommand(interaction);
   if (name === 'funds') return funds.command(interaction);
+  if (name === 'stats') return require('./features/stats').command(interaction);
   if (name === 'vet') return vet.command(interaction);
   if (name === 'tokens') return tokens.command(interaction);
   if (name === 'codes') {

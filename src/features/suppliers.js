@@ -9,6 +9,7 @@ const { refreshShop } = require('./shop');
 const vet = require('./trust');
 const codecheck = require('../codecheck');
 const payouts = require('../payments/payouts');
+const { notifySupplier } = require('./notify');
 
 const SHOP = config.shop;
 const TR = config.trust || {};
@@ -94,6 +95,7 @@ async function command(interaction) {
       const n = codes.pull(uid, pid);
       refreshShop(interaction.client);
       refreshPanel(interaction.client, uid);
+      if (n) await logPull(interaction.client, uid, p, n, []);
       return interaction.reply(note(t('supply.removed', { count: n, product: p.label })));
     }
     const cents = parsePrice(interaction.options.getNumber('price'));
@@ -271,14 +273,11 @@ async function pingUndercut(client, pid, cents, byId) {
   const p = products.get(pid);
   for (const r of suppliers.undercut(pid, cents, byId)) {
     if (!pingsOn(r.supplier_id)) continue;
-    const k = `${r.supplier_id}:${pid}`;
+    // keyed on their own price too, so after they change it the next undercut pings again
+    const k = `${r.supplier_id}:${pid}:${r.price}`;
     if (lastPing.has(k) && lastPing.get(k) <= cents) continue;
     lastPing.set(k, cents);
-    const text = t('desk.undercut', { mention: `<@${r.supplier_id}>`, product: p?.label, price: usd(cents), yours: usd(r.price) });
-    const chId = setting.get(deskKey(r.supplier_id));
-    const ch = chId && (await client.channels.fetch(chId).catch(() => null));
-    if (ch) await ch.send({ ...new Card().text(text).payload(), allowedMentions: { users: [r.supplier_id] } }).catch(() => {});
-    else await client.users.fetch(r.supplier_id).then((u) => u.send(new Card().text(text).payload())).catch(() => {});
+    await notifySupplier(client, r.supplier_id, t('desk.undercut', { mention: `<@${r.supplier_id}>`, product: p?.label, price: usd(cents), yours: usd(r.price) }));
   }
 }
 
@@ -291,6 +290,86 @@ function capeSelect(uid, id = 'cape') {
 const coinSelect = (list, id = 'coin') => new StringSelectMenuBuilder().setCustomId(id).setRequired(true)
   .addOptions(list.slice(0, 25).map((c) => ({ label: `${c.label} (${c.name})`, value: c.id })));
 const selectLabel = (key, menu) => new LabelBuilder().setLabel(t(key).slice(0, 45)).setStringSelectMenuComponent(menu);
+
+// ---------- pulling codes ----------
+// Pull codes opens the supplier's codes for one cape, one per line. They delete the lines they want off sale.
+// The bot never writes codes back from the box: it only takes off sale the codes whose line is gone, so an
+// edited line can't change a code. A line that looks like one of their codes with a typo keeps that code.
+const PULL_MAX = 120; // a modal text box holds 4000 characters
+const pullShown = new Map(); // `${uid}:${pid}` -> code ids shown in the box
+const norm = (c) => c.trim().toUpperCase();
+const maskCode = (c) => `…${c.trim().slice(-5)}`;
+
+function pullModal(uid, pid) {
+  const p = products.get(pid);
+  const rows = codes.availableFor(uid, pid, PULL_MAX);
+  pullShown.set(`${uid}:${pid}`, rows.map((r) => r.id));
+  const text = rows.map((r) => codes.reveal(r)).join('\n');
+  const box = new TextInputBuilder().setCustomId('codes').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(4000);
+  if (text) box.setValue(text);
+  const label = new LabelBuilder().setLabel(t('desk.pull_codes_label', { product: p?.name || 'cape' }).slice(0, 45))
+    .setDescription(t('desk.pull_codes_help', { max: PULL_MAX }).slice(0, 100)).setTextInputComponent(box);
+  return new ModalBuilder().setCustomId(`sup:pm:pick:${pid}`).setTitle(t('desk.pull_modal_title').slice(0, 45)).addLabelComponents(label);
+}
+
+function distance(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0];
+    d[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = d[j];
+      d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return d[b.length];
+}
+
+/** Works out which codes to pull from what's left in the box. */
+function planPull(shown, text) {
+  const lines = String(text || '').split(/\r?\n/).map(norm).filter(Boolean);
+  const kept = new Set(lines);
+  const known = new Set(shown.map((s) => norm(s.code)));
+  let pull = shown.filter((s) => !kept.has(norm(s.code)));
+  const typos = [];
+  const stray = [];
+  for (const line of lines.filter((l) => !known.has(l))) {
+    let best = null;
+    for (const s of pull) {
+      const dist = distance(line, norm(s.code));
+      if (dist <= 4 && (!best || dist < best.dist)) best = { s, dist };
+    }
+    if (best) { typos.push(best.s); pull = pull.filter((s) => s !== best.s); } else stray.push(line);
+  }
+  return { pull, typos, stray };
+}
+
+async function logPull(client, uid, p, n, list) {
+  const left = codes.listingsFor(uid).filter((r) => r.product_id === p.id).reduce((a, r) => a + r.count, 0);
+  const shown = list.slice(0, 15).map(maskCode).join(', ');
+  await guild.log(client, new Card().text(t('supply.pulled_log', { mention: `<@${uid}>`, count: n, product: p.label, codes: shown ? ` (${shown}${list.length > 15 ? ', …' : ''})` : '', left })).payload(), 'suppliers');
+}
+
+async function pullPicked(interaction, uid, pid) {
+  const p = products.get(pid);
+  const ids = pullShown.get(`${uid}:${pid}`);
+  if (!p || !ids) return interaction.reply(note(t('desk.pull_expired')));
+  pullShown.delete(`${uid}:${pid}`);
+  // only codes that are still on sale right now (some may have sold while the box was open)
+  const shown = codes.availableFor(uid, pid, 100000).filter((r) => ids.includes(r.id)).map((r) => ({ id: r.id, code: codes.reveal(r) }));
+  const plan = planPull(shown, interaction.fields.getTextInputValue('codes'));
+  const n = plan.pull.length ? codes.pullIds(uid, plan.pull.map((s) => s.id)) : 0;
+  const parts = [n ? t('supply.pulled_some', { count: n, product: p.label, codes: plan.pull.slice(0, 20).map((s) => `\`${maskCode(s.code)}\``).join(' ') }) : t('supply.pulled_none')];
+  if (plan.typos.length) parts.push(t('supply.pull_typos', { count: plan.typos.length, codes: plan.typos.map((s) => `\`${maskCode(s.code)}\``).join(' ') }));
+  if (plan.stray.length) parts.push(t('supply.pull_stray', { count: plan.stray.length }));
+  await interaction.reply(note(parts.join('\n')));
+  if (n) {
+    refreshShop(interaction.client);
+    await logPull(interaction.client, uid, p, n, plan.pull.map((s) => s.code));
+  }
+  return refreshPanel(interaction.client, uid);
+}
 
 /**
  * The payout request card in staff actions. Requested: Approve & pay / Mark paid / Reject.
@@ -330,8 +409,7 @@ async function finishPayout(client, p, coin, txid) {
   if (!done) return;
   const vars = { id: p.id, amount: usd(p.amount_cents), coinAmount: `${payouts.amountOf(p, coin)} ${coin.label}`, mention: `<@${p.supplier_id}>`, link: payouts.txLink(coin, txid) };
   await editPayoutCard(client, p, new Card().text(t('supply.payout_done', vars)));
-  const u = await client.users.fetch(p.supplier_id).catch(() => null);
-  if (u) await u.send(asEdit(note(t('supply.payout_paid_dm_tx', vars)))).catch(() => {});
+  await notifySupplier(client, p.supplier_id, t('supply.payout_paid_dm_tx', vars));
 }
 
 // Payouts whose "payment seen" card is already up, so it is only edited once.
@@ -393,10 +471,16 @@ async function handleDesk(interaction) {
   const uid = interaction.user.id;
   const client = interaction.client;
 
+  if (id.startsWith('sup:pullcape:')) {
+    if (id.split(':')[2] !== uid) return interaction.reply(note(t('desk.not_yours')));
+    if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+    return interaction.showModal(pullModal(uid, Number(interaction.values[0])));
+  }
   if (id.startsWith('sup:pm:')) {
     const what = id.split(':')[2];
     if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
     if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
+    if (what === 'pick') return pullPicked(interaction, uid, Number(id.split(':')[3]));
     if (what === 'price' || what === 'pull') {
       const pid = Number(interaction.fields.getStringSelectValues('cape')[0]);
       const p = products.get(pid);
@@ -404,6 +488,7 @@ async function handleDesk(interaction) {
       if (what === 'pull') {
         const n = codes.pull(uid, pid);
         refreshShop(client);
+        if (n) await logPull(client, uid, p, n, []);
         await interaction.reply(note(t('supply.removed', { count: n, product: p.label })));
         return refreshPanel(client, uid);
       }
@@ -434,13 +519,24 @@ async function handleDesk(interaction) {
 
   const [, , action, owner] = id.split(':');
   // Staff can open any supplier's sales from their desk; every other button is the supplier's own.
-  if (action === 'sales' && uid !== owner && guild.isStaff(interaction.member)) return interaction.reply(note(salesText(owner, true)));
+  if (uid !== owner && guild.isStaff(interaction.member)) {
+    // Staff can open the read-only buttons on any supplier's desk; everything that changes stock or money is the supplier's own.
+    if (action === 'sales') return interaction.reply(note(salesText(owner, true)));
+    if (action === 'market') return interaction.reply(note(marketText(owner)));
+    if (action === 'guide') return interaction.reply(note(t('desk.guide', vars())));
+  }
   if (uid !== owner) return interaction.reply(note(t('desk.not_yours')));
   if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
   if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
 
   if (action === 'add') return interaction.showModal(addModal(false));
-  if (action === 'price' || action === 'pull') {
+  if (action === 'pull') {
+    const capes = [...new Set(codes.listingsFor(uid).map((r) => r.product_id))];
+    if (!capes.length) return interaction.reply(note(t('supply.list_empty')));
+    if (capes.length === 1) return interaction.showModal(pullModal(uid, capes[0]));
+    return interaction.reply(new Card().text(t('desk.pull_pick_cape')).row(capeSelect(uid, `sup:pullcape:${uid}`)).payload({ ephemeral: true }));
+  }
+  if (action === 'price') {
     if (!codes.listingsFor(uid).length) return interaction.reply(note(t('supply.list_empty')));
     const m = new ModalBuilder().setCustomId(`sup:pm:${action}`).setTitle(t(action === 'price' ? 'desk.price_modal_title' : 'desk.pull_modal_title').slice(0, 45))
       .addLabelComponents(selectLabel('desk.cape_label', capeSelect(uid)));
@@ -556,7 +652,7 @@ async function handle(interaction) {
     if (s && (s.status === 'approved' || s.status === 'pending' || s.status === 'banned')) return interaction.reply(note(t('supplier.apply_already')));
     return openApplication(interaction);
   }
-  if (id.startsWith('sup:p:') || id.startsWith('sup:pm:')) return handleDesk(interaction);
+  if (id.startsWith('sup:p:') || id.startsWith('sup:pm:') || id.startsWith('sup:pullcape:')) return handleDesk(interaction);
   if (id.startsWith('sup:t:')) return handleTicket(interaction);
   if (id.startsWith('sup:approve:') || id.startsWith('sup:deny:')) {
     if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
@@ -635,6 +731,9 @@ async function handle(interaction) {
     suppliers.setPayoutMsg(pid, `${interaction.channelId}:${interaction.message.id}`);
     payoutSeen.delete(pid);
     const p = suppliers.payout(pid);
+    if (req.status === 'requested') {
+      await notifySupplier(interaction.client, p.supplier_id, t('supply.payout_approved_note', { id: pid, amount: usd(p.amount_cents), coinAmount: `${q.amount} ${coin.label}`, coin: coin.label }));
+    }
     // Look the wallet up once now, so a typo in the address shows before anyone sends money.
     let warn = '';
     try { await payouts.check(p, coin); } catch (e) { warn = t('supply.payout_check_warn', { coin: coin.label, error: e.message }); }
@@ -650,8 +749,8 @@ async function handle(interaction) {
     }
     const p = suppliers.resolvePayout(pid, paid);
     if (!p) return interaction.reply(note('Already handled.'));
-    const u = await interaction.client.users.fetch(p.supplier_id).catch(() => null);
-    if (u) await u.send(asEdit(note(t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) })))).catch(() => {});
+    await notifySupplier(interaction.client, p.supplier_id, t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) }));
+    if (!paid) refreshPanel(interaction.client, p.supplier_id);
     return interaction.update({ ...asEdit(new Card().text(`${paid ? '✅ Paid' : '❌ Rejected'} payout #${pid} · ${usd(p.amount_cents)} to <@${p.supplier_id}> · by <@${uid}>`).payload()), attachments: [] });
   }
 }
@@ -678,8 +777,9 @@ async function removeSupplier(client, g, uid, byId) {
   const role = guild.get('supplierRole');
   if (role && g) await g.members.fetch(uid).then((m) => m.roles.remove(role)).catch(() => {});
   await guild.log(client, new Card().text(`🚫 <@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)} left as is.`).payload(), 'suppliers').catch(() => {});
+  await notifySupplier(client, uid, t('supply.removed_dm', { balance: s.balance_cents ? t('supply.removed_dm_balance', { amount: usd(s.balance_cents) }) : '' }));
   if (pulled) require('./shop').refreshShop(client);
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard } };
+module.exports = { supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };

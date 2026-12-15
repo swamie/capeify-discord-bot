@@ -15,6 +15,7 @@ const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit } = require('../ui');
 const { db, trust, suppliers, orders, products, funds, codes } = require('../db');
 const guild = require('../guild');
+const { notifySupplier } = require('./notify');
 
 const TR = config.trust || {};
 
@@ -72,15 +73,15 @@ async function holdUnchecked(client, supplierId, productId, priceCents, list, wh
 // ---------- strikes ----------
 async function giveStrike(interaction, supplierId, why) {
   const r = trust.strike(supplierId);
-  const user = await interaction.client.users.fetch(supplierId).catch(() => null);
   if (r.banned) {
     const role = guild.get('supplierRole');
     if (role) await interaction.guild?.members.fetch(supplierId).then((m) => m.roles.remove(role)).catch(() => {});
-    if (user) await user.send(asEdit(note(t('supply.banned_dm')))).catch(() => {});
+    await notifySupplier(interaction.client, supplierId, t('supply.banned_dm'));
     await guild.log(interaction.client, new Card().text(`⛔ <@${supplierId}> hit ${r.strikes} strikes and is banned as a supplier. ${r.pulled} codes pulled from sale, their money is frozen. Reason: ${why}`).payload(), 'suppliers');
   } else {
     const reviews = trust.requeue(supplierId);
-    if (user) await user.send(asEdit(note(t('supply.strike_dm', { strikes: r.strikes, max: TR.strikesToBan || 2, why })))).catch(() => {});
+    await notifySupplier(interaction.client, supplierId, t('supply.strike_dm', { strikes: r.strikes, max: TR.strikesToBan || 2, why }));
+    require('./suppliers').refreshPanel(interaction.client, supplierId);
     await guild.log(interaction.client, new Card().text(`⚠️ Strike ${r.strikes}/${TR.strikesToBan || 2} for <@${supplierId}>: ${why}. Trust removed. Their ${reviews.length ? 'listings are off sale until you review them below' : 'new listings need review'}.`).payload(), 'suppliers');
     for (const rid of reviews) await guild.log(interaction.client, reviewCard(trust.review(rid), trust.review(rid).count), 'actions');
   }
@@ -165,6 +166,7 @@ async function submitReport(interaction, orderId) {
   const id = trust.addReport({ orderId: o.id, codeN: list.indexOf(code) + 1, codeId, supplierId: code.supplier_id, userId: o.user_id, reason, note: noteTxt });
   funds.holdOrder(o.id); // freeze this order's supplier money while staff look
   await guild.log(interaction.client, reportCard(trust.report(id)), 'actions');
+  await notifySupplier(interaction.client, code.supplier_id, t('supply.report_opened', { product: products.get(o.product_id)?.label || 'cape', order: o.id, reason: REASONS[reason] || reason }));
   const role = guild.get('staffRole');
   await interaction.channel?.send({ content: t('report.posted', { staff: role ? `<@&${role}>` : '', id }), allowedMentions: { roles: role ? [role] : [] } }).catch(() => {});
   return interaction.editReply(asEdit(note(t('report.thanks'))));
@@ -189,11 +191,13 @@ async function decideReport(interaction, action, id) {
     trust.closeReport(id, 'dismissed');
     funds.releaseOrder(o.id);
     await sendToBuyer(interaction.client, o, new Card().text(t('report.dismissed_buyer', { id: o.id })));
+    await notifySupplier(interaction.client, r.supplier_id, t('supply.report_dismissed', { order: o.id }));
     return done('❎ Not valid, money unfrozen');
   }
 
   let line;
   let earlier = null;
+  let badBack = null;
   if (action === 'replace') {
     const res = shop.replaceById(o.id, r.code_id);
     if (res.error && !res.bad) return interaction.reply(note(res.error));
@@ -204,6 +208,8 @@ async function decideReport(interaction, action, id) {
     } else {
       await shop.sendCodesToBuyer(interaction.client, o, { title: t('report.replaced_buyer'), dmLines: [t('order.delivered_code', { n: r.code_n, code: res.code })] });
       line = `🔁 Replaced (${usd(res.back.cents)} taken back from the supplier's ${res.back.from})`;
+      if (res.soldTo) await shop.tellSupplierSold(interaction.client, res.soldTo, products.get(o.product_id), o.id);
+      badBack = res.back;
     }
   }
   if (action === 'refund') {
@@ -216,11 +222,16 @@ async function decideReport(interaction, action, id) {
     await sendToBuyer(interaction.client, o, new Card().text(t('report.refund_buyer', { amount: usd(code.price_cents) })));
     await guild.log(interaction.client, new Card().text(`💸 Send <@${o.user_id}> a refund of **${usd(code.price_cents)}** for order #${o.id} from the wallet, in the coin they paid with (${o.coin.toUpperCase()}).`).payload(), 'actions');
     line = `💸 Refund owed: ${usd(code.price_cents)}${back.cents ? ` (${usd(back.cents)} taken back from the supplier's ${back.from})` : ''}`;
+    badBack = back;
   }
   trust.closeReport(id, action === 'replace' ? 'replaced' : 'refunded');
   funds.releaseOrder(o.id); // the bad code's share is reversed, the rest of the order goes back on its normal hold
   let strikeTxt = '';
   if (r.supplier_id && r.supplier_id !== 'house') {
+    await notifySupplier(interaction.client, r.supplier_id, t('supply.report_bad', {
+      product: products.get(o.product_id)?.label || 'cape', order: o.id, fix: t(action === 'replace' ? 'supply.report_fix_replaced' : 'supply.report_fix_refunded'),
+      back: badBack?.cents ? t('supply.report_taken_back', { amount: usd(badBack.cents), from: badBack.from === 'balance' ? 'balance' : 'money on hold' }) : '',
+    }));
     const s = await giveStrike(interaction, r.supplier_id, `${REASONS[r.reason] || r.reason} on order #${o.id}`);
     strikeTxt = s.banned ? ` · supplier banned (${s.strikes} strikes)` : ` · strike ${s.strikes}/${TR.strikesToBan || 2}`;
   }
@@ -253,6 +264,7 @@ async function command(interaction) {
   if (sub === 'trust' || sub === 'untrust') {
     trust.setTrusted(user.id, sub === 'trust');
     await guild.log(interaction.client, new Card().text(`${sub === 'trust' ? '✅' : '↩️'} <@${user.id}> ${sub === 'trust' ? 'marked trusted' : 'no longer trusted'} by <@${interaction.user.id}>.`).payload(), 'suppliers');
+    await notifySupplier(interaction.client, user.id, t(sub === 'trust' ? 'supply.trusted_note' : 'supply.untrusted_note', { hold: trust.holdHours(user.id) }));
     return interaction.reply(note(sub === 'trust' ? `✅ <@${user.id}> is trusted. Their listings skip review and their money is held ${config.shop.supplierHoldHours}h.` : `↩️ <@${user.id}> is back to new supplier rules.`));
   }
   if (sub === 'strike') {
@@ -264,6 +276,7 @@ async function command(interaction) {
     const role = guild.get('supplierRole');
     if (role) await interaction.guild?.members.fetch(user.id).then((m) => m.roles.remove(role)).catch(() => {});
     await guild.log(interaction.client, new Card().text(`⛔ <@${user.id}> banned as a supplier by <@${interaction.user.id}>. ${pulled} codes pulled, money frozen.`).payload(), 'suppliers');
+    await notifySupplier(interaction.client, user.id, t('supply.banned_dm'));
     require('./shop').refreshShop(interaction.client);
     return interaction.reply(note(`⛔ Banned. ${pulled} codes pulled from sale and their money is frozen. Use \`/funds unfreeze\` if you need to pay out what they're owed.`));
   }
@@ -279,9 +292,14 @@ async function handle(interaction) {
     const r = trust.decideReview(Number(raw), action === 'ok');
     if (!r) return interaction.reply(note('Already handled.'));
     const p = products.get(r.product_id);
-    const u = await interaction.client.users.fetch(r.supplier_id).catch(() => null);
-    if (u) await u.send(asEdit(note(t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, price: usd(r.price_cents) })))).catch(() => {});
+    await notifySupplier(interaction.client, r.supplier_id, t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, price: usd(r.price_cents) }));
     require('./shop').refreshShop(interaction.client);
+    if (r.supplier_id !== 'house') {
+      const sup = require('./suppliers');
+      sup.refreshPanel(interaction.client, r.supplier_id);
+      // The listing only goes on sale now, so this is when anyone it undercuts hears about it.
+      if (action === 'ok') sup.pingUndercut(interaction.client, r.product_id, r.price_cents, r.supplier_id).catch(() => {});
+    }
     return interaction.update(asEdit(new Card().text(`${action === 'ok' ? '✅ Approved' : '❌ Rejected'} listing #${r.id}: ${r.count}x ${p?.label} at ${usd(r.price_cents)} from ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>`} · by <@${interaction.user.id}>`).payload()));
   }
 }

@@ -4,8 +4,9 @@ const config = require('../../config.json');
 const capes = require('../capes');
 const { Card, button, note, usd, usdExact, ButtonStyle, coinById, t, V2, asEdit } = require('../ui');
 const { withFee, feePercent } = require('../fees');
-const { products, orders, codes, customers, vouches, setting, db, tx, trust } = require('../db');
+const { products, orders, codes, customers, vouches, setting, db, tx, trust, sales } = require('../db');
 const guild = require('../guild');
+const { notifySupplier } = require('./notify');
 const payments = require('../payments');
 const { applyTier } = require('./tiers');
 const codecheck = require('../codecheck');
@@ -305,6 +306,10 @@ async function screenOrder(client, o, reprice) {
       const replacement = orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed');
       const why = b.why === 'live' ? (b.detail || 'used or invalid') : 'record no longer valid';
       await guild.log(client, new Card().text(`🚫 Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.'}`).payload(), 'orders');
+      if (b.why === 'live') {
+        await notifySupplier(client, b.row.supplier_id, t('supply.code_failed_check', { product: products.get(b.row.product_id)?.label || 'cape', why }));
+        require('./suppliers').refreshPanel(client, b.row.supplier_id);
+      }
       if (!replacement) return { ok: false, short: true, unknown: [] };
     }
   }
@@ -348,7 +353,7 @@ async function deliver(client, orderId, { force = false } = {}) {
   const p = products.get(o.product_id);
   if (o.source === 'web') {
     // Website order: the codes show only on the buyer's private order page. Nothing is sent anywhere.
-    await dmSupplierShares(client, res.shares, p);
+    await dmSupplierShares(client, res.shares, p, o.id);
     const mailed = await require('../store/email').sendCodes(o.id).catch((e) => {
       console.error(`order #${o.id} email:`, e.message);
       return false;
@@ -364,19 +369,22 @@ async function deliver(client, orderId, { force = false } = {}) {
   const how = await sendPrivately(client, o, new Card().text(t('order.dm_intro', { id: o.id })).text(lines.join('\n')).text(t('order.delivered_footer')));
   if (ch) await ch.send({ ...deliveredCard(o, how).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('deliver', e.message));
 
-  await dmSupplierShares(client, res.shares, p);
+  await dmSupplierShares(client, res.shares, p, o.id);
 
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
   await guild.log(client, new Card().text(`✅ Delivered order #${o.id} to <@${o.user_id}> · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload(), 'orders');
   refreshShop(client);
 }
 
-async function dmSupplierShares(client, shares, p) {
-  for (const s of shares) {
-    const sup = await client.users.fetch(s.supplierId).catch(() => null);
-    if (sup) await sup.send(new Card().text(t('supply.sold_dm', { product: p?.label, price: usd(s.price), share: usd(s.share), hold: s.hold })).payload()).catch(() => {});
-    await require('./suppliers').refreshPanel(client, s.supplierId);
-  }
+async function dmSupplierShares(client, shares, p, orderId) {
+  for (const s of shares) await tellSupplierSold(client, s, p, orderId);
+}
+
+/** Pings the supplier in their desk that one of their codes sold, and redraws their desk. */
+async function tellSupplierSold(client, s, p, orderId) {
+  const vars = { product: p?.label || 'cape', price: usd(s.price), share: usd(s.share), hold: s.hold, order: orderId };
+  await notifySupplier(client, s.supplierId, t(s.hold > 0 ? 'supply.sold_dm' : 'supply.sold_now', vars));
+  await require('./suppliers').refreshPanel(client, s.supplierId);
 }
 
 // ---------- background jobs ----------
@@ -526,11 +534,14 @@ function replaceById(orderId, codeId) {
     if (!next) return { error: 'Marked bad, but no stock left to replace it.', clawed, back, supplier: bad.supplier_id, bad };
     db.prepare(`UPDATE codes SET status = 'sold', order_id = ?, sold_at = ? WHERE id = ?`).run(orderId, Date.now(), next.id);
     const row = db.prepare('SELECT * FROM codes WHERE id = ?').get(next.id);
+    let soldTo = null;
     if (row.supplier_id !== 'house') {
       const share = Math.floor((row.price_cents * (100 - SHOP.houseCutPercent)) / 100);
       db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + trust.holdHours(row.supplier_id) * 3600000);
+      soldTo = { supplierId: row.supplier_id, price: row.price_cents, share, hold: trust.holdHours(row.supplier_id) };
     }
-    return { code: codes.reveal(row), clawed, back, supplier: bad.supplier_id, bad, order: o };
+    sales.record(row, o, soldTo?.share ?? 0, true);
+    return { code: codes.reveal(row), clawed, back, supplier: bad.supplier_id, bad, order: o, soldTo };
   });
 }
 
@@ -650,4 +661,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder };
+module.exports = { tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder };

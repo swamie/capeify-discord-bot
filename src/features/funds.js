@@ -1,6 +1,6 @@
 // Staff money controls: freeze one order's supplier money, freeze a supplier, or pause all payouts.
 // Frozen money stays put after its hold until staff release it.
-const { Card, button, note, usd, ButtonStyle, asEdit } = require('../ui');
+const { Card, button, note, usd, ButtonStyle, asEdit, t } = require('../ui');
 const { funds, orders, suppliers } = require('../db');
 const guild = require('../guild');
 
@@ -60,6 +60,7 @@ async function command(interaction) {
     if (!suppliers.get(user.id)) return interaction.reply(note(`<@${user.id}> isn't a supplier.`));
     funds.freezeSupplier(user.id, on);
     await guild.log(client, new Card().text(`${on ? '🧊' : '✅'} <@${user.id}>'s money ${on ? 'frozen' : 'unfrozen'} by <@${by}>${reason ? ` · ${reason}` : ''}.`).payload(), 'suppliers');
+    await require('./notify').notifySupplier(client, user.id, t(on ? 'supply.frozen_note' : 'supply.unfrozen_note', { reason: reason ? ` Reason: ${reason}` : '' }));
     return interaction.reply(note(on
       ? `🧊 Froze <@${user.id}>. Nothing moves to their balance and they can't cash out until you run \`/funds unfreeze\`.`
       : `✅ Unfroze <@${user.id}>. Their held money releases as normal again.`));

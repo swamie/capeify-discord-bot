@@ -107,7 +107,7 @@ try { db.exec('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0'); } ca
 // Added for fake listing protection.
 for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER', 'ALTER TABLE orders ADD COLUMN pay_seen_at INTEGER',
   // Website store (src/store): where the order came from, a hash of the buyer's private link, a hash of their IP.
-  'ALTER TABLE orders ADD COLUMN fee_cents INTEGER DEFAULT 0', 'ALTER TABLE payouts ADD COLUMN coin_units TEXT', 'ALTER TABLE payouts ADD COLUMN approved_at INTEGER', 'ALTER TABLE payouts ADD COLUMN approved_by TEXT', 'ALTER TABLE payouts ADD COLUMN tx TEXT', 'ALTER TABLE payouts ADD COLUMN msg TEXT', "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT']) {
+  'ALTER TABLE orders ADD COLUMN fee_cents INTEGER DEFAULT 0', 'ALTER TABLE payouts ADD COLUMN coin_units TEXT', 'ALTER TABLE payouts ADD COLUMN approved_at INTEGER', 'ALTER TABLE payouts ADD COLUMN approved_by TEXT', 'ALTER TABLE payouts ADD COLUMN tx TEXT', 'ALTER TABLE payouts ADD COLUMN msg TEXT', 'ALTER TABLE payouts ADD COLUMN resolved_at INTEGER', "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT']) {
   try { db.exec(sql); } catch {}
 }
 db.exec(`
@@ -190,6 +190,14 @@ const codes = {
     db.prepare(`UPDATE codes SET price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(priceCents, supplierId, productId).changes,
   pull: (supplierId, productId) =>
     db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(supplierId, productId).changes,
+  /** A supplier's codes on sale for one cape, oldest first (for the pick-which-to-pull box). */
+  availableFor: (supplierId, productId, limit = 120) =>
+    db.prepare(`SELECT * FROM codes WHERE supplier_id = ? AND product_id = ? AND status = 'available' ORDER BY id LIMIT ?`).all(supplierId, productId, limit),
+  /** Takes these codes off sale. Only the supplier's own codes that are still on sale are touched. */
+  pullIds(supplierId, ids) {
+    const st = db.prepare(`UPDATE codes SET status = 'removed' WHERE id = ? AND supplier_id = ? AND status = 'available'`);
+    return tx(() => ids.reduce((n, id) => n + st.run(id, supplierId).changes, 0));
+  },
   forOrder: (orderId) => db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY price_cents, id').all(orderId),
   reveal: (row) => decrypt(row.code_enc),
   /** The stored row for a code, if it's ever been listed. */
@@ -289,7 +297,8 @@ const orders = {
           db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + trust.holdHours(c.supplier_id) * 3600000);
           db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
           shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold: trust.holdHours(c.supplier_id) });
-        }
+          sales.record({ ...c, sold_at: t }, o, share);
+        } else sales.record({ ...c, sold_at: t }, o, 0);
       }
       db.prepare(`UPDATE orders SET status = 'delivered', paid_at = ? WHERE id = ?`).run(t, id);
       db.prepare(`INSERT INTO customers (user_id, spent_cents, orders) VALUES (?, ?, 1)
@@ -329,6 +338,7 @@ const suppliers = {
   reverseCode(codeId) {
     return tx(() => {
       db.prepare(`UPDATE codes SET status = 'bad' WHERE id = ?`).run(codeId);
+      sales.markBad(codeId);
       const r = db.prepare(`UPDATE ledger SET state = 'reversed' WHERE code_id = ? AND state IN ('held', 'frozen')`).run(codeId);
       return r.changes > 0;
     });
@@ -378,7 +388,7 @@ const suppliers = {
     return tx(() => {
       const p = suppliers.payout(pid);
       if (!p || !['requested', 'approved'].includes(p.status)) return null;
-      db.prepare('UPDATE payouts SET status = ?, tx = COALESCE(?, tx) WHERE id = ?').run(paid ? 'paid' : 'rejected', txid, pid);
+      db.prepare('UPDATE payouts SET status = ?, tx = COALESCE(?, tx), resolved_at = ? WHERE id = ?').run(paid ? 'paid' : 'rejected', txid, now(), pid);
       if (!paid) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(p.amount_cents, p.supplier_id);
       return p;
     });
@@ -483,6 +493,7 @@ const trust = {
   /** Takes a bad code's supplier share back: from the hold if it's still there, otherwise out of their balance (it can go negative). */
   clawBack(codeId) {
     return tx(() => {
+      sales.markBad(codeId);
       const l = db.prepare(`SELECT * FROM ledger WHERE code_id = ? AND state IN ('held', 'frozen', 'released')`).get(codeId);
       if (!l) return { cents: 0, from: 'none' };
       db.prepare(`UPDATE ledger SET state = 'reversed' WHERE id = ?`).run(l.id);
@@ -490,6 +501,60 @@ const trust = {
       return { cents: l.amount_cents, from: l.state === 'released' ? 'balance' : 'hold' };
     });
   },
+};
+
+// ---------- sales history ----------
+// One row per code sold, written at the moment of sale and never deleted, so the numbers survive codes being
+// forgotten or capes being removed. bad = the code turned out bad and the supplier's share was taken back.
+db.exec(`CREATE TABLE IF NOT EXISTS sales (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, sold_at INTEGER NOT NULL, order_id INTEGER NOT NULL, code_id INTEGER NOT NULL UNIQUE,
+  product_id INTEGER, product TEXT, supplier_id TEXT, buyer_id TEXT, price_cents INTEGER NOT NULL, supplier_cents INTEGER NOT NULL,
+  house_cents INTEGER NOT NULL, coin TEXT, source TEXT, replacement INTEGER DEFAULT 0, bad INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS sales_time ON sales (sold_at);`);
+// Fills in sales from before this table existed (and anything ever missed). Safe to run every start.
+db.exec(`INSERT OR IGNORE INTO sales (sold_at, order_id, code_id, product_id, product, supplier_id, buyer_id, price_cents, supplier_cents, house_cents, coin, source, bad)
+  SELECT c.sold_at, c.order_id, c.id, c.product_id, p.name, c.supplier_id, o.user_id, c.price_cents, COALESCE(l.amount_cents, 0),
+    c.price_cents - COALESCE(l.amount_cents, 0), o.coin, COALESCE(o.source, 'discord'), CASE WHEN c.status = 'bad' OR l.state = 'reversed' THEN 1 ELSE 0 END
+  FROM codes c JOIN orders o ON o.id = c.order_id LEFT JOIN products p ON p.id = c.product_id LEFT JOIN ledger l ON l.code_id = c.id
+  WHERE c.sold_at IS NOT NULL AND c.status IN ('sold', 'bad')`);
+
+const sales = {
+  record(code, order, supplierCents, replacement = false) {
+    const p = db.prepare('SELECT name FROM products WHERE id = ?').get(code.product_id);
+    db.prepare(`INSERT OR IGNORE INTO sales (sold_at, order_id, code_id, product_id, product, supplier_id, buyer_id, price_cents, supplier_cents, house_cents, coin, source, replacement)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code.sold_at || now(), order.id, code.id, code.product_id, p?.name || null, code.supplier_id,
+      order.user_id, code.price_cents, supplierCents, code.price_cents - supplierCents, order.coin, order.source || 'discord', replacement ? 1 : 0);
+  },
+  markBad: (codeId) => db.prepare('UPDATE sales SET bad = 1 WHERE code_id = ?').run(codeId),
+  /** Everything staff want to know about [from, to): money, orders, top capes, suppliers and buyers, coins, days. */
+  stats(from, to = now()) {
+    const w = 'sold_at >= ? AND sold_at < ?';
+    const r = [from, to];
+    const ow = `status = 'delivered' AND paid_at >= ? AND paid_at < ?`;
+    return {
+      from, to,
+      codes: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(price_cents),0) gross, COALESCE(SUM(supplier_cents),0) suppliers, COALESCE(SUM(house_cents),0) house,
+        COUNT(DISTINCT buyer_id) buyers, COALESCE(SUM(supplier_id = 'house'),0) house_codes FROM sales WHERE ${w} AND bad = 0`).get(...r),
+      bad: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(price_cents),0) cents FROM sales WHERE ${w} AND bad = 1`).get(...r),
+      orders: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total_cents),0) paid, COALESCE(SUM(fee_cents),0) fees,
+        COALESCE(SUM(source = 'web'),0) web FROM orders WHERE ${ow}`).get(...r),
+      coins: db.prepare(`SELECT coin, COUNT(*) n, COALESCE(SUM(total_cents),0) cents FROM orders WHERE ${ow} GROUP BY coin ORDER BY cents DESC`).all(...r),
+      products: db.prepare(`SELECT product_id, MAX(product) product, COUNT(*) n, SUM(price_cents) cents, MIN(price_cents) low, MAX(price_cents) high
+        FROM sales WHERE ${w} AND bad = 0 GROUP BY product_id ORDER BY n DESC, cents DESC LIMIT 8`).all(...r),
+      suppliers: db.prepare(`SELECT supplier_id, COUNT(*) n, SUM(price_cents) cents, SUM(supplier_cents) earned FROM sales
+        WHERE ${w} AND bad = 0 GROUP BY supplier_id ORDER BY cents DESC LIMIT 8`).all(...r),
+      buyers: db.prepare(`SELECT buyer_id, COUNT(DISTINCT order_id) orders, COUNT(*) n, SUM(price_cents) cents FROM sales
+        WHERE ${w} AND bad = 0 GROUP BY buyer_id ORDER BY cents DESC LIMIT 5`).all(...r),
+      days: db.prepare(`SELECT date(sold_at / 1000, 'unixepoch') day, COUNT(*) n, SUM(price_cents) cents FROM sales
+        WHERE ${w} AND bad = 0 GROUP BY day ORDER BY day DESC LIMIT 14`).all(...r),
+      paidOut: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) cents FROM payouts WHERE status = 'paid' AND COALESCE(resolved_at, created_at) >= ? AND COALESCE(resolved_at, created_at) < ?`).get(...r),
+      owed: db.prepare(`SELECT (SELECT COALESCE(SUM(balance_cents),0) FROM suppliers) balance,
+        (SELECT COALESCE(SUM(amount_cents),0) FROM ledger WHERE state IN ('held', 'frozen')) held,
+        (SELECT COALESCE(SUM(amount_cents),0) FROM payouts WHERE status IN ('requested', 'approved')) requested`).get(),
+    };
+  },
+  /** Raw rows for the CSV export. */
+  rows: (from, to = now()) => db.prepare('SELECT * FROM sales WHERE sold_at >= ? AND sold_at < ? ORDER BY sold_at').all(from, to),
 };
 
 // ---------- vouches, customers ----------
@@ -526,7 +591,7 @@ const giveaways = {
   end: (id) => db.prepare('UPDATE giveaways SET ended = 1 WHERE id = ?').run(id),
 };
 
-module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, products, codes, orders, suppliers, funds, trust, vouches, customers, tickets, giveaways, hashCode };
+module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, products, codes, orders, suppliers, funds, trust, sales, vouches, customers, tickets, giveaways, hashCode };
 
 // Adds server cape emojis to product rows (p.emoji, p.label). Loaded last to avoid a require loop.
 require('./capes');

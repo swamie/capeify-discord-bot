@@ -74,9 +74,14 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
   // Approved supplier payouts: spot the staff payment on its chain and mark the payout paid.
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
+  // Yesterday's sales recap in order logs, just after midnight UTC.
+  setInterval(safe(() => require('./features/stats').dailyRecap(client)), 10 * 60 * 1000);
   setInterval(safe(async () => {
     suppliers.releaseMatured();
-    for (const id of trust.promote()) await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload(), 'suppliers');
+    for (const id of trust.promote()) {
+      await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload(), 'suppliers');
+      await require('./features/notify').notifySupplier(client, id, t('supply.trusted_note', { hold: trust.holdHours(id) }));
+    }
   }), 5 * 60 * 1000);
   setInterval(safe(() => panels.endGiveaways(client)), 30 * 1000);
   const tag = require('./features/tag');

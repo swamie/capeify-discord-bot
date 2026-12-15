@@ -547,10 +547,10 @@ Got it. **{added}** codes at **{price}** are waiting for a quick staff check, th
 -# New suppliers' listings are checked and their money is held a bit longer. That stops once you're trusted.
 
 ## supply.review_ok_dm
-✅ Your listing of {count}x {product} at {price} is live.
+✅ Staff approved your listing: **{count}x {product}** at **{price}** is on sale now.
 
 ## supply.review_no_dm
-❌ Staff didn't approve your listing of {count}x {product} at {price}. Open a ticket in #support if you want to know why.
+❌ Staff didn't approve your listing of **{count}x {product}** at **{price}**, so those codes aren't on sale. Ask staff here if you want to know why.
 
 ## supply.strike_dm
 ⚠️ You got a strike ({strikes}/{max}): {why}. The buyer was made whole and your share for that code was taken back. Your other listings are off sale until staff check them again. At {max} strikes you're banned as a supplier.
@@ -603,13 +603,73 @@ Couldn't get the {coin} price right now ({error}). Try **Approve & pay** again i
 Reject
 
 ## supply.payout_paid_dm
-Your payout #{id} for {amount} was sent.
+💸 Your payout #{id} for **{amount}** was sent to your wallet.
 
 ## supply.payout_rejected_dm
-Your payout #{id} was rejected and the amount went back to your balance. Ask staff why.
+↩️ Your payout #{id} for **{amount}** was rejected and the money went back to your balance. Ask staff here if you want to know why.
 
 ## supply.sold_dm
-One of your {product} codes just sold for **{price}**. Your **{share}** is held for {hold} hours, then it moves to your balance.
+💰 One of your **{product}** codes just sold for **{price}** (order #{order}). Your **{share}** is held for {hold} hours, then it moves to your balance.
+
+## supply.sold_now
+💰 One of your **{product}** codes just sold for **{price}** (order #{order}). Your **{share}** is in your balance now.
+
+## supply.payout_approved_note
+✅ Staff approved your payout #{id} for **{amount}**. **{coinAmount}** is being sent to your {coin} wallet. You'll get the transaction link here once it lands.
+
+## supply.report_opened
+🚩 A buyer reported one of your **{product}** codes from order #{order} ({reason}). Staff are checking it. Your money from that order is frozen until they decide.
+
+## supply.report_dismissed
+✅ The report on order #{order} wasn't valid. Your money from that order is unfrozen.
+
+## supply.report_bad
+🚫 Staff found your **{product}** code on order #{order} was bad, so the buyer was {fix}. {back}
+
+## supply.report_fix_replaced
+sent a replacement
+
+## supply.report_fix_refunded
+refunded
+
+## supply.report_taken_back
+Your share for it ({amount}) was taken back from your {from}.
+
+## supply.code_failed_check
+🚫 One of your **{product}** codes failed the check when a buyer ordered it ({why}), so it was taken off sale and the buyer got another code. Make sure your other codes are unused.
+
+## supply.frozen_note
+🧊 Staff froze your supplier money. Nothing moves to your balance and you can't cash out until they unfreeze it.{reason}
+
+## supply.unfrozen_note
+✅ Staff unfroze your supplier money. Held money releases as normal again.{reason}
+
+## supply.trusted_note
+⭐ You're now a **trusted supplier**. Your listings skip staff review and your money is held {hold}h after a sale.
+
+## supply.untrusted_note
+↩️ You're back on new supplier rules. Your listings need a staff check and your money is held {hold}h after a sale.
+
+## supply.removed_dm
+🚫 You're no longer a supplier on Capeify. Your listings were taken off sale.{balance}
+
+## supply.removed_dm_balance
+ Your balance of {amount} is still yours, ask staff to pay it out.
+
+## supply.pulled_log
+📤 {mention} pulled **{count}x {product}** from sale{codes}. {left} left on sale.
+
+## supply.pulled_some
+📤 Pulled **{count}** {product} codes from sale: {codes}
+
+## supply.pulled_none
+Nothing was pulled. Every code in the box is still on sale.
+
+## supply.pull_typos
+✏️ {count} line(s) looked like one of your codes with a typo, so that code was kept as it was: {codes}. Your codes are never changed from this box.
+
+## supply.pull_stray
+❔ {count} line(s) didn't match any of your codes and were ignored. Use **Add codes** to list new ones.
 
 # Supplier application ticket (opens when someone applies)
 
@@ -783,6 +843,18 @@ New price per code (USD)
 
 ## desk.pull_modal_title
 Pull codes off sale
+
+## desk.pull_pick_cape
+Which cape do you want to pull codes from?
+
+## desk.pull_codes_label
+Your {product} codes on sale
+
+## desk.pull_codes_help
+Delete the line of each code you want off sale. Leave the rest. Clear the box to pull all.
+
+## desk.pull_expired
+That list is out of date. Press **Pull codes** again.
 
 ## desk.wallet_modal_title
 Payout wallet
