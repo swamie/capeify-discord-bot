@@ -113,8 +113,11 @@ async function enable(guild, progress = async () => {}) {
   await guild.channels.fetch();
   const failed = [];
   const snap = S.json('snapshot', {});
+  const archived = new Set(S.json('archives', []));
   const save = (c) => {
-    if (snap[c.id]) return;
+    // Keep the saved state only for a channel that is still sitting in the archive from an earlier cycle.
+    // Anything else (eg brought back by /layout sync since) gets its current state saved fresh.
+    if (snap[c.id] && archived.has(c.parentId)) return;
     snap[c.id] = { name: c.name, type: c.type, parent: c.parentId ?? null, position: c.rawPosition ?? 0, overwrites: c.permissionOverwrites.cache.map(ow) };
   };
 

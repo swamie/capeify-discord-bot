@@ -10,6 +10,8 @@ const releaseButton = (orderId) => button(`funds:release:${orderId}`, 'Release s
 /** Freezes an order's supplier money and logs it. Returns a short staff-facing line. */
 async function holdOrder(client, orderId, by, reason, { quiet = false } = {}) {
   const r = funds.holdOrder(orderId);
+  // Staff froze it on purpose: settling a buyer report later won't unfreeze it, only staff releasing it will.
+  if (r.frozen && by !== 'bot') funds.markStaffHold(orderId);
   if (!r.frozen) {
     const already = funds.releasedForOrder(orderId);
     return already

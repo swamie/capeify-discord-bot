@@ -151,7 +151,7 @@ Coin: **{coin}**
 {name}
 
 ## order.network_eth
-Ethereum (ERC-20)
+Ethereum (mainnet)
 
 ## order.network_erc20
 Ethereum (ERC-20) only
@@ -172,7 +172,7 @@ Copy amount
 Or pay on the invoice page: {link}
 
 ## order.pay_note
--# Send the **exact** amount in one transaction, down to the last digit. That's how we match it to your order. If your exchange takes its fee out of what you send, add the fee on top. This order expires {expires}. Once we see your payment the timer stops.
+-# Send the **exact** amount in one transaction, down to the last digit. That's how we match it to your order. Sending from an exchange? Check the amount that arrives is exact, as some take their fee out of it. If it doesn't match, hit **Get staff**. This order expires {expires}. Once we see your payment the timer stops.
 
 ## order.manual_note
 -# Staff will confirm your payment by hand. Post your transaction ID here once you've sent it.
@@ -209,6 +209,9 @@ A payment for this order is already on the way, so it can't be cancelled here. P
 
 ## order.check_hold_staff
 {staff} Order #{id} is paid but on hold: {reason}. Check the code by hand, then hit the button to send it.
+
+## order.force_short
+⚠️ Order #{id} is still missing a code and there's no stock to fill it at the price they paid. Add stock, or refund the buyer for the missing code by hand.
 
 ## order.force_button
 Send code anyway (staff)
@@ -561,6 +564,15 @@ Got it. **{added}** codes at **{price}** are waiting for a quick staff check, th
 ## supply.payout_paused
 Payouts are on hold right now. Your balance is safe. Open a ticket in #support if you have questions.
 
+## supply.payout_not_posted
+⚠️ Your payout request couldn't reach staff right now, so nothing was taken from your balance. Try again in a few minutes, or open a ticket.
+
+## supply.payout_requote_sent
+A payment for this payout is already on its way, so it can't be quoted again. [View the transaction]({link})
+
+## supply.payout_reject_sent
+A payment for this payout is already on its way, so it can't be rejected. If it's wrong, sort it out with the supplier first. [View the transaction]({link})
+
 ## supply.payout_low
 The minimum payout is **{min}** and you have **{available}** ready. Your balance stays put and keeps growing with each sale until it reaches {min}.
 
@@ -613,6 +625,12 @@ Reject
 
 ## supply.sold_now
 💰 One of your **{product}** codes just sold for **{price}** (order #{order}). Your **{share}** is in your balance now.
+
+## supply.sold_many
+💰 **{count}** of your **{product}** codes just sold for **{price}** in total (order #{order}). Your **{share}** is held for {hold} hours, then it moves to your balance.
+
+## supply.sold_many_now
+💰 **{count}** of your **{product}** codes just sold for **{price}** in total (order #{order}). Your **{share}** is in your balance now.
 
 ## supply.payout_approved_note
 ✅ Staff approved your payout #{id} for **{amount}**. **{coinAmount}** is being sent to your {coin} wallet. You'll get the transaction link here once it lands.
@@ -667,6 +685,9 @@ Nothing was pulled. Every code in the box is still on sale.
 
 ## supply.pull_typos
 ✏️ {count} line(s) looked like one of your codes with a typo, so that code was kept as it was: {codes}. Your codes are never changed from this box.
+
+## supply.pull_reserved
+⏳ {count} more of your codes for this cape are in a buyer's open order right now, so they couldn't be pulled. If the order doesn't go through, they come back to you here.
 
 ## supply.pull_stray
 ❔ {count} line(s) didn't match any of your codes and were ignored. Use **Add codes** to list new ones.
@@ -852,6 +873,9 @@ Your {product} codes on sale
 
 ## desk.pull_codes_help
 Delete the line of each code you want off sale. Leave the rest. Clear the box to pull all.
+
+## desk.pull_codes_help_some
+Your oldest {shown} of {total} codes. Delete a line to pull that code. Clearing it pulls these {shown}.
 
 ## desk.pull_expired
 That list is out of date. Press **Pull codes** again.

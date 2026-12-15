@@ -104,7 +104,8 @@ async function checkUtxo(order, coin) {
   const pending = BigInt(a.mempool_stats.funded_txo_sum);
   if (enough(confirmed)) return 'paid';
   if (enough(confirmed + pending)) return 'confirming';
-  if (confirmed + pending > 0n) return 'partial';
+  // Dust (under a tenth of the amount) doesn't count as part paid: it would hold the codes forever.
+  if ((confirmed + pending) * 10n >= want) return 'partial';
   return 'waiting';
 }
 
@@ -112,7 +113,7 @@ async function checkUtxo(order, coin) {
 /** Picks a tag 1..999 no other live order on this coin is using. */
 function pickTag(coin) {
   const used = new Set(db.prepare(`SELECT payment_id FROM orders WHERE coin = ? AND provider = 'wallet' AND payment_id IS NOT NULL
-    AND (status = 'pending' OR (status = 'expired' AND created_at > ?))`).all(coin.id, Date.now() - 24 * 3600000)
+    AND (status = 'pending' OR (status IN ('expired', 'cancelled') AND created_at > ?))`).all(coin.id, Date.now() - 24 * 3600000)
     .map((r) => Number(r.payment_id.split(':')[3])));
   for (let tag = 1; tag < 1000; tag++) if (!used.has(tag)) return tag;
   throw new Error(`Too many open ${coin.label} orders`);
@@ -124,6 +125,11 @@ function taggedUnits(base, coin, tag) {
   const rounded = ((base + step - 1n) / step) * step;
   return rounded + BigInt(tag) * step;
 }
+
+/** The smallest amount step shown to buyers. An order's amount is unique to within one step (the tag sits there). */
+const stepOf = (coin) => 10n ** BigInt(coin.decimals - coin.showDecimals);
+/** A payment matches if it's the exact amount, or a hair over it (less than one step, so it can't be another order's tag). */
+const matches = (got, want, coin) => got >= want && got < want + stepOf(coin);
 
 function claim(txid, orderId) {
   const seen = db.prepare('SELECT order_id FROM wallet_seen WHERE txid = ?').get(txid);
@@ -142,14 +148,15 @@ async function etherscan(params) {
 }
 
 async function checkEvm(order, coin) {
-  const want = order.payment_id.split(':')[2];
+  const want = BigInt(order.payment_id.split(':')[2]);
   const addr = env('ETH_ADDRESS').toLowerCase();
   const since = Math.floor(order.created_at / 1000) - 120;
   const rows = coin.kind === 'erc20'
     ? await etherscan({ action: 'tokentx', address: addr, contractaddress: coin.contract })
     : await etherscan({ action: 'txlist', address: addr });
-  const hit = rows.find((r) => r.to?.toLowerCase() === addr && r.value === want && Number(r.timeStamp) >= since && r.isError !== '1');
-  if (!hit || !claim(hit.hash, order.id)) return 'waiting';
+  // Every candidate, not just the first: an older payment of the same amount may already belong to another order.
+  const hit = rows.find((r) => r.to?.toLowerCase() === addr && matches(BigInt(r.value || 0), want, coin) && Number(r.timeStamp) >= since && r.isError !== '1' && claim(r.hash, order.id));
+  if (!hit) return 'waiting';
   return Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming';
 }
 
@@ -162,7 +169,7 @@ async function solRpc(method, params) {
   return data.result;
 }
 
-async function checkSol(order) {
+async function checkSol(order, coin) {
   const want = BigInt(order.payment_id.split(':')[2]);
   const addr = env('SOL_ADDRESS');
   const since = Math.floor(order.created_at / 1000) - 120;
@@ -176,11 +183,57 @@ async function checkSol(order) {
       const i = keys.indexOf(addr);
       solSeen.set(s.signature, i < 0 ? 0n : BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]));
     }
-    if (solSeen.get(s.signature) === want && claim(s.signature, order.id)) {
+    if (matches(solSeen.get(s.signature), want, coin) && claim(s.signature, order.id)) {
       return s.confirmationStatus === 'finalized' ? 'paid' : 'confirming';
     }
   }
   return 'waiting';
+}
+
+/**
+ * Payments into the shared ETH/token/SOL addresses in the last day that no order claimed (wrong amount, an exchange took
+ * its fee out, or paid after a cancel). Each comes back once, with the open order whose amount is closest, so staff can
+ * sort it out by hand. Only looks at coins that have an order from the last day.
+ */
+async function strays() {
+  const out = [];
+  const dayAgo = Math.floor(Date.now() / 1000) - 86400;
+  const settled = Math.floor(Date.now() / 1000) - 120; // give the order loop two minutes to claim it first
+  // Orders the money could have been meant for: not delivered yet, from the last day.
+  const recent = db.prepare(`SELECT * FROM orders WHERE provider = 'wallet' AND payment_id IS NOT NULL AND status != 'delivered' AND created_at > ?`).all(Date.now() - 86400000);
+  for (const coin of config.coins.filter((c) => c.kind !== 'utxo')) {
+    const mine = recent.filter((o) => o.coin === coin.id);
+    if (!mine.length) continue;
+    const minWant = mine.reduce((m, o) => { const w = BigInt(o.payment_id.split(':')[2]); return m === null || w < m ? w : m; }, null);
+    let incoming = [];
+    if (coin.kind === 'sol') {
+      const addr = env('SOL_ADDRESS');
+      if (!addr) continue;
+      const sigs = await solRpc('getSignaturesForAddress', [addr, { limit: 50, commitment: 'confirmed' }]);
+      incoming = sigs.filter((x) => !x.err && x.blockTime && x.blockTime > dayAgo && x.blockTime < settled && solSeen.has(x.signature))
+        .map((x) => ({ tx: x.signature, units: solSeen.get(x.signature) }));
+    } else {
+      const addr = env('ETH_ADDRESS').toLowerCase();
+      if (!addr || !env('ETHERSCAN_API_KEY')) continue;
+      const rows = coin.kind === 'erc20'
+        ? await etherscan({ action: 'tokentx', address: addr, contractaddress: coin.contract })
+        : await etherscan({ action: 'txlist', address: addr });
+      incoming = rows.filter((r) => r.to?.toLowerCase() === addr && r.isError !== '1' && Number(r.timeStamp) > dayAgo && Number(r.timeStamp) < settled)
+        .map((r) => ({ tx: r.hash, units: BigInt(r.value || 0) }));
+    }
+    for (const x of incoming) {
+      // Ignore dust and address-poisoning transfers: anything under a fifth of the smallest order.
+      if (x.units <= 0n || x.units * 5n < minWant) continue;
+      if (db.prepare('SELECT 1 FROM wallet_seen WHERE txid = ?').get(x.tx)) continue;
+      const k = `stray.${x.tx}`;
+      if (setting.get(k)) continue;
+      setting.set(k, '1');
+      const dist = (o) => { const d = BigInt(o.payment_id.split(':')[2]) - x.units; return d < 0n ? -d : d; };
+      const closest = mine.reduce((b, o) => (!b || dist(o) < dist(b) ? o : b), null);
+      out.push({ coin, tx: x.tx, amount: fmt(x.units, coin.decimals), closest, closestAmount: closest && fmt(BigInt(closest.payment_id.split(':')[2]), coin.decimals) });
+    }
+  }
+  return out;
 }
 
 // ---------- payment link + QR ----------
@@ -231,9 +284,10 @@ const wallet = {
     const coin = config.coins.find((c) => c.id === order.coin);
     if (!coin || !order.payment_id) return 'waiting';
     if (coin.kind === 'utxo') return checkUtxo(order, coin);
-    if (coin.kind === 'sol') return checkSol(order);
+    if (coin.kind === 'sol') return checkSol(order, coin);
     return checkEvm(order, coin);
   },
+  strays,
   /** Warns at startup about coins that can't work with the current .env. */
   missing() {
     const out = [];
@@ -249,7 +303,7 @@ const wallet = {
   },
   /** Shared pieces for supplier payouts (src/payments/payouts.js). */
   lib: { usdPrice, toUnits, fmt, payUri, getJson, solRpc, etherscan, CHAINS, QR_DIR },
-  _test: { deriveAddress, toUnits, taggedUnits, fmt, payUri, setFetch: (f) => { fetchImpl = f; cache.clear(); } },
+  _test: { deriveAddress, toUnits, taggedUnits, fmt, payUri, matches, strays, setFetch: (f) => { fetchImpl = f; cache.clear(); } },
 };
 
 module.exports = wallet;

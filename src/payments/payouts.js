@@ -13,7 +13,8 @@ const { lib } = require('./wallet');
 const W = config.wallet || {};
 // A wallet or exchange can shave a little off (withdrawal fees), so a payment this close still counts.
 const tolBp = () => BigInt(Math.round((W.payoutTolerancePercent ?? 1) * 100));
-const enough = (got, want) => got * 10000n >= want * (10000n - tolBp());
+// And at most 10% over: a payment that much bigger belongs to something else (another payout, or the supplier's own money).
+const enough = (got, want) => got * 10000n >= want * (10000n - tolBp()) && got * 100n <= want * 110n;
 
 const EXPLORER = { btc: 'https://mempool.space/tx/', ltc: 'https://litecoinspace.org/tx/', eth: 'https://etherscan.io/tx/', sol: 'https://solscan.io/tx/' };
 const explorerKey = (coin) => (coin.kind === 'utxo' ? coin.chain : coin.kind === 'sol' ? 'sol' : 'eth');
@@ -41,6 +42,8 @@ const sameAddr = (a, b) => Boolean(a) && (a === b || a.toLowerCase() === b.toLow
 async function checkUtxo(p, coin, want, since) {
   const txs = await lib.getJson(`${lib.CHAINS[coin.chain].api}/address/${p.address}/txs`);
   for (const tx of txs) {
+    // Sent from that address (the supplier moving their own coins, the change comes back): not a payout.
+    if ((tx.vin || []).some((i) => sameAddr(i.prevout?.scriptpubkey_address, p.address))) continue;
     const got = tx.vout.filter((o) => sameAddr(o.scriptpubkey_address, p.address)).reduce((a, o) => a + BigInt(o.value), 0n);
     if (!got || !enough(got, want)) continue;
     if (tx.status?.confirmed && tx.status.block_time < since) continue;

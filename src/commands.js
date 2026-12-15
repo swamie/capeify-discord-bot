@@ -1,5 +1,5 @@
 // Slash command definitions and handlers.
-const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require('discord.js');
+const { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } = require('discord.js');
 const STAT_PERIODS = Object.entries(require('./features/stats').PERIODS).map(([value, p]) => ({ name: p.label, value }));
 const config = require('../config.json');
 const { Card, note, usd, usdExact, t, asEdit } = require('./ui');
@@ -168,9 +168,21 @@ const defs = [
   maintenance.layoutDef,
 ];
 
+// Admin commands check in code too, in case someone loosens the command permissions in Server Settings > Integrations.
+const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild };
+// Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
+const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget']);
+
 async function run(interaction) {
   const name = interaction.commandName;
   const staff = guild.isStaff(interaction.member);
+  if (NEEDS[name] && !interaction.memberPermissions?.has(NEEDS[name])) return interaction.reply(note(t('common.no_permission')));
+  const sub = interaction.options.getSubcommand(false);
+  if (SLOW.has(`${name} ${sub}`)) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    // From here on, the handlers' reply() fills in that first answer.
+    interaction.reply = (p) => interaction.editReply(asEdit(p));
+  }
 
   if (name === 'setup') {
     const DELIVERY = { both: 'DM + Reveal button in the ticket', ticket: 'Reveal button in the ticket only', dm: 'DMs only (Reveal button if DMs are closed)' };
@@ -313,9 +325,13 @@ async function run(interaction) {
       const rows = db.prepare(`SELECT p.id AS pid, p.name, c.supplier_id, COUNT(*) n, MIN(c.price_cents) lo, MAX(c.price_cents) hi
         FROM codes c JOIN products p ON p.id = c.product_id WHERE c.status = 'available'
         GROUP BY p.id, c.supplier_id ORDER BY p.name, lo`).all();
-      const body = rows.length
-        ? rows.map((r) => `**${products.get(r.pid)?.label || r.name}** · ${r.supplier_id === 'house' ? 'House' : `<@${r.supplier_id}>`} · ${r.n} codes · ${usd(r.lo)}${r.hi !== r.lo ? `-${usd(r.hi)}` : ''}`).join('\n')
-        : 'No stock.';
+      const lines = rows.map((r) => `**${products.get(r.pid)?.label || r.name}** · ${r.supplier_id === 'house' ? 'House' : `<@${r.supplier_id}>`} · ${r.n} codes · ${usd(r.lo)}${r.hi !== r.lo ? `-${usd(r.hi)}` : ''}`);
+      // One message holds about 4000 characters.
+      const shown = [];
+      let len = 0;
+      for (const l of lines) { if (len + l.length > 3800) break; shown.push(l); len += l.length + 1; }
+      if (shown.length < lines.length) shown.push(`-# …and ${lines.length - shown.length} more`);
+      const body = rows.length ? shown.join('\n') : 'No stock.';
       return interaction.reply(note(body));
     }
   }
@@ -343,7 +359,7 @@ async function run(interaction) {
         if (msg) await msg.edit({ ...asEdit(shop.orderCard(orders.get(o.id), 'order.status_cancelled').payload()), attachments: [] }).catch(() => {});
       }
       await guild.log(interaction.client, new Card().text(`🚫 <@${interaction.user.id}> cancelled order #${o.id} for <@${o.user_id}>. Its codes are back on sale.`).payload(), 'orders');
-      return interaction.reply(note(`🚫 Cancelled order #${o.id}. Its codes are back on sale and <@${o.user_id}> can open a new one.`));
+      return interaction.reply(note(`🚫 Cancelled order #${o.id}. Its codes are back on sale and <@${o.user_id}> can open a new one.${o.pay_seen_at ? ' A payment was already seen on it, so refund that by hand.' : ''}`));
     }
     if (sub === 'info') {
       const cs = codes.forOrder(id);
@@ -358,18 +374,22 @@ async function run(interaction) {
     }
     if (sub === 'deliver') {
       if (o.status === 'delivered') return interaction.reply(note('Already delivered.'));
-      if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order.'));
+      if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order at the price they paid.'));
       if (o.status !== 'pending') orders.update(id, { status: 'pending' });
       await interaction.reply(note('Delivering.'));
-      return shop.deliver(interaction.client, id);
+      const r = await shop.deliver(interaction.client, id);
+      if (r === 'delivered') return interaction.editReply(asEdit(note(`✅ Delivered order #${id}.`)));
+      if (r === 'short') return interaction.editReply(asEdit(note(t('order.force_short', { id }))));
+      if (r === 'held') return interaction.editReply(asEdit(note(`⏸️ Order #${id} is on hold: a code failed the check. The ticket has the details and a Force button.`)));
+      return;
     }
     if (sub === 'replace') {
       const r = shop.replaceCode(id, interaction.options.getInteger('code'));
       if (r.error) return interaction.reply(note(`${r.error}${r.clawed ? ' Supplier share was clawed back.' : ''}`));
       // The new code goes to the buyer only (DM + Reveal button). Staff never see it.
-      await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: 1, code: r.code })] });
+      await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: interaction.options.getInteger('code'), code: r.code })] });
       shop.refreshShop(interaction.client);
-      return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : "The bad code's supplier share was already paid out, so sort that one by hand."}`));
+      return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}`));
     }
   }
 

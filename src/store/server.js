@@ -383,6 +383,11 @@ function start(hooks) {
   if (!port) return null;
   const host = process.env.STORE_HOST || S.host;
   const server = createStore(hooks);
+  // A busy port (the old process still shutting down) shouldn't take the whole bot down: log it and try again.
+  server.on('error', (e) => {
+    console.error(`Website store can't listen on ${host}:${port}: ${e.message}. Trying again in 15s.`);
+    if (e.code === 'EADDRINUSE') setTimeout(() => server.listen(port, host), 15000);
+  });
   server.listen(port, host, () => console.log(`Website store on http://${host}:${port}`));
   return server;
 }

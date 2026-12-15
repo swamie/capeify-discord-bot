@@ -4,7 +4,7 @@ const path = require('node:path');
 const {
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, MediaGalleryBuilder,
   MediaGalleryItemBuilder, AttachmentBuilder, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  SectionBuilder, ThumbnailBuilder,
+  SectionBuilder, ThumbnailBuilder, FileBuilder,
 } = require('discord.js');
 const config = require('../config.json');
 const { t } = require('./content');
@@ -74,6 +74,12 @@ class Card {
     if (!file || !fs.existsSync(file)) return this;
     this.c.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${name}`)));
     this.files.push(new AttachmentBuilder(file, { name }));
+    return this;
+  }
+  /** A file to download, from memory (eg a CSV export). */
+  file(buffer, name) {
+    this.c.addFileComponents(new FileBuilder().setURL(`attachment://${name}`));
+    this.files.push(new AttachmentBuilder(buffer, { name }));
     return this;
   }
   /** Text with a small image on the right (eg an avatar). */

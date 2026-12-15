@@ -137,11 +137,24 @@ test('daily recap: nothing on the first run, then yesterday in order logs once a
   setting.set('stats.daily', null);
   await stats.dailyRecap(client);
   assert.equal(client.in('ordlog').length, 0);
-  setting.set('stats.daily', '2000-01-01');
+  const dayStr = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const today = Math.floor(Date.now() / 86400000) * 86400000;
+  setting.set('stats.daily', dayStr(today - 86400000)); // yesterday's recap not posted yet
   await stats.dailyRecap(client);
   await stats.dailyRecap(client);
   assert.equal(client.in('ordlog').length, 1);
-  assert.match(client.in('ordlog')[0], /Daily recap/);
+  assert.match(client.in('ordlog')[0], new RegExp(`Daily recap · ${dayStr(today - 86400000)}`));
+  assert.equal(setting.get('stats.daily'), dayStr(today));
+  // the bot was down for two days: both missing days are posted, oldest first
+  setting.set('stats.daily', dayStr(today - 2 * 86400000));
+  await stats.dailyRecap(client);
+  assert.equal(client.in('ordlog').length, 3);
+  assert.match(client.in('ordlog')[1], new RegExp(dayStr(today - 2 * 86400000)));
+  // the post fails (no log channel): the day stays unposted and is tried again next time
+  setting.set('stats.daily', dayStr(today - 86400000));
+  const broken = { ...client, channels: { fetch: async () => null } };
+  await stats.dailyRecap(broken);
+  assert.equal(setting.get('stats.daily'), dayStr(today - 86400000));
   await new Promise((res) => setTimeout(res, 3500)); // let the debounced shop refresh finish before closing
   db.close();
 });

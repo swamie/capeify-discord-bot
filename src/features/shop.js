@@ -304,6 +304,8 @@ async function screenOrder(client, o, reprice) {
     if (!res.bad.length) return { ok: true, unknown: res.unknown };
     for (const b of res.bad) {
       const replacement = orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed');
+      // Delivered (staff Force) or cancelled while the check ran: the result no longer applies.
+      if (replacement?.stale) return { ok: false, stale: true, unknown: [] };
       const why = b.why === 'live' ? (b.detail || 'used or invalid') : 'record no longer valid';
       await guild.log(client, new Card().text(`🚫 Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.'}`).payload(), 'orders');
       if (b.why === 'live') {
@@ -333,23 +335,34 @@ async function holdForStaff(client, o, reason) {
   await guild.log(client, new Card().text(`⏸️ Order #${o.id} is paid but on hold: ${reason}. <#${o.channel_id}>`).payload(), 'actions');
 }
 
+const NO_STOCK = 'a code failed the check and there is no stock to swap in at the price they paid';
+/**
+ * Sends a paid order's codes. Returns 'delivered', 'held' (waiting on staff), 'short' (missing codes, no stock to fill),
+ * or 'done' (already delivered or gone).
+ */
 async function deliver(client, orderId, { force = false } = {}) {
   const pre = orders.get(orderId);
-  if (!pre || pre.status === 'delivered') return;
+  if (!pre || pre.status === 'delivered') return 'done';
+  // A code failed after payment earlier: fill the order back up first (as stock allows).
+  if (!orders.topUp(orderId)) {
+    await holdForStaff(client, orders.get(orderId), NO_STOCK);
+    return 'short';
+  }
   // Check 2 of 2: payment is in, check every code again right before it goes out.
   if (!force) {
     const second = await screenOrder(client, pre, false);
-    if (!second.ok) return holdForStaff(client, orders.get(orderId), second.short ? 'a code failed the check and there is no stock to swap in' : 'codes kept failing the check');
-    if (second.unknown.length) return holdForStaff(client, orders.get(orderId), "the code checker didn't answer");
+    if (second.stale) return 'done';
+    if (!second.ok) { await holdForStaff(client, orders.get(orderId), second.short ? NO_STOCK : 'codes kept failing the check'); return 'held'; }
+    if (second.unknown.length) { await holdForStaff(client, orders.get(orderId), "the code checker didn't answer"); return 'held'; }
   }
   const res = orders.fulfill(orderId);
-  if (!res) return;
+  if (!res) return 'done';
   const o = res.order;
-  const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   if (res.short) {
-    await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid but is missing codes. Sort it out by hand.`).payload(), 'actions');
-    return;
+    await holdForStaff(client, o, NO_STOCK);
+    return 'short';
   }
+  const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   const p = products.get(o.product_id);
   if (o.source === 'web') {
     // Website order: the codes show only on the buyer's private order page. Nothing is sent anywhere.
@@ -360,7 +373,7 @@ async function deliver(client, orderId, { force = false } = {}) {
     });
     await guild.log(client, new Card().text(`✅ Delivered website order #${o.id} · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes on the buyer's private order page${mailed ? ' and emailed' : ''}`).payload(), 'orders');
     refreshShop(client);
-    return;
+    return 'delivered';
   }
   const lines = res.codes.map((c, i) => t('order.delivered_code', { n: i + 1, code: codes.reveal(c) }));
   await editOrderCard(client, o, 'order.status_paid');
@@ -374,16 +387,27 @@ async function deliver(client, orderId, { force = false } = {}) {
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
   await guild.log(client, new Card().text(`✅ Delivered order #${o.id} to <@${o.user_id}> · ${o.quantity}x ${p?.label} · ${usdExact(o.total_cents)} · codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload(), 'orders');
   refreshShop(client);
+  return 'delivered';
 }
 
+/** One ping per supplier per order, however many of their codes were in it. */
 async function dmSupplierShares(client, shares, p, orderId) {
-  for (const s of shares) await tellSupplierSold(client, s, p, orderId);
+  const by = new Map();
+  for (const s of shares) {
+    const g = by.get(s.supplierId) || { ...s, price: 0, share: 0, count: 0 };
+    g.price += s.price;
+    g.share += s.share;
+    g.count++;
+    by.set(s.supplierId, g);
+  }
+  for (const g of by.values()) await tellSupplierSold(client, g, p, orderId);
 }
 
-/** Pings the supplier in their desk that one of their codes sold, and redraws their desk. */
+/** Pings the supplier in their desk that their code(s) sold, and redraws their desk. */
 async function tellSupplierSold(client, s, p, orderId) {
-  const vars = { product: p?.label || 'cape', price: usd(s.price), share: usd(s.share), hold: s.hold, order: orderId };
-  await notifySupplier(client, s.supplierId, t(s.hold > 0 ? 'supply.sold_dm' : 'supply.sold_now', vars));
+  const vars = { product: p?.label || 'cape', price: usd(s.price), share: usd(s.share), hold: s.hold, order: orderId, count: s.count || 1 };
+  const many = (s.count || 1) > 1;
+  await notifySupplier(client, s.supplierId, t(s.hold > 0 ? (many ? 'supply.sold_many' : 'supply.sold_dm') : (many ? 'supply.sold_many_now' : 'supply.sold_now'), vars));
   await require('./suppliers').refreshPanel(client, s.supplierId);
 }
 
@@ -406,6 +430,8 @@ async function paymentSeenNote(client, o, status) {
 
 const STATUS_KEY = { waiting: 'order.status_waiting', confirming: 'order.status_confirming', partial: 'order.status_partial' };
 let polling = false;
+const lastLook = new Map(); // order id -> when an ended (expired/cancelled) order was last checked
+const ENDED_EVERY_MS = 2 * 60000;
 async function pollPayments(client) {
   if (polling) return;
   polling = true;
@@ -413,6 +439,12 @@ async function pollPayments(client) {
     for (let o of orders.watchable()) {
       const prov = payments.providers[o.provider];
       if (!prov || o.provider === 'manual') continue;
+      const ended = o.status === 'expired' || o.status === 'cancelled';
+      // Ended orders are still watched for a day in case the money comes late, but only every couple of minutes.
+      if (ended) {
+        if (Date.now() - (lastLook.get(o.id) || 0) < ENDED_EVERY_MS) continue;
+        lastLook.set(o.id, Date.now());
+      }
       let status;
       try {
         status = await prov.check(o);
@@ -423,7 +455,10 @@ async function pollPayments(client) {
       const seen = status === 'confirming' || status === 'partial' || status === 'paid';
       if (seen && !o.pay_seen_at) {
         // Payment spotted: stop the 30 minute timer for good. The order only ends by delivery or staff.
-        if (o.status === 'expired' && status !== 'paid') {
+        if (ended && o.status === 'cancelled') {
+          await guild.log(client, new Card().text(`⚠️ Order #${o.id} was cancelled, but a payment for it just showed up. The bot will deliver it if there's stock at the price they paid. <@${o.user_id}>${o.channel_id ? ` <#${o.channel_id}>` : ''}`).payload(), 'actions');
+        }
+        if (ended && status !== 'paid') {
           // Seen after the hold ran out: grab codes again if there's stock (paid orders handle this below).
           if (!orders.rereserve(o.id)) {
             const k = `latepay.${o.id}`;
@@ -439,12 +474,12 @@ async function pollPayments(client) {
         o = orders.get(o.id);
       }
       if (status === 'paid') {
-        if (o.status === 'expired' && !orders.rereserve(o.id)) {
+        if ((o.status === 'expired' || o.status === 'cancelled') && !orders.rereserve(o.id)) {
           orders.update(o.id, { status: 'paid_no_stock' });
-          await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid after it expired and there's no stock left. Refund or deliver by hand. <#${o.channel_id}>`).payload(), 'actions');
+          await guild.log(client, new Card().text(`⚠️ Order #${o.id} was paid after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock left at the price they paid. Refund or deliver by hand. <@${o.user_id}>${o.channel_id ? ` <#${o.channel_id}>` : ''}`).payload(), 'actions');
           continue;
         }
-        if (o.status === 'expired') orders.update(o.id, { status: 'pending' });
+        if (o.status === 'expired' || o.status === 'cancelled') orders.update(o.id, { status: 'pending' });
         await deliver(client, o.id);
       } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
         await expire(client, o);
@@ -454,8 +489,23 @@ async function pollPayments(client) {
         if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
       }
     }
+    await reportStrays(client);
   } finally {
     polling = false;
+  }
+}
+
+/** Money that came into the shared ETH/token/SOL address and matches no order: tell staff once per transaction. */
+let lastStrayLook = 0;
+async function reportStrays(client) {
+  const prov = payments.providers.wallet;
+  if (!prov?.strays || Date.now() - lastStrayLook < ENDED_EVERY_MS) return;
+  lastStrayLook = Date.now();
+  let found = [];
+  try { found = await prov.strays(); } catch (e) { return console.warn('stray payments:', e.message); }
+  for (const x of found) {
+    const near = x.closest ? ` The closest order is #${x.closest.id} (<@${x.closest.user_id}>, ${x.closest.status}), which expected ${x.closestAmount} ${x.coin.label}. If it's theirs, \`/order deliver id:${x.closest.id}\`.` : '';
+    await guild.log(client, new Card().text(`❓ ${x.amount} ${x.coin.label} came into the shop wallet but doesn't match any order's amount, so nothing was delivered. Transaction: \`${x.tx}\`.${near}`).payload(), 'actions');
   }
 }
 
@@ -497,7 +547,7 @@ async function postVouch(interaction, orderId, comment) {
   const chId = guild.get('vouches');
   const ch = chId && (await interaction.client.channels.fetch(chId).catch(() => null));
   if (!ch) return interaction.reply(note(t('common.not_setup')));
-  orders.update(o.id, { vouched: 1 });
+  if (!db.prepare('UPDATE orders SET vouched = 1 WHERE id = ? AND COALESCE(vouched, 0) = 0').run(o.id).changes) return interaction.reply(note(t('vouch.already')));
   const number = vouches.add(o.id, o.user_id, o.total_cents, comment);
   const p = products.get(o.product_id);
   const u = interaction.user;
@@ -630,7 +680,9 @@ async function handle(interaction) {
       if (!staff) return interaction.reply(note(t('common.no_permission')));
       if (o.status === 'delivered') return interaction.reply(note(t('order.already_delivered')));
       await interaction.deferUpdate();
-      return deliver(interaction.client, o.id, { force: true });
+      const r = await deliver(interaction.client, o.id, { force: true });
+      if (r === 'short') return interaction.followUp(note(t('order.force_short', { id: o.id })));
+      return;
     }
     if (action === 'problem') {
       // Buyer on a delivered order: report form (wrong cape, used, invalid). Freezes the supplier's money.

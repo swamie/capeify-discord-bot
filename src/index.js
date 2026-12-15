@@ -58,17 +58,7 @@ client.once(Events.ClientReady, async (c) => {
     tokens.startHealthChecks();
   }
 
-  shop.clearHalfOpened(client);
-
-  // Website store (off unless STORE_PORT is set). Same process and database as the Discord shop.
-  require('./store/server').start({
-    screen: (o) => shop.screenOrder(client, o, true),
-    provider: payments.active(),
-    refresh: () => shop.refreshShop(client),
-    log: (text) => guild.log(client, new Card().text(text).payload(), 'orders').catch(() => {}),
-    nameOf: (id) => { const u = client.users.cache.get(id); return u ? (u.globalName || u.username) : null; },
-  });
-
+  // Background jobs start before anything optional, so a failure there can't stop payments being watched.
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
@@ -83,6 +73,21 @@ client.once(Events.ClientReady, async (c) => {
       await require('./features/notify').notifySupplier(client, id, t('supply.trusted_note', { hold: trust.holdHours(id) }));
     }
   }), 5 * 60 * 1000);
+  try { await shop.clearHalfOpened(client); } catch (e) { console.error('clearHalfOpened', e); }
+
+  // Website store (off unless STORE_PORT is set). Same process and database as the Discord shop.
+  try {
+    require('./store/server').start({
+      screen: (o) => shop.screenOrder(client, o, true),
+      provider: payments.active(),
+      refresh: () => shop.refreshShop(client),
+      log: (text) => guild.log(client, new Card().text(text).payload(), 'orders').catch(() => {}),
+      nameOf: (id) => { const u = client.users.cache.get(id); return u ? (u.globalName || u.username) : null; },
+    });
+  } catch (e) {
+    console.error('Website store failed to start:', e);
+  }
+
   setInterval(safe(() => panels.endGiveaways(client)), 30 * 1000);
   const tag = require('./features/tag');
   setTimeout(safe(() => tag.syncRole(client)), 60 * 1000);

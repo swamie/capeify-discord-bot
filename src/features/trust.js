@@ -85,6 +85,7 @@ async function giveStrike(interaction, supplierId, why) {
     await guild.log(interaction.client, new Card().text(`⚠️ Strike ${r.strikes}/${TR.strikesToBan || 2} for <@${supplierId}>: ${why}. Trust removed. Their ${reviews.length ? 'listings are off sale until you review them below' : 'new listings need review'}.`).payload(), 'suppliers');
     for (const rid of reviews) await guild.log(interaction.client, reviewCard(trust.review(rid), trust.review(rid).count), 'actions');
   }
+  require('./shop').refreshShop(interaction.client); // their codes just came off the shelf
   return r;
 }
 
@@ -181,15 +182,17 @@ async function sendToBuyer(client, o, card) {
 
 async function decideReport(interaction, action, id) {
   const r = trust.report(id);
-  if (!r || r.status !== 'open') return interaction.reply(note('Already handled.'));
+  // Taken in one step before anything slow, so a second click (or a second staff member) can't run it twice.
+  if (!r || !trust.claimReport(id)) return interaction.reply(note('Already handled.'));
   const o = orders.get(r.order_id);
   const by = interaction.user.id;
   const shop = require('./shop');
-  const done = (txt) => interaction.update(asEdit(new Card().text(`${txt} · report #${r.id}, order #${o.id} · by <@${by}>`).payload()));
+  await interaction.deferUpdate();
+  const done = (txt) => interaction.editReply(asEdit(new Card().text(`${txt} · report #${r.id}, order #${o.id} · by <@${by}>`).payload()));
 
   if (action === 'dismiss') {
-    trust.closeReport(id, 'dismissed');
-    funds.releaseOrder(o.id);
+    trust.finishReport(id, 'dismissed');
+    funds.releaseAfterReport(o.id);
     await sendToBuyer(interaction.client, o, new Card().text(t('report.dismissed_buyer', { id: o.id })));
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_dismissed', { order: o.id }));
     return done('❎ Not valid, money unfrozen');
@@ -200,7 +203,10 @@ async function decideReport(interaction, action, id) {
   let badBack = null;
   if (action === 'replace') {
     const res = shop.replaceById(o.id, r.code_id);
-    if (res.error && !res.bad) return interaction.reply(note(res.error));
+    if (res.error && !res.bad) {
+      db.prepare(`UPDATE reports SET status = 'open' WHERE id = ? AND status = 'handling'`).run(id);
+      return interaction.followUp(note(res.error));
+    }
     if (res.error) {
       // No stock to swap in: the code is flagged and the money is back, so refund instead.
       action = 'refund';
@@ -224,8 +230,8 @@ async function decideReport(interaction, action, id) {
     line = `💸 Refund owed: ${usd(code.price_cents)}${back.cents ? ` (${usd(back.cents)} taken back from the supplier's ${back.from})` : ''}`;
     badBack = back;
   }
-  trust.closeReport(id, action === 'replace' ? 'replaced' : 'refunded');
-  funds.releaseOrder(o.id); // the bad code's share is reversed, the rest of the order goes back on its normal hold
+  trust.finishReport(id, action === 'replace' ? 'replaced' : 'refunded');
+  funds.releaseAfterReport(o.id); // the bad code's share is reversed, the rest of the order goes back on its normal hold
   let strikeTxt = '';
   if (r.supplier_id && r.supplier_id !== 'house') {
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_bad', {

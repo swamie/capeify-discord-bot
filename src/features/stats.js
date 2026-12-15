@@ -3,7 +3,6 @@
 //   /stats summary  money, orders, top capes, suppliers, buyers, coins and days for a period
 //   /stats export   the raw sales as a CSV file
 // A recap of the day before is posted in order logs every day just after midnight UTC.
-const { AttachmentBuilder } = require('discord.js');
 const { Card, note, usd, coinById } = require('../ui');
 const { sales, products, setting } = require('../db');
 const guild = require('../guild');
@@ -18,8 +17,10 @@ const PERIODS = {
   all: { label: 'All time', from: () => 0 },
 };
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
-const who = (id) => (id === 'house' ? 'House stock' : `<@${id}>`);
+const who = (id) => (id === 'house' ? 'House stock' : String(id).startsWith('web:') ? `Website buyer ${String(id).slice(4, 10)}` : `<@${id}>`);
 const capeName = (r) => products.get(r.product_id)?.label || r.product || 'Removed cape';
+/** The plain cape name, with no custom emoji markup (for the CSV). */
+const capePlain = (r) => products.get(r.product_id)?.name || r.product || 'Removed cape';
 
 function summaryText(s, title) {
   const kept = s.orders.fees + s.codes.house;
@@ -42,12 +43,14 @@ function summaryText(s, title) {
 }
 
 const csvCell = (v) => {
-  const x = v === null || v === undefined ? '' : String(v);
-  return /[",\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
+  let x = v === null || v === undefined ? '' : String(v);
+  // A cell starting with = + - @ would run as a formula in Excel or Sheets (numbers like -1.00 are left alone).
+  if (/^[=+\-@\t\r]/.test(x) && !/^-?\d+(\.\d+)?$/.test(x)) x = `'${x}`;
+  return /[",\r\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
 };
 function csv(rows) {
   const head = ['sold_at_utc', 'order', 'cape', 'supplier_id', 'buyer_id', 'price_usd', 'supplier_usd', 'capeify_usd', 'coin', 'source', 'replacement', 'bad'];
-  const out = rows.map((r) => [new Date(r.sold_at).toISOString(), r.order_id, capeName(r), r.supplier_id, r.buyer_id,
+  const out = rows.map((r) => [new Date(r.sold_at).toISOString(), r.order_id, capePlain(r), r.supplier_id, r.buyer_id,
     (r.price_cents / 100).toFixed(2), (r.supplier_cents / 100).toFixed(2), (r.house_cents / 100).toFixed(2), r.coin, r.source, r.replacement, r.bad].map(csvCell).join(','));
   return [head.join(','), ...out].join('\n');
 }
@@ -60,21 +63,35 @@ async function command(interaction) {
   const from = period.from();
   if (sub === 'export') {
     const rows = sales.rows(from);
-    const file = new AttachmentBuilder(Buffer.from(csv(rows)), { name: `capeify-sales-${key}-${day(Date.now())}.csv` });
-    return interaction.reply({ ...note(`📄 ${rows.length} sales · ${period.label}. Opens in Excel or Google Sheets.`), files: [file] });
+    const card = new Card().text(`📄 ${rows.length} sales · ${period.label}. Opens in Excel or Google Sheets.`)
+      .file(Buffer.from(csv(rows)), `capeify-sales-${key}-${day(Date.now())}.csv`);
+    return interaction.reply(card.payload({ ephemeral: true }));
   }
   return interaction.reply(note(summaryText(sales.stats(from), `Capeify stats · ${period.label}`)));
 }
 
-/** Once a day, just after midnight UTC: yesterday's recap in order logs. */
+/**
+ * Once a day, just after midnight UTC: the recap of each finished day not posted yet (up to a week, if the bot was down)
+ * in order logs. A day only counts as posted once the message actually went out, so a failed post is tried again.
+ */
+let recapping = false;
 async function dailyRecap(client) {
+  if (recapping) return;
   const today = startOfDay(Date.now());
   const done = setting.get('stats.daily');
   if (done === day(today)) return;
-  setting.set('stats.daily', day(today));
-  if (!done) return; // first run after an install: start counting from tomorrow
-  const s = sales.stats(today - DAY, today);
-  await guild.log(client, new Card().text(summaryText(s, `Daily recap · ${day(today - DAY)}`)).payload(), 'orders');
+  if (!done) return setting.set('stats.daily', day(today)); // first run after an install: start counting from tomorrow
+  recapping = true;
+  try {
+    // stats.daily is the first day whose recap hasn't gone out yet.
+    for (let d = Math.max(Date.parse(`${done}T00:00:00Z`), today - 7 * DAY); d < today; d += DAY) {
+      const msg = await guild.log(client, new Card().text(summaryText(sales.stats(d, d + DAY), `Daily recap · ${day(d)}`)).payload(), 'orders');
+      if (!msg) return; // log channel missing or Discord down: try again next time
+      setting.set('stats.daily', day(d + DAY));
+    }
+  } finally {
+    recapping = false;
+  }
 }
 
 module.exports = { command, dailyRecap, PERIODS, _test: { summaryText, csv } };
