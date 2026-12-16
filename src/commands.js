@@ -172,7 +172,8 @@ const defs = [
 // Admin commands check in code too, in case someone loosens the command permissions in Server Settings > Integrations.
 const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild };
 // Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
-const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust']);
+const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust',
+  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'funds resume']);
 
 async function run(interaction) {
   const name = interaction.commandName;
