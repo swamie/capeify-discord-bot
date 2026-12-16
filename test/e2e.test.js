@@ -133,7 +133,11 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   assert.equal(db.prepare(`SELECT COUNT(*) n FROM reviews WHERE supplier_id = ?`).get(A).n, 0, 'no staff review opened by the check');
   const go = press(`sup:list:go:${A}`, A);
   await sup.handle(go.i);
-  assert.match(text(go.out.updates[0]), /staff check/);
+  assert.match(text(go.out.updates[0]), /Checking your \*\*3\*\* codes with Microsoft.*hold on/s, 'says straight away that it is checking');
+  assert.match(text(go.out.updates.at(-1)), /staff check/);
+  const again = press(`sup:list:go:${A}`, A);
+  await sup.handle(again.i);
+  assert.match(text(again.out.updates[0] || again.out.replies[0]), /timed out|Press \*\*Add codes\*\* again/, 'after it finished, the old button says so');
   assert.equal(supCount(A, 'review'), 3);
   const rid = db.prepare(`SELECT id FROM reviews WHERE supplier_id = ? AND status = 'open'`).get(A).id;
 

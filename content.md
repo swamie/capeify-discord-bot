@@ -549,6 +549,19 @@ Change
 ## supply.check_cancel
 Cancel
 
+## supply.checking
+Checking your **{count}** codes with Microsoft before they go on sale. This takes about **{time}**, so hold on: this message updates by itself when it's done.
+-# No need to press anything again.
+
+## supply.checking_progress
+Checked **{done}** of **{count}** codes, about **{time}** to go. Hold on, this message updates by itself.
+
+## supply.check_crashed
+Something went wrong while checking your codes, so nothing was listed. Press **Add codes** and try again, or ping staff if it keeps happening.
+
+## supply.check_busy
+Still checking your codes, hold on. The message above updates by itself when it's done.
+
 ## supply.check_expired
 That listing check timed out. Press **Add codes** again.
 

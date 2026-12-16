@@ -181,11 +181,21 @@ async function checkOrder(orderId) {
  * Returns { good: [code], bad: [{ code, why, wrongItem }], unknown: [code], unknownWhy }.
  * Unknown codes (checker down, no working tokens) are not put on sale. The caller sends them to staff review.
  */
-async function checkListing(productId, list) {
+/** About how long checking n codes takes, in seconds (Microsoft: one check per token every spacingSeconds). */
+function estimateSeconds(n) {
+  if (!enabled()) return 0;
+  if (!useMicrosoft()) return n * 2;
+  const tokens = Math.max(1, microsoft().tokenCount());
+  return Math.ceil((n * Math.max((CC.microsoft?.spacingSeconds ?? 7.5) / tokens, 1)));
+}
+
+/** onProgress(done, total) runs after each code, so the supplier can see it moving. */
+async function checkListing(productId, list, onProgress = null) {
   const product = products.get(productId);
   const out = { good: [], bad: [], unknown: [], unknownWhy: '' };
   if (!enabled()) return { good: list, bad: [], unknown: [] };
-  for (const code of list) {
+  for (const [i, code] of list.entries()) {
+    if (onProgress) await Promise.resolve(onProgress(i, list.length)).catch(() => {});
     const r = await checkOne(code, product);
     if (r.state === 'bad') out.bad.push({ code, why: r.why, wrongItem: r.wrongItem });
     else if (r.state === 'unknown') { out.unknown.push(code); out.unknownWhy ||= r.reason || "the checker didn't answer"; }
@@ -194,4 +204,4 @@ async function checkListing(productId, list) {
   return out;
 }
 
-module.exports = { checkOrder, checkListing, checkOne, liveCheck, itemMatches, identify, learn, capeForName, enabled, useMicrosoft };
+module.exports = { estimateSeconds, checkOrder, checkListing, checkOne, liveCheck, itemMatches, identify, learn, capeForName, enabled, useMicrosoft };

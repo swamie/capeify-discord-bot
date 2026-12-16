@@ -56,6 +56,10 @@ function addModal(house, prefill = null) {
 // ---------- listing check: the itemised price before anything goes on sale ----------
 const pendingListings = new Map(); // supplier id -> { pid, cents, pasted, at } waiting for "List them"
 const PENDING_MS = 15 * 60000;
+const listingBusy = new Set(); // suppliers whose codes are being checked right now
+
+/** "45 seconds", "3 minutes". */
+const humanTime = (sec) => (sec < 60 ? `${Math.max(5, Math.ceil(sec / 5) * 5)} seconds` : `${Math.ceil(sec / 60)} minute${Math.ceil(sec / 60) === 1 ? '' : 's'}`);
 
 /**
  * Itemised price of one code at `cents`: the supplier's price, Capeify's fee (the buyer pays it on top), the final
@@ -738,18 +742,29 @@ function precheckListing(uid, { pid, cents, pasted }, { dry = false } = {}) {
 
 /** "List them": checks every code and puts them on sale (or in staff review). The interaction is already deferred. */
 async function listCodes(interaction, uid, l) {
-  const say = (txt) => interaction.editReply(asEdit(note(txt)));
+  // Discord only lets the bot edit this message for 15 minutes; a long check posts the result in their desk instead.
+  const say = (txt) => interaction.editReply(asEdit(note(txt))).catch(() => notifySupplier(interaction.client, uid, txt));
   const { pid, cents } = l;
   // Checked again: the shelf may have changed while the supplier looked at the breakdown.
   const pre = precheckListing(uid, l);
-  if (pre.error) return say(pre.error);
+  if (pre.error) {
+    console.log(`Listing: ${uid} stopped before checking: ${pre.error.split('\n')[0].slice(0, 120)}`);
+    return say(pre.error);
+  }
   const { already, gate: g } = pre;
   for (const c of pre.raw) {
     const row = codes.find(c);
     if (row && row.status === 'removed' && row.supplier_id === uid) codes.forget(row.id);
   }
   // Check each code before it goes anywhere: used codes and codes for a different cape are refused.
-  const chk = await codecheck.checkListing(pid, pre.raw);
+  let lastEdit = Date.now();
+  const progress = async (done, total) => {
+    if (!done || Date.now() - lastEdit < 8000) return; // at most every 8 seconds
+    lastEdit = Date.now();
+    await interaction.editReply(asEdit(note(t('supply.checking_progress', { done, count: total, time: humanTime(codecheck.estimateSeconds(total - done)) })))).catch(() => {});
+  };
+  const chk = await codecheck.checkListing(pid, pre.raw, progress);
+  console.log(`Listing: ${uid} checked ${pre.raw.length}: ${chk.good.length} good, ${chk.bad.length} failed, ${chk.unknown.length} unchecked`);
   const list = chk.good;
   const p = products.get(pid);
   if (chk.bad.length) {
@@ -818,6 +833,7 @@ async function handle(interaction) {
   if (id.startsWith('sup:list:')) {
     const [, , action, owner] = id.split(':');
     if (owner !== uid) return interaction.reply(note(t('desk.not_yours')));
+    if (listingBusy.has(uid)) return interaction.reply(note(t('supply.check_busy')));
     const l = pendingListings.get(uid);
     if (!l || Date.now() - l.at > PENDING_MS) {
       pendingListings.delete(uid);
@@ -826,8 +842,22 @@ async function handle(interaction) {
     if (action === 'edit') return interaction.showModal(addModal(false, l));
     pendingListings.delete(uid);
     if (action === 'cancel') return interaction.update(asEdit(note(t('supply.check_cancelled'))));
-    await interaction.deferUpdate(); // checking the codes can take a while
-    return listCodes(interaction, uid, l);
+    // Say straight away that the codes are being checked and roughly how long it takes; the message updates when done.
+    listingBusy.add(uid);
+    const started = Date.now();
+    console.log(`Listing: ${uid} started checking ${l.pasted.length} code(s) for product ${l.pid}`);
+    try {
+      await interaction.update(asEdit(note(t('supply.checking', { count: l.pasted.length, time: humanTime(codecheck.estimateSeconds(l.pasted.length)) }))));
+      return await listCodes(interaction, uid, l);
+    } catch (e) {
+      // Never leave the supplier staring at "checking": say it failed, and log why (no codes in the log).
+      console.error(`Listing: ${uid} failed after ${Math.round((Date.now() - started) / 1000)}s:`, e);
+      const txt = t('supply.check_crashed');
+      await interaction.editReply(asEdit(note(txt))).catch(() => notifySupplier(interaction.client, uid, txt));
+    } finally {
+      listingBusy.delete(uid);
+      console.log(`Listing: ${uid} done in ${Math.round((Date.now() - started) / 1000)}s`);
+    }
   }
   if (id.startsWith('sup:payok:')) {
     if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));

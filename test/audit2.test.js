@@ -157,6 +157,28 @@ test('pulling every code and listing again lower goes straight to the listing ch
   await sup.handle(press('sup:list:cancel:801', '801').i);
 });
 
+test('List them says it is checking at once, shows progress, and a second click while it runs says hold on', async () => {
+  clear();
+  const codecheck = require('../src/codecheck');
+  const real = codecheck.checkListing;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  codecheck.checkListing = async (_pid, raw, onProgress) => { await onProgress?.(0, raw.length); await gate; return { good: raw, bad: [], unknown: [] }; };
+  const fields = { getTextInputValue: (k) => (k === 'price' ? '4' : 'AAAAA-M0001-11111-22222-33333\nAAAAA-M0002-11111-22222-33333'), getStringSelectValues: () => [String(pid)] };
+  await sup.handle(press('sup:addmodal:me', '801', { fields }).i);
+  const go = press('sup:list:go:801', '801');
+  const running = sup.handle(go.i);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.match(text(go.out.updates[0]), /Checking your \*\*2\*\* codes with Microsoft/);
+  const again = press('sup:list:go:801', '801');
+  await sup.handle(again.i);
+  assert.match(text(again.out.replies[0]), /Still checking your codes, hold on/);
+  release();
+  await running;
+  assert.match(text(go.out.updates.at(-1)), /codes at \*\*\$4\*\*/);
+  codecheck.checkListing = real;
+});
+
 test('approving a listing whose codes were pulled meanwhile says so and announces nothing', async () => {
   const rid = trust.openReview('802', pid, 200);
   codes.add(pid, '802', 200, ['BBBBB-F0001-11111-22222-33333'], 'review', rid);
