@@ -10,6 +10,7 @@ const vet = require('./trust');
 const codecheck = require('../codecheck');
 const payouts = require('../payments/payouts');
 const { notifySupplier } = require('./notify');
+const prices = require('./prices');
 
 const SHOP = config.shop;
 const TR = config.trust || {};
@@ -98,14 +99,7 @@ async function command(interaction) {
       if (n) await logPull(interaction.client, uid, p, n, []);
       return interaction.reply(note(t('supply.removed', { count: n, product: p.label })));
     }
-    const cents = parsePrice(interaction.options.getNumber('price'));
-    if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
-    const n = codes.reprice(uid, pid, cents);
-    refreshShop(interaction.client);
-    refreshPanel(interaction.client, uid);
-    await interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) })));
-    if (n) await pingUndercut(interaction.client, pid, cents, uid).catch((e) => console.warn('undercut', e.message));
-    return;
+    return setPrice(interaction, uid, p, parsePrice(interaction.options.getNumber('price')));
   }
   if (sub === 'payout') {
     const coin = coinById(interaction.options.getString('coin'));
@@ -113,10 +107,35 @@ async function command(interaction) {
   }
 }
 
-/** /house add: staff only. The command itself is hidden from non-staff, and this checks again. */
+/** /house is gone: house stock is listed from a supplier desk like anyone else's. Kept for an old cached command. */
 async function houseCommand(interaction) {
-  if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
-  return interaction.showModal(addModal(true));
+  return interaction.reply(note(t('supply.house_gone')));
+}
+
+/**
+ * Why a supplier can't list a cape at `cents`, or null if they can. Whoever already has the cheapest listing of a cape
+ * (on their own, not tied) can't go lower than it: there's nobody left to undercut.
+ */
+function cheapestBlock(uid, pid, cents) {
+  const mine = codes.lowestOf(uid, pid);
+  if (mine == null || cents >= mine) return null;
+  const others = codes.lowestOthers(uid, pid);
+  if (others != null && others <= mine) return null;
+  return t(others == null ? 'supply.cheapest_only' : 'supply.cheapest_already', { product: products.get(pid)?.label || 'that cape', yours: usd(mine), next: others == null ? '' : usd(others) });
+}
+
+/** Set price from /supply price or the desk form: every one of their codes for that cape moves to the new price. */
+async function setPrice(interaction, uid, p, cents) {
+  if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
+  const block = cheapestBlock(uid, p.id, cents);
+  if (block) return interaction.reply(note(block));
+  const from = codes.lowestOf(uid, p.id);
+  const n = codes.reprice(uid, p.id, cents);
+  if (n && from !== cents) prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
+  refreshShop(interaction.client);
+  await interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) })));
+  await refreshPanel(interaction.client, uid);
+  if (n) await pingUndercut(interaction.client, p.id, cents, uid).catch((e) => console.warn('undercut', e.message));
 }
 
 /** Cashes out the whole ready balance. Returns the text to show the supplier. */
@@ -238,7 +257,7 @@ function panelCard(uid) {
   const min = SHOP.minPayoutUsd * 100;
   const c = new Card()
     .text(t('desk.title', { mention: `<@${uid}>` }))
-    .text(t('desk.money', { ready: usd(s.balance_cents), held: usd(suppliers.pendingCents(uid)), sold: sold.n, gross: usd(sold.gross), earned: usd(sold.earned) }))
+    .text(t('desk.money', { ready: usd(s.balance_cents), held: usd(suppliers.pendingCents(uid)), sold: sold.n, gross: usd(sold.gross), earned: usd(sold.earned), cut: SHOP.houseCutPercent }))
     .text(t('desk.live', { listed: live.available, review: live.review }))
     .divider()
     .text(t('desk.listings_title'))
@@ -363,6 +382,7 @@ function planPull(shown, text) {
 }
 
 async function logPull(client, uid, p, n, list) {
+  prices.note(p.id, { uid, kind: 'pulled', count: n });
   const left = codes.listingsFor(uid).filter((r) => r.product_id === p.id).reduce((a, r) => a + r.count, 0);
   const shown = list.slice(0, 15).map(maskCode).join(', ');
   await guild.log(client, new Card().text(t('supply.pulled_log', { mention: `<@${uid}>`, count: n, product: p.label, codes: shown ? ` (${shown}${list.length > 15 ? ', …' : ''})` : '', left })).payload(), 'suppliers');
@@ -468,7 +488,7 @@ function salesText(uid, staff = false) {
   }));
   if (!staff) return [t('desk.sales_title'), ...lines].join('\n');
   const tot = suppliers.soldTotals(uid);
-  const head = t('desk.sales_title_staff', { mention: `<@${uid}>`, n: tot.n, gross: usd(tot.gross), earned: usd(tot.earned), ready: usd(suppliers.get(uid)?.balance_cents || 0), held: usd(suppliers.pendingCents(uid)) });
+  const head = t('desk.sales_title_staff', { cut: SHOP.houseCutPercent, mention: `<@${uid}>`, n: tot.n, gross: usd(tot.gross), earned: usd(tot.earned), ready: usd(suppliers.get(uid)?.balance_cents || 0), held: usd(suppliers.pendingCents(uid)) });
   // One message holds about 4000 characters, so keep the newest lines that fit and say how many are left out.
   const out = [];
   let len = head.length + 120;
@@ -512,14 +532,7 @@ async function handleDesk(interaction) {
         await interaction.reply(note(t('supply.removed', { count: n, product: p.label })));
         return refreshPanel(client, uid);
       }
-      const cents = parsePrice(interaction.fields.getTextInputValue('price'));
-      if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
-      const n = codes.reprice(uid, pid, cents);
-      refreshShop(client);
-      await interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) })));
-      await refreshPanel(client, uid);
-      if (n) await pingUndercut(client, pid, cents, uid);
-      return;
+      return setPrice(interaction, uid, p, parsePrice(interaction.fields.getTextInputValue('price')));
     }
     if (what === 'wallet') {
       const coin = coinById(interaction.fields.getStringSelectValues('coin')[0]);
@@ -689,7 +702,7 @@ async function handle(interaction) {
   }
   if (id.startsWith('sup:addmodal:')) {
     const house = id.endsWith(':house');
-    if (house && !guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+    if (house) return interaction.reply(note(t('supply.house_gone'))); // house stock is listed from a supplier desk now
     if (!house && !isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
     if (!house && !agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
     const pid = Number(interaction.fields.getStringSelectValues('product')[0]);
@@ -708,6 +721,8 @@ async function handle(interaction) {
       else raw.push(c);
     }
     if (!raw.length) return interaction.reply(note(alreadyText(already) || t('supply.none_added')));
+    const block = !house && cheapestBlock(uid, pid, cents);
+    if (block) return interaction.reply(note(block));
     const g = vet.gate(owner, pid, cents, raw.length);
     if (g.error) return interaction.reply(note(g.error));
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -723,6 +738,7 @@ async function handle(interaction) {
     await vet.afterAdd(interaction.client, g, added);
     // Codes the checker couldn't check are never put on sale. They wait in their own staff review.
     const held = chk.unknown.length ? await vet.holdUnchecked(interaction.client, owner, pid, cents, chk.unknown, chk.unknownWhy) : 0;
+    if (added && g.status === 'available') prices.note(pid, { uid: owner, kind: 'listed', to: cents, count: added });
     refreshShop(interaction.client);
     if (!house) {
       refreshPanel(interaction.client, uid);

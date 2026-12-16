@@ -298,6 +298,7 @@ async function handle(interaction) {
     const r = trust.decideReview(Number(raw), action === 'ok');
     if (!r) return interaction.reply(note('Already handled.'));
     const p = products.get(r.product_id);
+    if (action === 'ok') require('./prices').note(r.product_id, { uid: r.supplier_id, kind: 'listed', to: r.price_cents, count: r.count });
     await notifySupplier(interaction.client, r.supplier_id, t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, price: usd(r.price_cents) }));
     require('./shop').refreshShop(interaction.client);
     if (r.supplier_id !== 'house') {

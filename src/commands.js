@@ -51,7 +51,9 @@ const defs = [
       .addChannelOption((o) => o.setName('transcripts').setDescription('Where closed ticket transcripts are posted').addChannelTypes(ChannelType.GuildText))
       .addChannelOption((o) => o.setName('staff_actions').setDescription('Logs that need a staff decision: reviews, payouts, reports, stuck orders').addChannelTypes(ChannelType.GuildText))
       .addChannelOption((o) => o.setName('order_logs').setDescription('Order logs: deliveries and cancels').addChannelTypes(ChannelType.GuildText))
-      .addChannelOption((o) => o.setName('supplier_logs').setDescription('Supplier logs: accepted, declined, strikes, bans, money freezes').addChannelTypes(ChannelType.GuildText)))
+      .addChannelOption((o) => o.setName('supplier_logs').setDescription('Supplier logs: accepted, declined, strikes, bans, money freezes').addChannelTypes(ChannelType.GuildText))
+      .addChannelOption((o) => o.setName('supplier_changes').setDescription('Staff view of price changes: who changed what, linked to their desk').addChannelTypes(ChannelType.GuildText))
+      .addRoleOption((o) => o.setName('staff_actions_ping').setDescription('Role pinged on every new staff-actions post')))
     .addSubcommand((s) => s.setName('show').setDescription('Show current setup'))
     .addSubcommand((s) => s.setName('tagrole').setDescription('Role the bot gives to members wearing the server tag')
       .addRoleOption((o) => o.setName('role').setDescription('Leave empty to turn the tag role off')))
@@ -79,8 +81,6 @@ const defs = [
       .addStringOption((o) => o.setName('coin').setDescription('Coin').setRequired(true).addChoices(...coinChoices))
       .addStringOption((o) => o.setName('address').setDescription('Your wallet address').setRequired(true))),
   // Staff only, and hidden from everyone else. House stock used to be an option on /supply add, where anyone could see it.
-  new SlashCommandBuilder().setName('house').setDescription('Staff: house stock (no supplier, no cut)').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
-    .addSubcommand((s) => s.setName('add').setDescription('Add cape codes as house stock')),
   new SlashCommandBuilder().setName('product').setDescription('Manage capes for sale').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('add').setDescription('Add a cape type')
       .addStringOption((o) => o.setName('name').setDescription('Name, eg Migrator cape').setRequired(true))
@@ -217,10 +217,12 @@ async function run(interaction) {
     if (gen) setting.set('panelch.general', gen.id);
     const tr = interaction.options.getChannel('transcripts');
     if (tr) guild.set('transcripts', tr.id);
-    for (const [opt, key] of [['staff_actions', 'logActions'], ['order_logs', 'logOrders'], ['supplier_logs', 'logSuppliers']]) {
+    for (const [opt, key] of [['staff_actions', 'logActions'], ['order_logs', 'logOrders'], ['supplier_logs', 'logSuppliers'], ['supplier_changes', 'logSupplierChanges']]) {
       const c = interaction.options.getChannel(opt);
       if (c) guild.set(key, c.id);
     }
+    const ping = interaction.options.getRole('staff_actions_ping');
+    if (ping) guild.set('actionsPingRole', ping.id);
     return interaction.reply(note('Saved. Now post panels with `/panel`.'));
   }
 

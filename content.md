@@ -49,7 +49,7 @@ Pick a cape below, choose how many and pay with crypto. Your code drops in a pri
 
 ## shop.stock_header
 **In stock right now**
--# Prices include the service fee, what you see is what you pay.
+-# Listed prices, before our {fee}% service fee. You see the full total before you open an order.
 
 ## shop.stock_line
 {emoji} **{name}** from **{price}** · {stock} left
@@ -66,13 +66,24 @@ From {price} · {stock} in stock
 ## shop.out_of_stock
 That cape just sold out. Try another one or check back soon.
 
+## shop.own_only
+You can't buy your own cape. The only **{name}** codes in stock right now are yours.
+
 ## shop.choose_title
 ### {name}
 
 ## shop.choose_body
 Cheapest code right now is **{price}**. We always sell the cheapest code first.
 Pick a coin and how many you want.
--# Prices include our {fee}% service fee (at least {feemin} per order).
+-# Prices are before our {fee}% service fee (at least {feemin} per order). You'll see the total below before you open the order.
+
+## shop.summary
+---
+**Your order**
+{qty}x {name} · {sub}
+Service fee ({pct}%, at least {feemin}) · {fee}
+### Total {total}
+-# Paid in {coin}. Hit **Open order** to get your payment address.
 
 ## shop.coin_placeholder
 Pick a coin
@@ -516,6 +527,15 @@ Unlocking soon: **{pending}**
 Sold so far: **{sold}** codes
 -# You can cash out once you have **{min}** ready.
 
+## supply.cheapest_already
+You already have the cheapest **{product}** at **{yours}** (next cheapest is {next}), so you can't go lower. There's nobody left to undercut. You can still raise your price.
+
+## supply.cheapest_only
+You're the only one selling **{product}** right now, at **{yours}**, so you can't go lower. You can still raise your price.
+
+## supply.house_gone
+House stock is gone. List your codes from your own supplier desk with **Add codes**, like every other supplier.
+
 ## supply.price_updated
 Updated {count} of your {product} codes to **{price}**.
 
@@ -800,7 +820,8 @@ Your supplier desk is in {channel}.
 ## desk.money
 ## {ready} ready to cash out
 -# {held} still on hold from recent sales
-**Sold** {sold} codes · {gross} in sales · {earned} yours after our cut
+**Sold** {sold} codes · {gross} in sales · {earned} yours after our {cut}% fee
+-# Our fee on suppliers is {cut}% of each sale. The rest is yours.
 
 ## desk.live
 **On the shelf** {listed} codes · **Waiting for a staff check** {review}
@@ -915,7 +936,7 @@ No sales yet. Once a code sells it shows up here.
 
 ## desk.sales_title_staff
 ### {mention}'s sales
-**{n}** sold · {gross} in sales · {earned} theirs after our cut · {ready} ready to cash out · {held} on hold
+**{n}** sold · {gross} in sales · {earned} theirs after our {cut}% fee · {ready} ready to cash out · {held} on hold
 
 ## desk.sales_more
 -# {n} older sales didn't fit in this message.
@@ -1277,7 +1298,40 @@ The bot posts here every time a cape's lowest price changes, when one sells out 
 ✅ {cape} is back in stock from **{price}**
 
 ## prices.footer
--# {time} · lowest price on the shop
+-# {time} · lowest listed price, before the service fee
+
+# Staff: supplier changes (the staff side of #price-changes, in the supplier-changes log channel)
+# {desk} is a link to that supplier's desk channel, never a ping.
+
+## changes.price
+🏷️ {desk} changed **{cape}** from **{from}** to **{to}** ({count} codes)
+
+## changes.listed
+🆕 {desk} put **{count}x {cape}** on sale at **{to}**
+
+## changes.pulled
+📤 {desk} pulled **{count}x {cape}** from sale
+
+## changes.down
+📉 Lowest **{cape}** went **{old}** → **{price}** · cheapest now {now} (before: {before})
+
+## changes.up
+📈 Lowest **{cape}** went **{old}** → **{price}** · cheapest now {now} (before: {before})
+
+## changes.holder
+🔁 **{cape}** cheapest is now {now} at **{price}** (before: {before})
+
+## changes.soldout
+⛔ **{cape}** sold out (last cheapest: {before} at {old})
+
+## changes.restock
+✅ **{cape}** back in stock from **{price}** · {now}
+
+## changes.still
+-# Cheapest **{cape}** is still {now} at {price}
+
+## changes.footer
+-# {time} · listed prices, before the buyer's fee
 
 ## banner.tagperks.headline
 Tag Perks

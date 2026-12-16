@@ -74,6 +74,7 @@ client.once(Events.ClientReady, async (c) => {
     }
   }), 5 * 60 * 1000);
   try { await shop.clearHalfOpened(client); } catch (e) { console.error('clearHalfOpened', e); }
+  shop.refreshShop(client); // redraw the shop panel, so text and price changes show right after a restart
 
   // Website store (off unless STORE_PORT is set). Same process and database as the Discord shop.
   try {

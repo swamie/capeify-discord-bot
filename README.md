@@ -77,7 +77,7 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 - **Replace or Refund** takes the supplier's share back (from the hold, or out of their balance if it was already paid, which can go negative), gives them a strike and puts their other listings back into review. A replacement never comes from the same supplier.
 - At `strikesToBan` strikes the supplier is banned: codes pulled, money frozen, role removed. `/vet info|trust|untrust|strike|ban` for staff.
 - The buyer gets the code straight away. Only the **supplier's money** waits: their share (price minus `houseCutPercent`) is held for `supplierHoldHours` so buyers can report a bad code, then it moves to their balance. `/supply payout` sends a request to the staff log with Paid/Reject buttons.
-- Staff stock: `/house add` (no cut). Staff only and hidden from everyone else.
+- House stock is gone: staff who sell their own codes list them from a supplier desk like everyone else.
 - Bad code? Staff run `/order replace id:<order> code:<n>`. The bot marks it bad, takes back the supplier's share if it's still held, and delivers a fresh code.
 - **Codes are buyer-only.** They're DMed to the buyer, and the ticket only gets an "Order delivered" card with a **Reveal my codes** button that answers privately to the buyer (staff pressing it get nothing). Replacements work the same way. The staff log says who got which order, never the codes, and transcripts hide any code.
 - Admins pick where codes go with `/setup delivery mode:`: **both** (default, DM + Reveal button), **ticket** (Reveal button only, no DM) or **dm** (DMs only, with a Reveal button as backup when DMs are closed). The ticket always gets a delivery message without codes. `/setup show` shows the current mode.
@@ -127,7 +127,6 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 | `/tokens test code:` | Admin | Check one code without redeeming it. Always says which cape it is (or that it can't tell) and shows Microsoft's reply |
 | `/tokens learn code: cape:` | Admin | Teach the checker which cape a code's product id is |
 | `/supply panel/add/list/balance/price/remove/payout` | Suppliers | Supplier desk, listings and cash out (minimum `minPayoutUsd`, default $10) |
-| `/house add` | Staff | Add house stock (no cut) |
 | `/maintenance on/off/status` | Admin | Hide the old server behind one maintenance channel, then build the new layout. See below |
 | `/layout sync` | Admin | Tidy the live server to match `layout.json`: moves channels into their categories, fixes bot/@everyone/staff permissions, creates missing ones, posts missing panels. Deletes and renames nothing |
 

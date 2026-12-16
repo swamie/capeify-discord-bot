@@ -204,6 +204,12 @@ const codes = {
   /** How many of a supplier's codes for a cape are sitting in a buyer's open order (they can't be pulled right now). */
   reservedFor: (supplierId, productId) =>
     db.prepare(`SELECT COUNT(*) n FROM codes WHERE supplier_id = ? AND product_id = ? AND status = 'reserved'`).get(supplierId, productId).n,
+  /** A supplier's cheapest code on sale for a cape (cents), or null. */
+  lowestOf: (supplierId, productId) =>
+    db.prepare(`SELECT MIN(price_cents) m FROM codes WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).get(supplierId, productId).m ?? null,
+  /** The cheapest code on sale for a cape from anyone else (cents), or null. */
+  lowestOthers: (supplierId, productId) =>
+    db.prepare(`SELECT MIN(price_cents) m FROM codes WHERE supplier_id != ? AND product_id = ? AND status = 'available'`).get(supplierId, productId).m ?? null,
   /** A supplier's codes on sale for one cape, oldest first (for the pick-which-to-pull box). */
   availableFor: (supplierId, productId, limit = 120) =>
     db.prepare(`SELECT * FROM codes WHERE supplier_id = ? AND product_id = ? AND status = 'available' ORDER BY id LIMIT ?`).all(supplierId, productId, limit),

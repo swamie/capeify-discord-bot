@@ -1,8 +1,8 @@
 // Server setup values (saved with /setup channels) and ticket helpers.
-const { ChannelType, PermissionFlagsBits } = require('discord.js');
+const { ChannelType, PermissionFlagsBits, TextDisplayBuilder } = require('discord.js');
 const { setting } = require('./db');
 
-const KEYS = ['vouches', 'tickets', 'supplierTickets', 'staffRole', 'supplierRole', 'staffLog', 'logActions', 'logOrders', 'logSuppliers', 'transcripts', 'tagRole'];
+const KEYS = ['vouches', 'tickets', 'supplierTickets', 'staffRole', 'supplierRole', 'staffLog', 'logActions', 'logOrders', 'logSuppliers', 'logSupplierChanges', 'actionsPingRole', 'transcripts', 'tagRole'];
 const get = (k) => setting.get(`guild.${k}`);
 const set = (k, v) => setting.set(`guild.${k}`, v);
 const ready = () => get('tickets') && get('staffRole');
@@ -36,13 +36,27 @@ async function openTicket(guild, name, userIds, parent) {
 //   actions:   needs a staff decision or a hand fix (reviews, payout requests, reports, refunds, stuck orders)
 //   orders:    deliveries, cancels and other order events
 //   suppliers: applications decided, rules agreed, strikes, bans, trust, money freezes
-const LOG_KEYS = { actions: 'logActions', orders: 'logOrders', suppliers: 'logSuppliers' };
+//   changes:   who changed a price, from what to what, and who was cheapest before (staff side of #price-changes)
+const LOG_KEYS = { actions: 'logActions', orders: 'logOrders', suppliers: 'logSuppliers', changes: 'logSupplierChanges' };
+
+/** Every new staff-actions post pings the actionsPingRole (if set), on a line of its own above the card. */
+function withActionsPing(payload) {
+  const role = get('actionsPingRole');
+  if (!role) return payload;
+  const am = payload.allowedMentions || { parse: [] };
+  return {
+    ...payload,
+    components: [new TextDisplayBuilder().setContent(`<@&${role}>`), ...(payload.components || [])],
+    allowedMentions: { ...am, roles: [...new Set([...(am.roles || []), role])] },
+  };
+}
 
 async function log(client, payload, kind) {
   const id = (LOG_KEYS[kind] && get(LOG_KEYS[kind])) || get('staffLog');
   if (!id) return null;
   const ch = await client.channels.fetch(id).catch(() => null);
-  return ch ? ch.send(payload).catch(() => null) : null;
+  const out = kind === 'actions' && id === get('logActions') ? withActionsPing(payload) : payload;
+  return ch ? ch.send(out).catch(() => null) : null;
 }
 
 module.exports = { KEYS, get, set, ready, isStaff, openTicket, log };

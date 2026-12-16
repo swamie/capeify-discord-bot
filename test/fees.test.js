@@ -55,14 +55,14 @@ test('payment screen shows price, service fee and total', () => {
   assert.match(txt, /Total: \*\*\$0\.70\*\*/);
 });
 
-test('shop panel and picker show the price with the fee included', () => {
+test('shop panel and picker list the price before the fee (the total shows before Open order)', () => {
   clearShelf();
   list('sA', 20);
   const panel = JSON.stringify(shop.shopPanel().payload().components.map((c) => c.toJSON()));
-  assert.match(panel, /from \*\*\$0\.70\*\*/);
-  assert.doesNotMatch(panel, /from \*\*\$0\.2/);
+  assert.match(panel, /from \*\*\$0\.20\*\*/);
+  assert.match(panel, /before our 7\.5% service fee/);
   const pick = JSON.stringify(shop.chooser('buyer3', pid).components.map((c) => (c.toJSON ? c.toJSON() : c)));
-  assert.match(pick, /1 for \$0\.70/);
+  assert.match(pick, /1 for \$0\.20/);
 });
 
 test('a supplier buying never gets their own codes', () => {

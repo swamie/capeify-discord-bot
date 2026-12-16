@@ -275,6 +275,15 @@
           "setup": "logSuppliers"
         },
         {
+          "name": "supplier-changes",
+          "aliases": [
+            "supplier-change",
+            "price-log",
+            "price-changes-staff"
+          ],
+          "setup": "logSupplierChanges"
+        },
+        {
           "name": "staff-chat",
           "aliases": [
             "staff-talk",
