@@ -580,12 +580,6 @@ Unlocking soon: **{pending}**
 Sold so far: **{sold}** codes
 -# You can cash out once you have **{min}** ready.
 
-## supply.cheapest_already
-You already have the cheapest **{product}** at **{yours}** (next cheapest is {next}), so you can't go lower. There's nobody left to undercut. You can still raise your price.
-
-## supply.cheapest_only
-You're the only one selling **{product}** right now, at **{yours}**, so you can't go lower. You can still raise your price.
-
 ## supply.house_gone
 House stock is gone. List your codes from your own supplier desk with **Add codes**, like every other supplier.
 

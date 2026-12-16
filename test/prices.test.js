@@ -80,24 +80,24 @@ test("a supplier picking their own cape is told they can't buy it, not that it s
   assert.match(text(r.out.replies[0]), /You can't buy your own cape/);
 });
 
-test('whoever already has the cheapest listing on their own cannot go lower', async () => {
+test('a supplier can undercut their own price, even when they are already the cheapest or the only seller', async () => {
   codes.add(pid, A, 3000, ['AAAAA-00001-11111-22222-33333']);
-  // A is cheapest ($30 vs B's $40): lowering is refused, raising is fine
-  assert.match(await setPrice(A, 25), /already have the cheapest .* at \*\*\$30\*\* \(next cheapest is \$40\)/);
-  assert.equal(codes.lowestOf(A, pid), 3000);
+  // A is cheapest ($30 vs B's $40) and can still go lower
+  assert.match(await setPrice(A, 25), /Updated 1 of your/);
+  assert.equal(codes.lowestOf(A, pid), 2500);
   assert.match(await setPrice(A, 35), /Updated 1 of your/);
-  // B undercuts A: allowed, B wasn't cheapest
   assert.match(await setPrice(B, 33), /Updated 2 of your/);
-  // a tie: either can go under the other
   assert.match(await setPrice(A, 33), /Updated/);
   assert.match(await setPrice(A, 32), /Updated/);
-  // adding new codes below your own cheapest counts as lowering too
+  // adding new codes below their own cheapest goes to the listing check, not a refusal
   const add = press('sup:addmodal:me', A, { fields: { getTextInputValue: (k) => (k === 'price' ? '20' : 'AAAAA-00009-11111-22222-33333'), getStringSelectValues: () => [String(pid)] } });
   await sup.handle(add.i);
-  assert.match(text(add.out.replies[0]), /already have the cheapest/);
-  // the only seller can't lower either
+  assert.match(text(add.out.replies[0]), /Check your listing/);
+  await sup.handle(press(`sup:list:cancel:${A}`, A).i);
+  // the only seller can lower too
   db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ?`).run(B);
-  assert.match(await setPrice(A, 10), /only one selling/);
+  assert.match(await setPrice(A, 10), /Updated/);
+  assert.match(await setPrice(A, 32), /Updated/);
 });
 
 test('listing check: Change opens the form filled in, Cancel lists nothing, someone else can\'t press it', async () => {

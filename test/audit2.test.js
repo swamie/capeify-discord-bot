@@ -145,7 +145,7 @@ test('a staff freeze on money already frozen for a report survives the report be
   assert.equal(funds.releaseAfterReport(o.id), 0);
 });
 
-test('the cheapest seller can\'t dodge the rule by pulling everything and listing again lower', async () => {
+test('pulling every code and listing again lower goes straight to the listing check', async () => {
   clear();
   codes.add(pid, '801', 500, ['AAAAA-E0001-11111-22222-33333']);
   codes.add(pid, '802', 900, ['BBBBB-E0001-11111-22222-33333']);
@@ -153,7 +153,8 @@ test('the cheapest seller can\'t dodge the rule by pulling everything and listin
   await sup.command(pull.i);
   const add = press('sup:addmodal:me', '801', { fields: { getTextInputValue: (k) => (k === 'price' ? '3' : 'AAAAA-E0001-11111-22222-33333'), getStringSelectValues: () => [String(pid)] } });
   await sup.handle(add.i);
-  assert.match(text(add.out.replies[0]), /already have the cheapest/);
+  assert.match(text(add.out.replies[0]), /Check your listing/);
+  await sup.handle(press('sup:list:cancel:801', '801').i);
 });
 
 test('approving a listing whose codes were pulled meanwhile says so and announces nothing', async () => {

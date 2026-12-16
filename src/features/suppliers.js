@@ -132,7 +132,6 @@ async function command(interaction) {
     const p = products.get(pid);
     if (!p) return interaction.reply(note(t('common.error')));
     if (sub === 'remove') {
-      rememberFloor(uid, pid);
       const n = codes.pull(uid, pid);
       refreshShop(interaction.client);
       refreshPanel(interaction.client, uid);
@@ -152,38 +151,9 @@ async function houseCommand(interaction) {
   return interaction.reply(note(t('supply.house_gone')));
 }
 
-/**
- * Why a supplier can't list a cape at `cents`, or null if they can. Whoever already has the cheapest listing of a cape
- * (on their own, not tied) can't go lower than it: there's nobody left to undercut.
- */
-const FLOOR_MS = 24 * 3600000;
-/** Pulling while alone at the cheapest price: remember that price, so pulling and re-listing lower doesn't dodge the rule. */
-function rememberFloor(uid, pid) {
-  const mine = codes.lowestOf(uid, pid);
-  const others = codes.lowestOthers(uid, pid);
-  if (mine != null && (others == null || mine < others)) setting.set(`floor.${uid}.${pid}`, JSON.stringify({ price: mine, at: Date.now() }));
-}
-function recentFloor(uid, pid) {
-  try {
-    const f = JSON.parse(setting.get(`floor.${uid}.${pid}`) || 'null');
-    return f && Date.now() - f.at < FLOOR_MS ? f.price : null;
-  } catch { return null; }
-}
-
-function cheapestBlock(uid, pid, cents) {
-  // Their cheapest listing now, or the one they pulled in the last day while they were cheapest.
-  const mine = codes.lowestOf(uid, pid) ?? recentFloor(uid, pid);
-  if (mine == null || cents >= mine) return null;
-  const others = codes.lowestOthers(uid, pid);
-  if (others != null && others <= mine) return null;
-  return t(others == null ? 'supply.cheapest_only' : 'supply.cheapest_already', { product: products.get(pid)?.label || 'that cape', yours: usd(mine), next: others == null ? '' : usd(others) });
-}
-
 /** Set price from /supply price or the desk form: every one of their codes for that cape moves to the new price. */
 async function setPrice(interaction, uid, p, cents) {
   if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
-  const block = cheapestBlock(uid, p.id, cents);
-  if (block) return interaction.reply(note(block));
   const from = codes.lowestOf(uid, p.id);
   const n = codes.reprice(uid, p.id, cents);
   if (n && from !== cents) prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
@@ -452,7 +422,6 @@ async function pullPicked(interaction, uid, pid) {
   // only codes that are still on sale right now (some may have sold while the box was open)
   const shown = codes.availableFor(uid, pid, 100000).filter((r) => ids.includes(r.id)).map((r) => ({ id: r.id, code: codes.reveal(r) }));
   const plan = planPull(shown, interaction.fields.getTextInputValue('codes'));
-  if (plan.pull.length) rememberFloor(uid, pid);
   const n = plan.pull.length ? codes.pullIds(uid, plan.pull.map((s) => s.id)) : 0;
   const parts = [n ? t('supply.pulled_some', { count: n, product: p.label, codes: plan.pull.slice(0, 20).map((s) => `\`${maskCode(s.code)}\``).join(' ') }) : t('supply.pulled_none')];
   if (plan.typos.length) parts.push(t('supply.pull_typos', { count: plan.typos.length, codes: plan.typos.map((s) => `\`${maskCode(s.code)}\``).join(' ') }));
@@ -586,7 +555,6 @@ async function handleDesk(interaction) {
       const p = products.get(pid);
       if (!p) return interaction.reply(note(t('common.error')));
       if (what === 'pull') {
-        rememberFloor(uid, pid);
         const n = codes.pull(uid, pid);
         refreshShop(client);
         if (n) await logPull(client, uid, p, n, []);
@@ -763,8 +731,6 @@ function precheckListing(uid, { pid, cents, pasted }, { dry = false } = {}) {
     else raw.push(c);
   }
   if (!raw.length) return { error: alreadyText(already) || t('supply.none_added') };
-  const block = cheapestBlock(uid, pid, cents);
-  if (block) return { error: block };
   const gate = vet.gate(uid, pid, cents, raw.length, { dry });
   if (gate.error) return { error: gate.error };
   return { raw, already, gate };
