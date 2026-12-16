@@ -110,12 +110,16 @@ async function checkUtxo(order, coin) {
 }
 
 // ---------- ETH, tokens, SOL: one address, unique amount ----------
-/** Picks a tag 1..999 no other live order on this coin is using. */
-function pickTag(coin) {
+/**
+ * The lowest tag 1..999 whose final amount no other live order on this coin uses (open, or ended in the last day and
+ * still watched). It's the amount that must be unique, not the tag: two orders with different totals or prices can
+ * land on the same amount with different tags. Synchronous, so the caller can save it before anything else runs.
+ */
+function pickTag(coin, base) {
   const used = new Set(db.prepare(`SELECT payment_id FROM orders WHERE coin = ? AND provider = 'wallet' AND payment_id IS NOT NULL
-    AND (status = 'pending' OR (status IN ('expired', 'cancelled') AND created_at > ?))`).all(coin.id, Date.now() - 24 * 3600000)
-    .map((r) => Number(r.payment_id.split(':')[3])));
-  for (let tag = 1; tag < 1000; tag++) if (!used.has(tag)) return tag;
+    AND (status = 'pending' OR (status IN ('expired', 'cancelled', 'paid_no_stock') AND created_at > ?))`).all(coin.id, Date.now() - 24 * 3600000)
+    .map((r) => r.payment_id.split(':')[2]));
+  for (let tag = 1; tag < 1000; tag++) if (!used.has(taggedUnits(base, coin, tag).toString())) return tag;
   throw new Error(`Too many open ${coin.label} orders`);
 }
 
@@ -143,8 +147,10 @@ async function etherscan(params) {
   if (!key) throw new Error('ETHERSCAN_API_KEY is missing from .env');
   const q = new URLSearchParams({ chainid: '1', module: 'account', page: '1', offset: '100', sort: 'desc', apikey: key, ...params });
   const data = await getJson(`https://api.etherscan.io/v2/api?${q}`);
-  if (data.status !== '1') return [];
-  return data.result;
+  if (data.status === '1') return data.result;
+  // "No transactions found" is a real empty answer. Anything else (rate limit, bad key) is an error, never "nothing came in".
+  if (/no transactions found/i.test(data.message || '') || (Array.isArray(data.result) && !data.result.length && !/notok/i.test(data.message || ''))) return [];
+  throw new Error(`Etherscan: ${data.message || 'error'}${typeof data.result === 'string' ? ` (${data.result})` : ''}`);
 }
 
 async function checkEvm(order, coin) {
@@ -271,9 +277,12 @@ const wallet = {
       const envKey = coin.kind === 'sol' ? 'SOL_ADDRESS' : 'ETH_ADDRESS';
       address = env(envKey);
       if (!address) throw new Error(`${envKey} is missing from .env`);
-      const tag = pickTag(coin);
-      units = taggedUnits(toUnits(order.total_cents, await usdPrice(coin), coin.decimals), coin, tag);
+      const base = toUnits(order.total_cents, await usdPrice(coin), coin.decimals);
+      // No await between choosing the amount and saving it, so two orders opened at once can't get the same one.
+      const tag = pickTag(coin, base);
+      units = taggedUnits(base, coin, tag);
       paymentId = `${coin.id}:-:${units}:${tag}`;
+      db.prepare('UPDATE orders SET provider = ?, payment_id = ? WHERE id = ?').run('wallet', paymentId, order.id);
     }
     const uri = payUri(coin, address, units);
     await makeQr(order.id, uri);
@@ -303,7 +312,7 @@ const wallet = {
   },
   /** Shared pieces for supplier payouts (src/payments/payouts.js). */
   lib: { usdPrice, toUnits, fmt, payUri, getJson, solRpc, etherscan, CHAINS, QR_DIR },
-  _test: { deriveAddress, toUnits, taggedUnits, fmt, payUri, matches, strays, setFetch: (f) => { fetchImpl = f; cache.clear(); } },
+  _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, setFetch: (f) => { fetchImpl = f; cache.clear(); } },
 };
 
 module.exports = wallet;

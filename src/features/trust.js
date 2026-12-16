@@ -160,7 +160,9 @@ async function submitReport(interaction, orderId) {
   const list = orderCodes(o.id);
   const code = list.find((c) => c.id === codeId);
   if (!code) return interaction.reply(note(t('common.error')));
-  const open = db.prepare(`SELECT id FROM reports WHERE code_id = ? AND status = 'open'`).get(codeId);
+  // Already replaced or refunded (an old form left open), or a report on it is still being handled.
+  if (code.status !== 'sold') return interaction.reply(note(t('report.code_done')));
+  const open = db.prepare(`SELECT id FROM reports WHERE code_id = ? AND status IN ('open', 'handling')`).get(codeId);
   if (open) return interaction.reply(note(t('report.already')));
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -189,6 +191,14 @@ async function decideReport(interaction, action, id) {
   const shop = require('./shop');
   await interaction.deferUpdate();
   const done = (txt) => interaction.editReply(asEdit(new Card().text(`${txt} · report #${r.id}, order #${o.id} · by <@${by}>`).payload()));
+
+  // The code was already replaced or refunded through another report: nothing left to do, no second refund or strike.
+  const now = db.prepare('SELECT status FROM codes WHERE id = ?').get(r.code_id);
+  if (r.code_id && now && now.status !== 'sold') {
+    trust.finishReport(id, 'dismissed');
+    funds.releaseAfterReport(o.id);
+    return done(`❎ Closed: that code was already ${now.status === 'bad' ? 'replaced or refunded' : now.status}, so nothing more is owed`);
+  }
 
   if (action === 'dismiss') {
     trust.finishReport(id, 'dismissed');
@@ -269,6 +279,7 @@ async function command(interaction) {
   }
   if (sub === 'trust' || sub === 'untrust') {
     trust.setTrusted(user.id, sub === 'trust');
+    trust.lockUntrusted(user.id, sub === 'untrust'); // untrusted by staff: automatic promotion stays off until /vet trust
     await guild.log(interaction.client, new Card().text(`${sub === 'trust' ? '✅' : '↩️'} <@${user.id}> ${sub === 'trust' ? 'marked trusted' : 'no longer trusted'} by <@${interaction.user.id}>.`).payload(), 'suppliers');
     await notifySupplier(interaction.client, user.id, t(sub === 'trust' ? 'supply.trusted_note' : 'supply.untrusted_note', { hold: trust.holdHours(user.id) }));
     return interaction.reply(note(sub === 'trust' ? `✅ <@${user.id}> is trusted. Their listings skip review and their money is held ${config.shop.supplierHoldHours}h.` : `↩️ <@${user.id}> is back to new supplier rules.`));
@@ -297,8 +308,12 @@ async function handle(interaction) {
   if (scope === 'vet' && (action === 'ok' || action === 'no')) {
     const r = trust.decideReview(Number(raw), action === 'ok');
     if (!r) return interaction.reply(note('Already handled.'));
+    await interaction.deferUpdate(); // pings and logs below can take a few seconds
     const p = products.get(r.product_id);
-    if (action === 'ok') require('./prices').note(r.product_id, { uid: r.supplier_id, kind: 'listed', to: r.price_cents, count: r.count });
+    const finish = (txt) => interaction.editReply(asEdit(new Card().text(txt).payload()));
+    // Approved, but the codes were pulled meanwhile (supplier banned or removed): nothing went on sale.
+    if (action === 'ok' && !r.moved) return finish(`⚠️ Listing #${r.id} had nothing left to approve: its codes were pulled (the supplier was banned or removed, or pulled them) · by <@${interaction.user.id}>`);
+    if (action === 'ok') require('./prices').note(r.product_id, { uid: r.supplier_id, kind: 'listed', to: r.price_cents, count: r.moved });
     await notifySupplier(interaction.client, r.supplier_id, t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, price: usd(r.price_cents) }));
     require('./shop').refreshShop(interaction.client);
     if (r.supplier_id !== 'house') {
@@ -307,7 +322,7 @@ async function handle(interaction) {
       // The listing only goes on sale now, so this is when anyone it undercuts hears about it.
       if (action === 'ok') sup.pingUndercut(interaction.client, r.product_id, r.price_cents, r.supplier_id).catch(() => {});
     }
-    return interaction.update(asEdit(new Card().text(`${action === 'ok' ? '✅ Approved' : '❌ Rejected'} listing #${r.id}: ${r.count}x ${p?.label} at ${usd(r.price_cents)} from ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>`} · by <@${interaction.user.id}>`).payload()));
+    return finish((`${action === 'ok' ? '✅ Approved' : '❌ Rejected'} listing #${r.id}: ${r.count}x ${p?.label} at ${usd(r.price_cents)} from ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>`} · by <@${interaction.user.id}>`));
   }
 }
 

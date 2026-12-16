@@ -121,6 +121,9 @@ Open order
 ## shop.generating
 ⏳ Generating your payment, please wait. This can take a few seconds while we check your codes.
 
+## shop.order_held
+Your order #{id} is waiting on staff: a payment for it came in, so it can't be cancelled from here. Staff have been told. Open a ticket if you need help.
+
 ## shop.order_setting_up
 Your order is still being set up. Your ticket will show up in a moment.
 
@@ -330,6 +333,9 @@ Thanks. Staff have been pinged. Post a screenshot of the redeem page or your cap
 ## report.already
 You've already reported that code. Staff are on it.
 
+## report.code_done
+That code was already replaced or refunded, so there's nothing more to report on it. Open a ticket if something's still wrong.
+
 ## report.nothing
 Nothing on this order to report.
 
@@ -536,6 +542,9 @@ You're the only one selling **{product}** right now, at **{yours}**, so you can'
 ## supply.house_gone
 House stock is gone. List your codes from your own supplier desk with **Add codes**, like every other supplier.
 
+## supply.price_reserved
+-# {count} more are in a buyer's open order: they keep the old price for that buyer, and switch to the new price if that order doesn't go through.
+
 ## supply.price_updated
 Updated {count} of your {product} codes to **{price}**.
 
@@ -589,6 +598,9 @@ Payouts are on hold right now. Your balance is safe. Open a ticket in #support i
 
 ## supply.payout_requote_sent
 A payment for this payout is already on its way, so it can't be quoted again. [View the transaction]({link})
+
+## supply.payout_chain_down
+Couldn't read the {coin} chain just now ({error}), so this wasn't done: the bot can't tell yet whether the payment already went out. Try again in a minute. If you already sent it, use **Mark paid**.
 
 ## supply.payout_reject_sent
 A payment for this payout is already on its way, so it can't be rejected. If it's wrong, sort it out with the supplier first. [View the transaction]({link})

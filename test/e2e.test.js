@@ -256,6 +256,9 @@ test('a code that fails after payment with no stock left: held once, not spammed
   codes.add(pid, 'house', 500, ['HOUSE-00006-11111-22222-33333']);
   wallet._test.setFetch(fakeChain);
   await shop.pollPayments(client);
+  assert.equal(orders.get(o.id).status, 'pending', 'a held order is retried every 10 minutes, not on every poll');
+  shop._test.holdRetry.clear(); // 10 minutes later
+  await shop.pollPayments(client);
   assert.equal(orders.get(o.id).status, 'delivered');
 });
 

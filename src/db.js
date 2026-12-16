@@ -116,7 +116,9 @@ for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TAB
   // Website store (src/store): where the order came from, a hash of the buyer's private link, a hash of their IP.
   'ALTER TABLE orders ADD COLUMN fee_cents INTEGER DEFAULT 0', 'ALTER TABLE payouts ADD COLUMN coin_units TEXT', 'ALTER TABLE payouts ADD COLUMN approved_at INTEGER', 'ALTER TABLE payouts ADD COLUMN approved_by TEXT', 'ALTER TABLE payouts ADD COLUMN tx TEXT', 'ALTER TABLE payouts ADD COLUMN msg TEXT', 'ALTER TABLE payouts ADD COLUMN resolved_at INTEGER', "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT',
   // A code pulled while it sat in someone's open order: it comes off sale instead of back on the shelf when the order ends.
-  'ALTER TABLE codes ADD COLUMN pull_on_release INTEGER DEFAULT 0']) {
+  'ALTER TABLE codes ADD COLUMN pull_on_release INTEGER DEFAULT 0',
+  // A price the supplier set while the code sat in someone's open order: it takes effect if the code comes back.
+  'ALTER TABLE codes ADD COLUMN pending_price_cents INTEGER']) {
   addColumn(sql);
 }
 db.exec(`
@@ -195,8 +197,11 @@ const codes = {
     db.prepare(`SELECT p.name AS product, c.product_id, c.price_cents, COUNT(*) AS count FROM codes c
       JOIN products p ON p.id = c.product_id WHERE c.supplier_id = ? AND c.status = 'available'
       GROUP BY c.product_id, c.price_cents ORDER BY p.name, c.price_cents`).all(supplierId),
-  reprice: (supplierId, productId, priceCents) =>
-    db.prepare(`UPDATE codes SET price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(priceCents, supplierId, productId).changes,
+  reprice: (supplierId, productId, priceCents) => tx(() => {
+    // Codes in a buyer's open order keep the price that buyer saw; the new one applies if they come back on the shelf.
+    db.prepare(`UPDATE codes SET pending_price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'reserved'`).run(priceCents, supplierId, productId);
+    return db.prepare(`UPDATE codes SET price_cents = ?, pending_price_cents = NULL WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(priceCents, supplierId, productId).changes;
+  }),
   pull: (supplierId, productId) => tx(() => {
     db.prepare(`UPDATE codes SET pull_on_release = 1 WHERE supplier_id = ? AND product_id = ? AND status = 'reserved'`).run(supplierId, productId);
     return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(supplierId, productId).changes;
@@ -252,6 +257,8 @@ const orders = {
   /** extra: { source, webTokenHash, webIpHash, maxTotalCents } for website orders. maxTotalCents: null if the price went up. */
   reserve(userId, productId, qty, coin, holdMinutes, extra = {}) {
     return tx(() => {
+      // One open order per buyer (a double click can't open two).
+      if (db.prepare(`SELECT 1 FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId)) return null;
       const picks = products.cheapest(productId, qty, userId);
       if (picks.length < qty) return null;
       const sub = picks.reduce((s, c) => s + c.price_cents, 0);
@@ -267,28 +274,38 @@ const orders = {
       return orders.get(id);
     });
   },
-  /** Releases reserved codes back to the shelf. */
-  release(id, status) {
-    tx(() => {
+  /**
+   * Ends a still-open order (status 'pending' only) and puts its codes back on the shelf. unpaid: only if no payment
+   * has been seen and it isn't held for staff (the expiry timer, abandoned tickets). Returns true if it ended the order;
+   * false if it had already moved on (delivered, cancelled, paid meanwhile), in which case nothing is touched.
+   */
+  release(id, status, { unpaid = false } = {}) {
+    return tx(() => {
+      const ended = db.prepare(`UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'
+        ${unpaid ? "AND pay_seen_at IS NULL AND COALESCE(last_status, '') != 'check_hold'" : ''}`).run(status, id).changes;
+      if (!ended) return false;
       // Codes go back on the shelf, unless their supplier pulled them meanwhile or was banned or removed.
-      db.prepare(`UPDATE codes SET order_id = NULL, pull_on_release = 0, status = CASE
+      db.prepare(`UPDATE codes SET order_id = NULL, pull_on_release = 0, price_cents = COALESCE(pending_price_cents, price_cents), pending_price_cents = NULL, status = CASE
           WHEN pull_on_release = 1 THEN 'removed'
           WHEN (SELECT s.status FROM suppliers s WHERE s.user_id = codes.supplier_id) IN ('banned', 'removed') THEN 'removed'
           ELSE 'available' END
         WHERE order_id = ? AND status = 'reserved'`).run(id);
-      db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(status, id);
+      return true;
     });
   },
   /** Re-reserve fresh codes for an order whose hold expired but which got paid late. */
   rereserve(id) {
     return tx(() => {
       const o = orders.get(id);
+      // Only an order that ended without its codes (never a live or delivered one, which would get codes twice).
+      if (!o || !['expired', 'cancelled', 'paid_no_stock'].includes(o.status) || reservedOf(id).length) return false;
       const picks = products.cheapest(o.product_id, o.quantity, o.user_id);
       if (picks.length < o.quantity) return false;
       // Prices may have gone up since: never hand out codes whose supplier shares come to more than the buyer paid.
       if (sharesOf(picks) > o.total_cents) return false;
       const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
       for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
+      db.prepare(`UPDATE orders SET status = 'pending' WHERE id = ?`).run(id); // open again, in the same step
       return true;
     });
   },
@@ -342,7 +359,7 @@ const orders = {
       const t = now();
       const shares = [];
       for (const c of rows) {
-        db.prepare(`UPDATE codes SET status = 'sold', sold_at = ? WHERE id = ?`).run(t, c.id);
+        db.prepare(`UPDATE codes SET status = 'sold', sold_at = ?, pending_price_cents = NULL WHERE id = ?`).run(t, c.id);
         if (c.supplier_id !== 'house') {
           const share = Math.floor((c.price_cents * (100 - cutPct)) / 100);
           db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + trust.holdHours(c.supplier_id) * 3600000);
@@ -373,17 +390,17 @@ const suppliers = {
     db.prepare(`INSERT INTO suppliers (user_id, status, created_at) VALUES (?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET status = excluded.status`).run(id, status, now()),
   pendingCents: (id) => db.prepare(`SELECT COALESCE(SUM(amount_cents),0) s FROM ledger WHERE supplier_id = ? AND state IN ('held', 'frozen')`).get(id).s,
-  /** Moves matured ledger entries into balances. Returns count. */
+  /** Moves matured ledger entries into balances. Returns the ids of the suppliers whose balance went up. */
   releaseMatured() {
     return tx(() => {
-      if (funds.paused()) return 0;
+      if (funds.paused()) return [];
       const rows = db.prepare(`SELECT l.* FROM ledger l JOIN suppliers s ON s.user_id = l.supplier_id
         WHERE l.state = 'held' AND l.release_at <= ? AND COALESCE(s.frozen, 0) = 0`).all(now());
       for (const r of rows) {
         db.prepare(`UPDATE ledger SET state = 'released' WHERE id = ?`).run(r.id);
         db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(r.amount_cents, r.supplier_id);
       }
-      return rows.length;
+      return [...new Set(rows.map((r) => r.supplier_id))];
     });
   },
   /** Claws back a held share for a bad code. Returns true if it was still held. */
@@ -478,6 +495,7 @@ const funds = {
     return db.prepare(`UPDATE ledger SET state = 'held' WHERE order_id = ? AND state = 'frozen'
       AND code_id NOT IN (SELECT code_id FROM reports WHERE order_id = ? AND status IN ('open', 'handling') AND code_id IS NOT NULL)`).run(orderId, orderId).changes;
   },
+  frozenForOrder: (orderId) => db.prepare(`SELECT COUNT(*) n FROM ledger WHERE order_id = ? AND state = 'frozen'`).get(orderId).n,
   releasedForOrder: (orderId) => db.prepare(`SELECT COUNT(*) n FROM ledger WHERE order_id = ? AND state = 'released'`).get(orderId).n,
   summary: () => ({
     paused: funds.paused(),
@@ -499,12 +517,15 @@ const trust = {
   cleanSales: (id) => db.prepare(`SELECT COUNT(*) n FROM ledger WHERE supplier_id = ? AND state = 'released'`).get(id).n,
   strikesSince: (id, ms) => db.prepare('SELECT COUNT(*) n FROM strike_log WHERE supplier_id = ? AND created_at > ?').get(id, now() - ms).n,
   setTrusted: (id, on) => db.prepare('UPDATE suppliers SET trusted = ? WHERE user_id = ?').run(on ? 1 : 0, id).changes > 0,
+  /** Staff took trust away on purpose: automatic promotion leaves them alone until staff trust them again. */
+  lockUntrusted: (id, on) => setting.set(`untrusted.${id}`, on ? '1' : null),
   /** Trusts suppliers with enough sales that made it through the hold with no strikes. Returns their ids. */
   promote() {
     const need = TR.trustedAfterSales || 0;
     if (!need) return [];
     const rows = db.prepare(`SELECT s.user_id FROM suppliers s WHERE s.status = 'approved' AND COALESCE(s.trusted, 0) = 0 AND COALESCE(s.strikes, 0) = 0
-      AND (SELECT COUNT(*) FROM ledger l WHERE l.supplier_id = s.user_id AND l.state = 'released') >= ?`).all(need);
+      AND (SELECT COUNT(*) FROM ledger l WHERE l.supplier_id = s.user_id AND l.state = 'released') >= ?
+      AND NOT EXISTS (SELECT 1 FROM settings x WHERE x.key = 'untrusted.' || s.user_id AND x.value = '1')`).all(need);
     for (const r of rows) trust.setTrusted(r.user_id, true);
     return rows.map((r) => r.user_id);
   },
@@ -519,8 +540,9 @@ const trust = {
       const r = trust.review(id);
       if (!r || r.status !== 'open') return null;
       db.prepare('UPDATE reviews SET status = ? WHERE id = ?').run(ok ? 'approved' : 'rejected', id);
-      db.prepare(`UPDATE codes SET status = ? WHERE review_id = ? AND status = 'review'`).run(ok ? 'available' : 'removed', id);
-      return r;
+      // moved: how many codes actually changed (0 if they were pulled meanwhile, eg the supplier was banned).
+      const moved = db.prepare(`UPDATE codes SET status = ? WHERE review_id = ? AND status = 'review'`).run(ok ? 'available' : 'removed', id).changes;
+      return { ...r, moved };
     });
   },
   /** Adds a strike. Bans at config.trust.strikesToBan: pulls their codes and freezes their money. Returns { strikes, banned, pulled }. */
@@ -547,12 +569,14 @@ const trust = {
   },
   /** Takes a supplier's codes off sale (live and in review). Returns how many. */
   pullCodes: (id) => tx(() => {
+    db.prepare(`UPDATE reviews SET status = 'rejected' WHERE supplier_id = ? AND status = 'open'`).run(id);
     db.prepare(`UPDATE codes SET pull_on_release = 1 WHERE supplier_id = ? AND status = 'reserved'`).run(id);
     return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND status IN ('available', 'review')`).run(id).changes;
   }),
   ban(id) {
     db.prepare(`UPDATE suppliers SET status = 'banned', trusted = 0, frozen = 1 WHERE user_id = ?`).run(id);
     db.prepare(`UPDATE codes SET pull_on_release = 1 WHERE supplier_id = ? AND status = 'reserved'`).run(id);
+    db.prepare(`UPDATE reviews SET status = 'rejected' WHERE supplier_id = ? AND status = 'open'`).run(id);
     return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND status IN ('available', 'review')`).run(id).changes;
   },
   addReport: (r) =>

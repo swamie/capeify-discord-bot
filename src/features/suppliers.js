@@ -93,6 +93,7 @@ async function command(interaction) {
     const p = products.get(pid);
     if (!p) return interaction.reply(note(t('common.error')));
     if (sub === 'remove') {
+      rememberFloor(uid, pid);
       const n = codes.pull(uid, pid);
       refreshShop(interaction.client);
       refreshPanel(interaction.client, uid);
@@ -116,8 +117,23 @@ async function houseCommand(interaction) {
  * Why a supplier can't list a cape at `cents`, or null if they can. Whoever already has the cheapest listing of a cape
  * (on their own, not tied) can't go lower than it: there's nobody left to undercut.
  */
-function cheapestBlock(uid, pid, cents) {
+const FLOOR_MS = 24 * 3600000;
+/** Pulling while alone at the cheapest price: remember that price, so pulling and re-listing lower doesn't dodge the rule. */
+function rememberFloor(uid, pid) {
   const mine = codes.lowestOf(uid, pid);
+  const others = codes.lowestOthers(uid, pid);
+  if (mine != null && (others == null || mine < others)) setting.set(`floor.${uid}.${pid}`, JSON.stringify({ price: mine, at: Date.now() }));
+}
+function recentFloor(uid, pid) {
+  try {
+    const f = JSON.parse(setting.get(`floor.${uid}.${pid}`) || 'null');
+    return f && Date.now() - f.at < FLOOR_MS ? f.price : null;
+  } catch { return null; }
+}
+
+function cheapestBlock(uid, pid, cents) {
+  // Their cheapest listing now, or the one they pulled in the last day while they were cheapest.
+  const mine = codes.lowestOf(uid, pid) ?? recentFloor(uid, pid);
   if (mine == null || cents >= mine) return null;
   const others = codes.lowestOthers(uid, pid);
   if (others != null && others <= mine) return null;
@@ -133,7 +149,8 @@ async function setPrice(interaction, uid, p, cents) {
   const n = codes.reprice(uid, p.id, cents);
   if (n && from !== cents) prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
   refreshShop(interaction.client);
-  await interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) })));
+  const busy = codes.reservedFor(uid, p.id);
+  await interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) }) + (busy ? `\n${t('supply.price_reserved', { count: busy })}` : '')));
   await refreshPanel(interaction.client, uid);
   if (n) await pingUndercut(interaction.client, p.id, cents, uid).catch((e) => console.warn('undercut', e.message));
 }
@@ -396,6 +413,7 @@ async function pullPicked(interaction, uid, pid) {
   // only codes that are still on sale right now (some may have sold while the box was open)
   const shown = codes.availableFor(uid, pid, 100000).filter((r) => ids.includes(r.id)).map((r) => ({ id: r.id, code: codes.reveal(r) }));
   const plan = planPull(shown, interaction.fields.getTextInputValue('codes'));
+  if (plan.pull.length) rememberFloor(uid, pid);
   const n = plan.pull.length ? codes.pullIds(uid, plan.pull.map((s) => s.id)) : 0;
   const parts = [n ? t('supply.pulled_some', { count: n, product: p.label, codes: plan.pull.slice(0, 20).map((s) => `\`${maskCode(s.code)}\``).join(' ') }) : t('supply.pulled_none')];
   if (plan.typos.length) parts.push(t('supply.pull_typos', { count: plan.typos.length, codes: plan.typos.map((s) => `\`${maskCode(s.code)}\``).join(' ') }));
@@ -464,11 +482,14 @@ async function watchPayouts(client) {
       if (!coin || !p.coin_units) continue;
       let r;
       try { r = await payouts.check(p, coin); } catch (e) { console.warn(`payout #${p.id} check: ${e.message}`); continue; }
-      if (r.state === 'paid') await finishPayout(client, p, coin, r.tx);
+      // Staff may have marked it paid, rejected or re-quoted it while the chain was being read.
+      const cur = suppliers.payout(p.id);
+      if (cur?.status !== 'approved' || cur.coin_units !== p.coin_units) continue;
+      if (r.state === 'paid') await finishPayout(client, cur, coin, r.tx);
       else if (r.state === 'confirming' && !payoutSeen.has(p.id)) {
         payoutSeen.add(p.id);
         suppliers.setPayoutTx(p.id, r.tx);
-        await editPayoutCard(client, p, payoutCard(p, { seen: r.tx }));
+        await editPayoutCard(client, cur, payoutCard(cur, { seen: r.tx }));
       }
     }
   } finally {
@@ -526,6 +547,7 @@ async function handleDesk(interaction) {
       const p = products.get(pid);
       if (!p) return interaction.reply(note(t('common.error')));
       if (what === 'pull') {
+        rememberFloor(uid, pid);
         const n = codes.pull(uid, pid);
         refreshShop(client);
         if (n) await logPull(client, uid, p, n, []);
@@ -665,10 +687,26 @@ const STATUS_WHY = {
   sold: 'already sold', bad: 'flagged as bad', removed: 'pulled by another supplier',
 };
 /** "These codes are already in the shop" lines, or '' when there are none. */
+/** The chain API refused the wallet address itself (4xx / invalid), as opposed to being down or rate limited. */
+const badAddress = (e) => /invalid|\b(400|404|422)\b/i.test(e?.message || '') && !/rate limit|429|timeout|timed out|5\d\d/i.test(e?.message || '');
+
+/** Joins lines, keeping only as many as fit in `max` characters, then "…and N more". */
+function capLines(lines, max) {
+  const out = [];
+  let len = 0;
+  for (const l of lines) {
+    if (len + l.length + 1 > max) break;
+    out.push(l);
+    len += l.length + 1;
+  }
+  if (out.length < lines.length) out.push(`-# …and ${lines.length - out.length} more`);
+  return out.join('\n');
+}
+
 function alreadyText(list) {
   if (!list.length) return '';
   const lines = list.map(({ code, row }) => `- \`…${code.slice(-5)}\` ${STATUS_WHY[row.status] || row.status}${row.status === 'available' || row.status === 'review' ? ` as ${products.get(row.product_id)?.label || 'another cape'}` : ''}`);
-  return t('supply.already', { count: list.length, list: lines.join('\n') });
+  return t('supply.already', { count: list.length, list: capLines(lines, 1500) });
 }
 
 async function handle(interaction) {
@@ -732,7 +770,7 @@ async function handle(interaction) {
     const p = products.get(pid);
     if (chk.bad.length) {
       const wrong = chk.bad.filter((b) => b.wrongItem);
-      await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${chk.bad.map((b) => `- ${b.why}`).join('\n')}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
+      await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
     }
     const { added, skipped } = list.length ? codes.add(pid, owner, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
     await vet.afterAdd(interaction.client, g, added);
@@ -745,7 +783,7 @@ async function handle(interaction) {
       if (added && g.status === 'available') pingUndercut(interaction.client, pid, cents, uid).catch(() => {});
     }
     const skippedTxt = skipped ? t('supply.skipped', { count: skipped }) : '';
-    const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: chk.bad.map((b) => `- ${b.why}`).join('\n') })}` : '';
+    const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: capLines(chk.bad.map((b) => `- ${b.why}`), 1500) })}` : '';
     const heldTxt = held ? `\n${t('supply.check_held', { count: held })}` : '';
     const alreadyTxt = already.length ? `\n${alreadyText(already)}` : '';
     return interaction.editReply(asEdit(note(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt + heldTxt + alreadyTxt)));
@@ -763,14 +801,18 @@ async function handle(interaction) {
     await interaction.deferUpdate();
     if (req.status === 'approved' && req.coin_units) {
       // A new quote changes the amount the bot looks for: not once a payment for the old one is on its way.
-      const sent = await payouts.check(req, coin).catch(() => null);
-      if (sent && sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_requote_sent', { link: payouts.txLink(coin, sent.tx) })));
+      let sent = { state: 'waiting' };
+      try { sent = await payouts.check(req, coin); } catch (e) {
+        if (!badAddress(e)) return interaction.followUp(note(t('supply.payout_chain_down', { coin: coin.label, error: e.message })));
+      }
+      if (sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_requote_sent', { link: payouts.txLink(coin, sent.tx) })));
     }
     let q;
     try { q = await payouts.quote(req, coin); } catch (e) {
       return interaction.followUp(note(t('supply.payout_quote_failed', { coin: coin.label, error: e.message })));
     }
-    suppliers.approvePayout(pid, q.units, uid);
+    // Someone else rejected or marked it paid while the quote was being made: leave their card alone.
+    if (!suppliers.approvePayout(pid, q.units, uid)) return interaction.followUp(note('Already handled.'));
     suppliers.setPayoutMsg(pid, `${interaction.channelId}:${interaction.message.id}`);
     payoutSeen.delete(pid);
     const p = suppliers.payout(pid);
@@ -790,15 +832,22 @@ async function handle(interaction) {
     if (paid && req && funds.blocked(req.supplier_id)) {
       return interaction.reply(note(funds.paused() ? '⏸️ Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `🧊 <@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
     }
-    if (!paid && req?.status === 'approved' && req.coin_units) {
-      // Staff may already have sent it: then rejecting would hand the money back a second time.
+    let txid = null;
+    if (req?.status === 'approved' && req.coin_units) {
       await interaction.deferUpdate(); // the chain lookup can take a few seconds
       const coin = coinById(req.coin);
-      const sent = coin && (await payouts.check(req, coin).catch(() => null));
-      if (sent && sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_reject_sent', { link: payouts.txLink(coin, sent.tx) })));
+      let sent = null;
+      try { sent = coin ? await payouts.check(req, coin) : null; } catch (e) {
+        // Reject: staff may already have sent it, and rejecting would hand the money back a second time. Don't guess,
+        // unless the chain says the wallet address itself is invalid (nothing can have been sent to it).
+        if (!paid && !badAddress(e)) return interaction.followUp(note(t('supply.payout_chain_down', { coin: coin?.label || req.coin, error: e.message })));
+      }
+      if (!paid && sent && sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_reject_sent', { link: payouts.txLink(coin, sent.tx) })));
+      // Mark paid: remember which payment it was, so that payment can never settle another payout too.
+      if (paid && sent && sent.state !== 'waiting') txid = sent.tx;
     }
     const answer = (p) => (interaction.deferred ? interaction.editReply(p) : interaction.update(p));
-    const p = suppliers.resolvePayout(pid, paid);
+    const p = suppliers.resolvePayout(pid, paid, txid);
     if (!p) return interaction.deferred ? interaction.followUp(note('Already handled.')) : interaction.reply(note('Already handled.'));
     await notifySupplier(interaction.client, p.supplier_id, t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) }));
     if (!paid) refreshPanel(interaction.client, p.supplier_id);

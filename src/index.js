@@ -67,7 +67,8 @@ client.once(Events.ClientReady, async (c) => {
   // Yesterday's sales recap in order logs, just after midnight UTC.
   setInterval(safe(() => require('./features/stats').dailyRecap(client)), 10 * 60 * 1000);
   setInterval(safe(async () => {
-    suppliers.releaseMatured();
+    // Money that just cleared its hold: redraw those desks so Cash out lights up.
+    for (const id of suppliers.releaseMatured()) await supplierFeature.refreshPanel(client, id).catch(() => {});
     for (const id of trust.promote()) {
       await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload(), 'suppliers');
       await require('./features/notify').notifySupplier(client, id, t('supply.trusted_note', { hold: trust.holdHours(id) }));

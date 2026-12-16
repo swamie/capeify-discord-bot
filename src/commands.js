@@ -83,7 +83,7 @@ const defs = [
   // Staff only, and hidden from everyone else. House stock used to be an option on /supply add, where anyone could see it.
   new SlashCommandBuilder().setName('product').setDescription('Manage capes for sale').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('add').setDescription('Add a cape type')
-      .addStringOption((o) => o.setName('name').setDescription('Name, eg Migrator cape').setRequired(true))
+      .addStringOption((o) => o.setName('name').setDescription('Name, eg Migrator cape').setRequired(true).setMaxLength(80))
       .addStringOption((o) => o.setName('emoji').setDescription('Emoji')))
     .addSubcommand((s) => s.setName('remove').setDescription('Remove a cape from the shop and give its codes back to suppliers')
       .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true)))
@@ -95,7 +95,8 @@ const defs = [
       .addStringOption((o) => o.setName('name').setDescription('Item name the checker returns, eg Crafter Cape').setRequired(true))),
   new SlashCommandBuilder().setName('order').setDescription('Staff order tools').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('info').setDescription('Look up an order').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
-    .addSubcommand((s) => s.setName('deliver').setDescription('Mark paid and deliver now').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
+    .addSubcommand((s) => s.setName('deliver').setDescription('Mark paid and deliver now').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true))
+      .addBooleanOption((o) => o.setName('force').setDescription('Skip the code check (like the Force button), for orders stuck on hold')))
     .addSubcommand((s) => s.setName('replace').setDescription('Swap a bad code for a fresh one')
       .addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true))
       .addIntegerOption((o) => o.setName('code').setDescription('Which code on the order (1, 2, ...)').setRequired(true)))
@@ -171,7 +172,7 @@ const defs = [
 // Admin commands check in code too, in case someone loosens the command permissions in Server Settings > Integrations.
 const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild };
 // Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
-const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget']);
+const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust']);
 
 async function run(interaction) {
   const name = interaction.commandName;
@@ -352,8 +353,7 @@ async function run(interaction) {
     const o = orders.get(id);
     if (!o) return interaction.reply(note('No order with that number.'));
     if (sub === 'cancel') {
-      if (o.status !== 'pending') return interaction.reply(note(`Order #${o.id} is ${o.status}, only unpaid open orders can be cancelled.`));
-      orders.release(o.id, 'cancelled');
+      if (o.status !== 'pending' || !orders.release(o.id, 'cancelled')) return interaction.reply(note(`Order #${o.id} is ${orders.get(o.id).status}, only open orders can be cancelled.`));
       shop.refreshShop(interaction.client);
       const ch = o.channel_id && (await interaction.client.channels.fetch(o.channel_id).catch(() => null));
       if (ch && o.message_id) {
@@ -377,13 +377,12 @@ async function run(interaction) {
     if (sub === 'deliver') {
       if (o.status === 'delivered') return interaction.reply(note('Already delivered.'));
       if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order at the price they paid.'));
-      if (o.status !== 'pending') orders.update(id, { status: 'pending' });
       await interaction.reply(note('Delivering.'));
-      const r = await shop.deliver(interaction.client, id);
+      const r = await shop.deliver(interaction.client, id, { force: interaction.options.getBoolean('force') ?? false });
       if (r === 'delivered') return interaction.editReply(asEdit(note(`✅ Delivered order #${id}.`)));
       if (r === 'short') return interaction.editReply(asEdit(note(t('order.force_short', { id }))));
-      if (r === 'held') return interaction.editReply(asEdit(note(`⏸️ Order #${id} is on hold: a code failed the check. The ticket has the details and a Force button.`)));
-      return;
+      if (r === 'held') return interaction.editReply(asEdit(note(`⏸️ Order #${id} is on hold: a code failed the check. Run \`/order deliver id:${id} force:true\` to send it anyway once you've checked the code.`)));
+      return interaction.editReply(asEdit(note(`Order #${id} was already delivered or changed while this ran. Check \`/order info id:${id}\`.`)));
     }
     if (sub === 'replace') {
       const r = shop.replaceCode(id, interaction.options.getInteger('code'));
@@ -401,7 +400,7 @@ async function run(interaction) {
 async function autocomplete(interaction) {
   const q = String(interaction.options.getFocused() || '').toLowerCase();
   const list = products.all().filter((p) => p.name.toLowerCase().includes(q)).slice(0, 25);
-  return interaction.respond(list.map((p) => ({ name: p.name, value: String(p.id) })));
+  return interaction.respond(list.map((p) => ({ name: p.name.slice(0, 100), value: String(p.id) })));
 }
 
 module.exports = { defs, run, autocomplete, PANELS };

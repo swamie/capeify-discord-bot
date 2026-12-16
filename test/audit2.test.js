@@ -1,0 +1,239 @@
+// Regressions for the second audit (agent swarm, 2026-12-16): payment amounts unique per order, orders that already
+// moved on are never ended or re-filled, replacement codes capped at the bad code's price, payouts fail closed when the
+// chain can't be read, report and review edge cases, and the cheapest-seller rule surviving a pull and re-list.
+// Run: npm test
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capeify-audit2-'));
+process.env.DB_PATH = path.join(dir, 'test.db');
+process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
+process.env.ETHERSCAN_API_KEY = 'test';
+process.env.ETH_ADDRESS = '0x5h0p000000000000000000000000000000000002';
+
+const { products, codes, orders, suppliers, trust, setting, funds, db } = require('../src/db');
+const config = require('../config.json');
+const wallet = require('../src/payments/wallet');
+const shop = require('../src/features/shop');
+const sup = require('../src/features/suppliers');
+const vet = require('../src/features/trust');
+const { Card } = require('../src/ui');
+
+const USDT = config.coins.find((c) => c.id === 'usdt');
+const [pid] = products.all().map((p) => p.id);
+const text = (payload) => JSON.stringify((payload.components || []).map((c) => (c.toJSON ? c.toJSON() : c)));
+const json = (x) => new Response(JSON.stringify(x), { status: 200 });
+const admin = { permissions: { has: () => true }, roles: { cache: new Map() } };
+const member = { permissions: { has: () => false }, roles: { cache: new Map() } };
+const client = {
+  channels: { fetch: async (id) => ({ id, send: async () => ({ id: 'm', channelId: id }), messages: { fetch: async () => ({ edit: async () => ({}) }) } }) },
+  users: { fetch: async (id) => ({ id, send: async () => ({}) }), cache: new Map() },
+};
+function press(customId, user, opts = {}) {
+  const out = { replies: [], updates: [], follow: [] };
+  const i = {
+    customId, user: { id: user }, member: opts.member || member, client, channelId: 'c', message: { id: 'm' }, options: opts.options, fields: opts.fields, values: [],
+    reply: async (p) => out.replies.push(p), update: async (p) => out.updates.push(p), deferUpdate: async () => { i.deferred = true; },
+    deferReply: async () => { i.deferred = true; }, editReply: async (p) => out.updates.push(p), followUp: async (p) => out.follow.push(p), showModal: async () => {},
+  };
+  return { i, out };
+}
+const clear = () => db.prepare(`UPDATE codes SET status = 'removed' WHERE status = 'available'`).run();
+for (const u of ['801', '802']) { suppliers.setStatus(u, 'approved'); setting.set(`suprules.${u}`, Date.now()); }
+
+test('an ETH/token amount is unique per order, not just its tag, and is saved before create() returns', async () => {
+  const base = 5000000n;
+  // Another live order already has the amount tag 1 would give, under a different tag (different total or price).
+  db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, coin, created_at, expires_at, status, provider, payment_id)
+    VALUES ('x', ?, 1, 500, 'usdt', ?, ?, 'pending', 'wallet', ?)`).run(pid, Date.now(), Date.now() + 1e6, `usdt:-:${wallet._test.taggedUnits(base, USDT, 1)}:7`);
+  assert.notEqual(wallet._test.pickTag(USDT, base), 1);
+
+  clear();
+  codes.add(pid, 'house', 400, ['HOUSE-A0001-11111-22222-33333']);
+  const o = orders.reserve('buyerA', pid, 1, 'usdt', 30);
+  const p = await wallet.create(o, USDT);
+  assert.equal(orders.get(o.id).payment_id, p.paymentId, 'saved straight away');
+  orders.release(o.id, 'cancelled');
+});
+
+test("ending an order only ever touches a still-open one: a delivered or paid order isn't expired", () => {
+  clear();
+  codes.add(pid, 'house', 400, ['HOUSE-B0001-11111-22222-33333', 'HOUSE-B0002-11111-22222-33333']);
+  const a = orders.reserve('buyerB', pid, 1, 'ltc', 30);
+  orders.fulfill(a.id);
+  assert.equal(orders.release(a.id, 'expired', { unpaid: true }), false);
+  assert.equal(orders.get(a.id).status, 'delivered');
+
+  const b = orders.reserve('buyerC', pid, 1, 'ltc', 30);
+  orders.update(b.id, { pay_seen_at: Date.now() }); // payment spotted while the expiry loop was busy
+  assert.equal(orders.release(b.id, 'expired', { unpaid: true }), false);
+  assert.equal(orders.get(b.id).status, 'pending');
+  assert.equal(codes.forOrder(b.id)[0].status, 'reserved', 'codes kept');
+  assert.equal(orders.rereserve(b.id), false, 'never re-fills an order that still has its codes');
+  assert.equal(orders.reserve('buyerC', pid, 1, 'ltc', 30), null, 'one open order per buyer');
+  orders.release(b.id, 'cancelled');
+});
+
+test('a reported code is only replaced with one at the same price or less, never the buyer\'s own', () => {
+  clear();
+  suppliers.setStatus('803', 'approved');
+  codes.add(pid, '801', 300, ['AAAAA-C0001-11111-22222-33333']);
+  const o = orders.reserve('802', pid, 1, 'ltc', 30);
+  orders.fulfill(o.id);
+  codes.add(pid, '803', 4000, ['CCCCC-C0001-11111-22222-33333']); // much pricier
+  codes.add(pid, '802', 100, ['BBBBB-C0001-11111-22222-33333']); // the buyer's own
+  const r = shop.replaceById(o.id, codes.forOrder(o.id)[0].id);
+  assert.ok(r.error && r.bad, 'no fitting code: falls through to a refund');
+  assert.equal(codes.find('CCCCC-C0001-11111-22222-33333').status, 'available');
+  assert.equal(codes.find('BBBBB-C0001-11111-22222-33333').status, 'available');
+});
+
+test('payouts: Reject is refused when the chain can\'t be read, and Etherscan errors are errors', async () => {
+  wallet._test.setFetch(async (url) => (url.includes('etherscan') ? json({ status: '0', message: 'NOTOK', result: 'Max rate limit reached' }) : json({})));
+  await assert.rejects(wallet.lib.etherscan({ action: 'txlist', address: '0x1' }), /rate limit/);
+  db.prepare(`UPDATE suppliers SET balance_cents = 1500 WHERE user_id = '801'`).run();
+  const id = suppliers.requestPayout('801', 1500, 'usdt', '0xsup0000000000000000000000000000000000801');
+  suppliers.approvePayout(id, '15000000', '9');
+  const rej = press(`sup:reject:${id}`, '9', { member: admin });
+  await sup.handle(rej.i);
+  assert.match(text(rej.out.follow[0]), /Couldn't read the USDT chain/);
+  assert.equal(suppliers.payout(id).status, 'approved');
+  assert.equal(suppliers.get('801').balance_cents, 0, 'not handed back');
+
+  // Mark paid once the payment is visible: the transaction is recorded against this payout.
+  wallet._test.setFetch(async (url) => json({ status: '1', result: [{ to: '0xsup0000000000000000000000000000000000801', value: '15000000', hash: '0xpaid1', timeStamp: String(Math.floor(Date.now() / 1000)), confirmations: '3', isError: '0' }] }));
+  await sup.handle(press(`sup:paid:${id}`, '9', { member: admin }).i);
+  assert.equal(suppliers.payout(id).status, 'paid');
+  assert.equal(suppliers.payout(id).tx, '0xpaid1');
+});
+
+test('Approve & pay after someone else rejected it: "Already handled", the supplier is not told it was approved', async () => {
+  db.prepare(`UPDATE suppliers SET balance_cents = 1200 WHERE user_id = '802'`).run();
+  const id = suppliers.requestPayout('802', 1200, 'usdt', '0xsup0000000000000000000000000000000000802');
+  const payouts = require('../src/payments/payouts');
+  const realQuote = payouts.quote;
+  payouts.quote = async (...a) => { suppliers.resolvePayout(id, false); return realQuote(...a); }; // staff B rejects meanwhile
+  const ok = press(`sup:payok:${id}`, '9', { member: admin });
+  await sup.handle(ok.i);
+  payouts.quote = realQuote;
+  assert.match(text(ok.out.follow[0]), /Already handled/);
+  assert.equal(suppliers.payout(id).status, 'rejected');
+});
+
+test('/vet untrust sticks: the automatic promotion leaves them alone', () => {
+  trust.setTrusted('801', false);
+  trust.lockUntrusted('801', true);
+  const need = config.trust.trustedAfterSales || 1;
+  for (let i = 0; i < need; i++) db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES ('801', 0, ?, 1, 0, 'released')`).run(9000 + i);
+  db.prepare(`UPDATE suppliers SET strikes = 0 WHERE user_id = '801'`).run();
+  assert.ok(!trust.promote().includes('801'));
+  trust.lockUntrusted('801', false);
+  assert.ok(trust.promote().includes('801'));
+});
+
+test('a staff freeze on money already frozen for a report survives the report being settled', async () => {
+  clear();
+  codes.add(pid, '802', 500, ['BBBBB-D0001-11111-22222-33333']);
+  const o = orders.reserve('buyerD', pid, 1, 'ltc', 30);
+  orders.fulfill(o.id);
+  funds.holdOrder(o.id); // the bot froze it for a report
+  const msg = await require('../src/features/funds').holdOrder(client, o.id, '9', 'looking into it');
+  assert.match(msg, /stays frozen until staff release it/);
+  assert.equal(funds.releaseAfterReport(o.id), 0);
+});
+
+test('the cheapest seller can\'t dodge the rule by pulling everything and listing again lower', async () => {
+  clear();
+  codes.add(pid, '801', 500, ['AAAAA-E0001-11111-22222-33333']);
+  codes.add(pid, '802', 900, ['BBBBB-E0001-11111-22222-33333']);
+  const pull = press('x', '801', { options: { getSubcommand: () => 'remove', getString: () => String(pid) } });
+  await sup.command(pull.i);
+  const add = press('sup:addmodal:me', '801', { fields: { getTextInputValue: (k) => (k === 'price' ? '3' : 'AAAAA-E0001-11111-22222-33333'), getStringSelectValues: () => [String(pid)] } });
+  await sup.handle(add.i);
+  assert.match(text(add.out.replies[0]), /already have the cheapest/);
+});
+
+test('approving a listing whose codes were pulled meanwhile says so and announces nothing', async () => {
+  const rid = trust.openReview('802', pid, 200);
+  codes.add(pid, '802', 200, ['BBBBB-F0001-11111-22222-33333'], 'review', rid);
+  trust.setReviewCount(rid, 1);
+  db.prepare(`UPDATE codes SET status = 'removed' WHERE review_id = ?`).run(rid); // pulled, eg by a ban
+  const r = press(`vet:ok:${rid}`, '9', { member: admin });
+  await vet.handle(r.i);
+  assert.match(text(r.out.updates[0]), /nothing left to approve/);
+});
+
+test('a report on a code that was already replaced or refunded closes with no refund and no strike', async () => {
+  clear();
+  codes.add(pid, '802', 500, ['BBBBB-G0001-11111-22222-33333']);
+  const o = orders.reserve('buyerG', pid, 1, 'ltc', 30);
+  orders.fulfill(o.id);
+  const c = codes.forOrder(o.id)[0];
+  db.prepare(`UPDATE codes SET status = 'bad' WHERE id = ?`).run(c.id);
+  const strikes = suppliers.get('802').strikes || 0;
+  const rep = trust.addReport({ orderId: o.id, codeN: 1, codeId: c.id, supplierId: '802', userId: 'buyerG', reason: 'used' });
+  const r = press(`rep:refund:${rep}`, '9', { member: admin });
+  await vet.handle(r.i);
+  assert.equal(trust.report(rep).status, 'dismissed');
+  assert.equal(suppliers.get('802').strikes || 0, strikes);
+  assert.match(text(r.out.updates[0]), /already/);
+});
+
+test('a price change waits for codes in an open order, and applies if they come back', () => {
+  clear();
+  codes.add(pid, '801', 500, ['AAAAA-H0001-11111-22222-33333', 'AAAAA-H0002-11111-22222-33333']);
+  const o = orders.reserve('buyerH', pid, 1, 'ltc', 30);
+  assert.equal(codes.reprice('801', pid, 800), 1);
+  assert.equal(codes.forOrder(o.id)[0].price_cents, 500, 'the buyer keeps the price they saw');
+  orders.release(o.id, 'expired');
+  assert.equal(codes.find('AAAAA-H0001-11111-22222-33333').price_cents, 800);
+});
+
+test('a text block over 4000 characters is cut instead of throwing', () => {
+  const p = new Card().text('x'.repeat(5000)).payload();
+  assert.ok(text(p).length < 4200);
+});
+
+test('a payout to a wallet the chain says is invalid can still be rejected', async () => {
+  wallet._test.setFetch(async (url) => (url.includes('etherscan') ? json({ status: '0', message: 'NOTOK', result: 'Error! Invalid address format' }) : json({})));
+  db.prepare(`UPDATE suppliers SET balance_cents = 1100 WHERE user_id = '802'`).run();
+  const id = suppliers.requestPayout('802', 1100, 'usdt', '0xtypo');
+  suppliers.approvePayout(id, '11000000', '9');
+  await sup.handle(press(`sup:reject:${id}`, '9', { member: admin }).i);
+  assert.equal(suppliers.payout(id).status, 'rejected');
+  assert.equal(suppliers.get('802').balance_cents, 1100, 'money back in their balance');
+});
+
+test("Open order on another cape's picker shows that cape fresh, not stuck in a loop", async () => {
+  clear();
+  codes.add(pid, 'house', 400, ['HOUSE-J0001-11111-22222-33333']);
+  const [, pid2] = products.all().map((p) => p.id);
+  // the buyer picks a coin on cape 2's picker, then presses Open on cape 1's older picker
+  const pick2 = press(`shop:coin:${pid2}`, 'buyerJ'); pick2.i.values = ['ltc'];
+  await shop.handle(pick2.i);
+  const go = press(`shop:go:${pid}`, 'buyerJ');
+  await shop.handle(go.i);
+  const shown = text(go.out.updates[0]);
+  assert.doesNotMatch(shown, /Your order/, 'no summary carried over from the other cape');
+  const again = press(`shop:go:${pid}`, 'buyerJ');
+  await shop.handle(again.i);
+  assert.match(text(again.out.replies[0]), /Something broke/, 'nothing picked yet for this cape: no loop');
+});
+
+test('a buyer whose last order is waiting on staff is told so, not "setting up"', async () => {
+  clear();
+  codes.add(pid, 'house', 400, ['HOUSE-K0001-11111-22222-33333', 'HOUSE-K0002-11111-22222-33333']);
+  const o = orders.reserve('buyerK', pid, 1, 'ltc', 30);
+  orders.update(o.id, { channel_id: 'gone-ticket', pay_seen_at: Date.now() });
+  const goneClient = { ...client, channels: { fetch: async () => { const e = new Error('Unknown Channel'); e.code = 10003; throw e; } } };
+  const open = await shop.liveOpenOrder(goneClient, 'buyerK');
+  assert.ok(open?.held);
+});
+
+test('close', async () => {
+  await new Promise((res) => setTimeout(res, 3500)); // let the debounced shop refresh finish before closing
+  db.close();
+});

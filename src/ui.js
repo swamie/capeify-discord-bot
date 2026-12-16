@@ -57,7 +57,9 @@ class Card {
     const parts = str.split(/^\s*---\s*$/m);
     parts.forEach((p, i) => {
       if (i > 0) this.divider();
-      if (p.trim()) this.c.addTextDisplayComponents(new TextDisplayBuilder().setContent(p.trim()));
+      // Discord refuses a text block over 4000 characters (and the builder throws), so cut it rather than fail.
+      const txt = p.trim();
+      if (txt) this.c.addTextDisplayComponents(new TextDisplayBuilder().setContent(txt.length > 4000 ? `${txt.slice(0, 3990)}\n…` : txt));
     });
     return this;
   }

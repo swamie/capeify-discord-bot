@@ -340,7 +340,7 @@ function createStore(hooks) {
         const o = orderFromReq(req);
         if (!o) return json(res, 404, { error: 'not_found' });
         if (o.status !== 'pending' || o.pay_seen_at) return json(res, 409, { error: 'cannot_cancel' });
-        orders.release(o.id, 'cancelled');
+        if (!orders.release(o.id, 'cancelled', { unpaid: true })) return json(res, 409, { error: 'cannot_cancel' });
         refresh();
         log(`🌐 Website order #${o.id} was cancelled by the buyer. Its codes are back on sale.`);
         return json(res, 200, { ok: true });
@@ -354,8 +354,7 @@ function createStore(hooks) {
   const sweep = () => {
     const stuck = db.prepare(`SELECT * FROM orders WHERE source = 'web' AND status = 'pending' AND payment_id IS NULL AND created_at < ?`).all(Date.now() - 5 * 60000);
     for (const o of stuck) {
-      orders.release(o.id, 'cancelled');
-      orders.update(o.id, { last_status: 'setup_failed' });
+      if (orders.release(o.id, 'cancelled', { unpaid: true })) orders.update(o.id, { last_status: 'setup_failed' });
     }
     if (stuck.length) refresh();
   };
