@@ -51,17 +51,17 @@ const setPrice = (u, dollars) => {
   return sup.command(r.i).then(() => text(r.out.replies[0]));
 };
 
-test('the shop lists prices before the fee, and shows the total once a coin and amount are picked', async () => {
+test('the shop shows what buyers pay (fee included), and the full breakdown once a coin and amount are picked', async () => {
   codes.add(pid, B, 4000, ['BBBBB-00001-11111-22222-33333', 'BBBBB-00002-11111-22222-33333']);
   const panel = text(shop.shopPanel().payload());
-  assert.match(panel, /from \*\*\$40\.00\*\*/);
-  assert.match(panel, /before our 7\.5% service fee/);
+  assert.match(panel, /from \*\*\$43\.00\*\*/);
+  assert.match(panel, /Prices include our 7\.5% service fee/);
 
   const r = press('shop:pick', 'buyer1', { values: [String(pid)] });
   await shop.handle(r.i);
   let card = text(r.out.replies[0]);
-  assert.match(card, /Cheapest code right now is \*\*\$40\.00\*\*/);
-  assert.match(card, /2 for \$80\.00/);
+  assert.match(card, /Cheapest code right now is \*\*\$43\.00\*\*/);
+  assert.match(card, /2 for \$86\.00/);
   assert.doesNotMatch(card, /Your order/, 'no total until coin and amount are picked');
 
   await shop.handle(press(`shop:coin:${pid}`, 'buyer1', { values: ['ltc'] }).i);
@@ -98,6 +98,28 @@ test('whoever already has the cheapest listing on their own cannot go lower', as
   // the only seller can't lower either
   db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ?`).run(B);
   assert.match(await setPrice(A, 10), /only one selling/);
+});
+
+test('listing check: Change opens the form filled in, Cancel lists nothing, someone else can\'t press it', async () => {
+  const fields = { getTextInputValue: (k) => (k === 'price' ? '45' : 'AAAAA-L0001-11111-22222-33333'), getStringSelectValues: () => [String(pid)] };
+  const add = press('sup:addmodal:me', A, { fields });
+  await sup.handle(add.i);
+  const check = text(add.out.replies[0]);
+  assert.match(check, /Supplier cape price: \*\*\$45\.00\*\*.*Capeify fee.*\*\*\$3\.38\*\*.*Final price on market: \*\*\$48\.38\*\*.*You get per sale: \*\*\$40\.50\*\*/s);
+  assert.match(check, /Nobody else is selling this cape right now/); // B's codes were pulled in the test above
+  const other = press(`sup:list:go:${A}`, B);
+  await sup.handle(other.i);
+  assert.match(text(other.out.replies[0]), /isn't for you|not yours/i);
+  let modal;
+  const edit = press(`sup:list:edit:${A}`, A);
+  edit.i.showModal = async (m) => { modal = m.toJSON(); };
+  await sup.handle(edit.i);
+  assert.match(JSON.stringify(modal), /"value":"45\.00"/);
+  assert.match(JSON.stringify(modal), /AAAAA-L0001/);
+  const cancel = press(`sup:list:cancel:${A}`, A);
+  await sup.handle(cancel.i);
+  assert.match(text(cancel.out.updates[0]), /Nothing was listed/);
+  assert.equal(codes.find('AAAAA-L0001-11111-22222-33333'), undefined);
 });
 
 test('supplier-changes: who changed the price, from what to what, and who was cheapest before, as desk links', async () => {

@@ -49,7 +49,7 @@ Pick a cape below, choose how many and pay with crypto. Your code drops in a pri
 
 ## shop.stock_header
 **In stock right now**
--# Listed prices, before our {fee}% service fee. You see the full total before you open an order.
+-# Prices include our {fee}% service fee. What you see is what you pay.
 
 ## shop.stock_line
 {emoji} **{name}** from **{price}** · {stock} left
@@ -75,7 +75,7 @@ You can't buy your own cape. The only **{name}** codes in stock right now are yo
 ## shop.choose_body
 Cheapest code right now is **{price}**. We always sell the cheapest code first.
 Pick a coin and how many you want.
--# Prices are before our {fee}% service fee (at least {feemin} per order). You'll see the total below before you open the order.
+-# Prices include our {fee}% service fee (at least {feemin} per order). The full breakdown shows below before you open the order.
 
 ## shop.summary
 ---
@@ -503,10 +503,57 @@ Add cape codes
 Which cape?
 
 ## supply.add_price_label
-Price per code (USD)
+Your price per code (USD)
+
+## supply.add_price_help
+What you get before our cut. Buyers pay this plus our {pct}% fee. You'll see the breakdown next.
 
 ## supply.add_codes_label
 Codes, one per line
+
+## supply.check_title
+### 🧾 Check your listing
+**{count}x {cape}**
+
+## supply.check_lines
+✅ Supplier cape price: **{price}**
+➕ Capeify fee (paid by the buyer, {pct}%, at least {feemin} per order): **{fee}**
+🏷️ Final price on market: **{market}**
+💰 You get per sale: **{yours}** (after our {cut}% supplier fee)
+{rank}
+
+## supply.check_rank_alone
+🥇 Nobody else is selling this cape right now.
+
+## supply.check_rank_first
+🥇 You'll be the cheapest on the market (next cheapest: {next}).
+
+## supply.check_rank_tie
+🤝 Same price as the cheapest on the market ({market}). Whoever listed first sells first.
+
+## supply.check_rank_behind
+⚠️ Not the cheapest: the cheapest on the market is {market} (listed at {listed}). List under {listed} to sell first.
+
+## supply.check_review
+-# 🔎 New suppliers' listings get a quick staff check before they go on sale.
+
+## supply.check_footer
+-# Nothing is listed until you press **List them**.
+
+## supply.check_go
+List them
+
+## supply.check_edit
+Change
+
+## supply.check_cancel
+Cancel
+
+## supply.check_expired
+That listing check timed out. Press **Add codes** again.
+
+## supply.check_cancelled
+Cancelled. Nothing was listed.
 
 ## supply.added
 Added **{added}** codes at **{price}** each.{skipped}
@@ -972,13 +1019,13 @@ taken back (bad code)
 ### Market right now
 
 ## desk.market_line
-{product} · {listed} on the shelf · cheapest **{lowest}** · {sold} sold this week{mine}
+{product} · {listed} on the shelf · cheapest listed **{lowest}** ({market} on the shop) · {sold} sold this week{mine}
 
 ## desk.market_mine
  · yours: {count} from {price}
 
 ## desk.market_footer
--# The cheapest code sells next. Price under the cheapest one to sell first.
+-# The cheapest code sells next. Prices here are listed prices (what you set); buyers pay that plus our service fee. Price under the cheapest listed one to sell first.
 
 ## desk.guide
 ### How pricing works
@@ -992,7 +1039,7 @@ We keep **{cut}%** of the price and you get the rest. Your share is held for {ho
 - Cash out once you have **{minpayout}** or more.
 
 ## desk.undercut
-🔔 {mention}, someone just listed **{product}** at **{price}**, under your **{yours}**. Their codes sell before yours now. Use **Set price** on your desk if you want to match or beat it.
+🔔 {mention}, someone just listed **{product}** at **{price}** ({market} on the shop), under your **{yours}**. Their codes sell before yours now. Use **Set price** on your desk if you want to match or beat it.
 
 # Middleman
 
@@ -1298,19 +1345,19 @@ Lowest price per cape · Posted by the bot
 The bot posts here every time a cape's lowest price changes, when one sells out and when it comes back. Buy in {shop}.
 
 ## prices.down
-📉 {cape} dropped to **{price}** ~~{old}~~ (-{pct}%)
+📉 {cape} dropped to **{price}** ~~{old}~~ (-{pct}%) · listed at {listed}
 
 ## prices.up
-📈 {cape} went up to **{price}** (was {old}, +{pct}%)
+📈 {cape} went up to **{price}** (was {old}, +{pct}%) · listed at {listed}
 
 ## prices.soldout
 ⛔ {cape} sold out (last price {old})
 
 ## prices.restock
-✅ {cape} is back in stock from **{price}**
+✅ {cape} is back in stock from **{price}** · listed at {listed}
 
 ## prices.footer
--# {time} · lowest listed price, before the service fee
+-# {time} · lowest price on the shop, fee included. "Listed at" is the supplier's price before the fee.
 
 # Staff: supplier changes (the staff side of #price-changes, in the supplier-changes log channel)
 # {desk} is a link to that supplier's desk channel, never a ping.

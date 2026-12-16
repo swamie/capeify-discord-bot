@@ -40,13 +40,14 @@ function reviewCard(r, added, extra = '') {
  * Called by /supply add. Returns { status, reviewId?, error? } telling the add flow where the codes go.
  * Trusted suppliers and house stock go straight on sale.
  */
-function gate(supplierId, productId, priceCents, count) {
+/** dry: only say what would happen (for the listing check), without opening a staff review. */
+function gate(supplierId, productId, priceCents, count, { dry = false } = {}) {
   if (trust.isTrusted(supplierId)) return { status: 'available' };
   const max = TR.newSupplierMaxListed || 0;
   const live = trust.liveCount(supplierId);
   if (max && live + count > max) return { error: t('supply.limit', { max, live, left: Math.max(0, max - live) }) };
   if (!TR.reviewNewListings) return { status: 'available' };
-  return { status: 'review', reviewId: trust.openReview(supplierId, productId, priceCents) };
+  return dry ? { status: 'review' } : { status: 'review', reviewId: trust.openReview(supplierId, productId, priceCents) };
 }
 
 async function afterAdd(client, g, added) {

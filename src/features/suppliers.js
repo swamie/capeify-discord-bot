@@ -2,7 +2,8 @@
 // Approved suppliers get a "supplier desk": a private channel with a panel that has every tool on buttons.
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
-const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
+const { Card, button, note, usd, usdExact, ButtonStyle, t, asEdit, coinById } = require('../ui');
+const { buyerFee, withFee, feePercent } = require('../fees');
 const { db, products, codes, suppliers, setting, funds, tickets, trust } = require('../db');
 const guild = require('../guild');
 const { refreshShop } = require('./shop');
@@ -35,15 +36,53 @@ function applyModal() {
   );
 }
 
-function addModal(house) {
+function addModal(house, prefill = null) {
   const prods = products.all();
   const select = new StringSelectMenuBuilder().setCustomId('product').setRequired(true)
-    .addOptions(prods.slice(0, 25).map((p) => ({ label: p.name, value: String(p.id), emoji: require('../capes').selectEmoji(p) })));
+    .addOptions(prods.slice(0, 25).map((p) => ({ label: p.name.slice(0, 100), value: String(p.id), emoji: require('../capes').selectEmoji(p), default: prefill?.pid === p.id })));
+  const price = new TextInputBuilder().setCustomId('price').setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(10);
+  const list = new TextInputBuilder().setCustomId('codes').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(4000);
+  if (prefill) {
+    price.setValue((prefill.cents / 100).toFixed(2));
+    list.setValue(prefill.pasted.join('\n').slice(0, 4000));
+  }
   return new ModalBuilder().setCustomId(`sup:addmodal:${house ? 'house' : 'me'}`).setTitle(t('supply.add_modal_title').slice(0, 45)).addLabelComponents(
     new LabelBuilder().setLabel(t('supply.add_product_label').slice(0, 45)).setStringSelectMenuComponent(select),
-    input('price', t('supply.add_price_label'), TextInputStyle.Short, true, 10),
-    input('codes', t('supply.add_codes_label'), TextInputStyle.Paragraph, true, 4000),
+    new LabelBuilder().setLabel(t('supply.add_price_label').slice(0, 45)).setDescription(t('supply.add_price_help', { pct: feePercent() }).slice(0, 100)).setTextInputComponent(price),
+    new LabelBuilder().setLabel(t('supply.add_codes_label').slice(0, 45)).setTextInputComponent(list),
   );
+}
+
+// ---------- listing check: the itemised price before anything goes on sale ----------
+const pendingListings = new Map(); // supplier id -> { pid, cents, pasted, at } waiting for "List them"
+const PENDING_MS = 15 * 60000;
+
+/**
+ * Itemised price of one code at `cents`: the supplier's price, Capeify's fee (the buyer pays it on top), the final
+ * price on the market, what the supplier gets per sale, and where that puts them against everyone else.
+ */
+function priceBreakdown(uid, pid, cents) {
+  const fee = buyerFee(cents);
+  const others = codes.lowestOthers(uid, pid);
+  const rank = others == null ? t('supply.check_rank_alone')
+    : cents < others ? t('supply.check_rank_first', { next: usdExact(withFee(others)) })
+      : cents === others ? t('supply.check_rank_tie', { market: usdExact(withFee(others)) })
+        : t('supply.check_rank_behind', { market: usdExact(withFee(others)), listed: usdExact(others) });
+  return t('supply.check_lines', {
+    price: usdExact(cents), fee: usdExact(fee), pct: feePercent(), feemin: usdExact(Math.round(SHOP.buyerFeeMinUsd * 100)), market: usdExact(cents + fee),
+    yours: usdExact(Math.floor((cents * (100 - SHOP.houseCutPercent)) / 100)), cut: SHOP.houseCutPercent, rank,
+  });
+}
+
+function listingCheck(uid, l, { count, review, extra = '' }) {
+  const p = products.get(l.pid);
+  return new Card().text(t('supply.check_title', { count, cape: p?.label || 'cape' })).text(priceBreakdown(uid, l.pid, l.cents))
+    .text(review ? t('supply.check_review') : '').text(extra).text(t('supply.check_footer'))
+    .row(
+      button(`sup:list:go:${uid}`, t('supply.check_go'), ButtonStyle.Success, '✅'),
+      button(`sup:list:edit:${uid}`, t('supply.check_edit'), ButtonStyle.Secondary, '✏️'),
+      button(`sup:list:cancel:${uid}`, t('supply.check_cancel'), ButtonStyle.Secondary),
+    );
 }
 
 const isApproved = (id) => suppliers.get(id)?.status === 'approved';
@@ -150,7 +189,7 @@ async function setPrice(interaction, uid, p, cents) {
   if (n && from !== cents) prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
   refreshShop(interaction.client);
   const busy = codes.reservedFor(uid, p.id);
-  await interaction.reply(note(t('supply.price_updated', { count: n, product: p.label, price: usd(cents) }) + (busy ? `\n${t('supply.price_reserved', { count: busy })}` : '')));
+  await interaction.reply(note([t('supply.price_updated', { count: n, product: p.label, price: usd(cents) }), n ? priceBreakdown(uid, p.id, cents) : '', busy ? t('supply.price_reserved', { count: busy }) : ''].filter(Boolean).join('\n')));
   await refreshPanel(interaction.client, uid);
   if (n) await pingUndercut(interaction.client, p.id, cents, uid).catch((e) => console.warn('undercut', e.message));
 }
@@ -321,7 +360,7 @@ async function pingUndercut(client, pid, cents, byId) {
     const k = `${r.supplier_id}:${pid}:${r.price}`;
     if (lastPing.has(k) && lastPing.get(k) <= cents) continue;
     lastPing.set(k, cents);
-    await notifySupplier(client, r.supplier_id, t('desk.undercut', { mention: `<@${r.supplier_id}>`, product: p?.label, price: usd(cents), yours: usd(r.price) }));
+    await notifySupplier(client, r.supplier_id, t('desk.undercut', { mention: `<@${r.supplier_id}>`, product: p?.label, price: usd(cents), yours: usd(r.price), market: usdExact(withFee(cents)) }));
   }
 }
 
@@ -521,7 +560,7 @@ function salesText(uid, staff = false) {
 function marketText(uid) {
   const rows = suppliers.market(uid);
   return [t('desk.market_title'), ...rows.map((r) => t('desk.market_line', {
-    product: products.get(r.id)?.label || r.name, listed: r.listed, lowest: r.lowest ? usd(r.lowest) : '-',
+    product: products.get(r.id)?.label || r.name, listed: r.listed, lowest: r.lowest ? usd(r.lowest) : '-', market: r.lowest ? usdExact(withFee(r.lowest)) : '-',
     sold: r.sold_week, mine: r.mine ? t('desk.market_mine', { count: r.mine, price: usd(r.my_lowest) }) : '',
   })), t('desk.market_footer')].join('\n');
 }
@@ -709,6 +748,63 @@ function alreadyText(list) {
   return t('supply.already', { count: list.length, list: capLines(lines, 1500) });
 }
 
+/** Sorts the pasted codes and checks the price and limits. { error } or { raw, already, gate }. */
+function precheckListing(uid, { pid, cents, pasted }, { dry = false } = {}) {
+  if (!products.get(pid)) return { error: t('common.error') };
+  if (!cents) return { error: t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) }) };
+  // Codes already in the system are sorted out first, so the reply can say why they weren't added.
+  // A code its own supplier pulled earlier can be listed again.
+  const already = [];
+  const raw = [];
+  for (const c of pasted) {
+    const row = codes.find(c);
+    if (row && row.status === 'removed' && row.supplier_id === uid) raw.push(c);
+    else if (row) already.push({ code: c, row });
+    else raw.push(c);
+  }
+  if (!raw.length) return { error: alreadyText(already) || t('supply.none_added') };
+  const block = cheapestBlock(uid, pid, cents);
+  if (block) return { error: block };
+  const gate = vet.gate(uid, pid, cents, raw.length, { dry });
+  if (gate.error) return { error: gate.error };
+  return { raw, already, gate };
+}
+
+/** "List them": checks every code and puts them on sale (or in staff review). The interaction is already deferred. */
+async function listCodes(interaction, uid, l) {
+  const say = (txt) => interaction.editReply(asEdit(note(txt)));
+  const { pid, cents } = l;
+  // Checked again: the shelf may have changed while the supplier looked at the breakdown.
+  const pre = precheckListing(uid, l);
+  if (pre.error) return say(pre.error);
+  const { already, gate: g } = pre;
+  for (const c of pre.raw) {
+    const row = codes.find(c);
+    if (row && row.status === 'removed' && row.supplier_id === uid) codes.forget(row.id);
+  }
+  // Check each code before it goes anywhere: used codes and codes for a different cape are refused.
+  const chk = await codecheck.checkListing(pid, pre.raw);
+  const list = chk.good;
+  const p = products.get(pid);
+  if (chk.bad.length) {
+    const wrong = chk.bad.filter((b) => b.wrongItem);
+    await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
+  }
+  const { added, skipped } = list.length ? codes.add(pid, uid, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
+  await vet.afterAdd(interaction.client, g, added);
+  // Codes the checker couldn't check are never put on sale. They wait in their own staff review.
+  const held = chk.unknown.length ? await vet.holdUnchecked(interaction.client, uid, pid, cents, chk.unknown, chk.unknownWhy) : 0;
+  if (added && g.status === 'available') prices.note(pid, { uid, kind: 'listed', to: cents, count: added });
+  refreshShop(interaction.client);
+  refreshPanel(interaction.client, uid);
+  if (added && g.status === 'available') pingUndercut(interaction.client, pid, cents, uid).catch(() => {});
+  const skippedTxt = skipped ? t('supply.skipped', { count: skipped }) : '';
+  const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: capLines(chk.bad.map((b) => `- ${b.why}`), 1500) })}` : '';
+  const heldTxt = held ? `\n${t('supply.check_held', { count: held })}` : '';
+  const alreadyTxt = already.length ? `\n${alreadyText(already)}` : '';
+  return say(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt + heldTxt + alreadyTxt);
+}
+
 async function handle(interaction) {
   const id = interaction.customId;
   const uid = interaction.user.id;
@@ -739,54 +835,33 @@ async function handle(interaction) {
     return interaction.update(asEdit(new Card().text(`${ok ? '✅ Approved' : '❌ Denied'} <@${target}> · by <@${uid}>`).payload()));
   }
   if (id.startsWith('sup:addmodal:')) {
-    const house = id.endsWith(':house');
-    if (house) return interaction.reply(note(t('supply.house_gone'))); // house stock is listed from a supplier desk now
-    if (!house && !isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
-    if (!house && !agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
-    const pid = Number(interaction.fields.getStringSelectValues('product')[0]);
-    const cents = parsePrice(interaction.fields.getTextInputValue('price'));
-    if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
-    const pasted = [...new Set(interaction.fields.getTextInputValue('codes').split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
-    const owner = house ? 'house' : uid;
-    // Codes already in the system are sorted out first, so the reply can say why they weren't added.
-    // A code its own supplier pulled earlier can be listed again.
-    const already = [];
-    const raw = [];
-    for (const c of pasted) {
-      const row = codes.find(c);
-      if (row && row.status === 'removed' && row.supplier_id === owner) { codes.forget(row.id); raw.push(c); }
-      else if (row) already.push({ code: c, row });
-      else raw.push(c);
+    if (id.endsWith(':house')) return interaction.reply(note(t('supply.house_gone'))); // house stock is listed from a supplier desk now
+    if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+    if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
+    const l = {
+      pid: Number(interaction.fields.getStringSelectValues('product')[0]),
+      cents: parsePrice(interaction.fields.getTextInputValue('price')),
+      pasted: [...new Set(interaction.fields.getTextInputValue('codes').split(/\r?\n/).map((s) => s.trim()).filter(Boolean))],
+    };
+    const pre = precheckListing(uid, l, { dry: true });
+    if (pre.error) return interaction.reply(note(pre.error));
+    // Nothing is listed yet: show the itemised price first, the supplier confirms with "List them".
+    pendingListings.set(uid, { ...l, at: Date.now() });
+    return interaction.reply(listingCheck(uid, l, { count: pre.raw.length, review: pre.gate.status === 'review', extra: pre.already.length ? alreadyText(pre.already) : '' }).payload({ ephemeral: true }));
+  }
+  if (id.startsWith('sup:list:')) {
+    const [, , action, owner] = id.split(':');
+    if (owner !== uid) return interaction.reply(note(t('desk.not_yours')));
+    const l = pendingListings.get(uid);
+    if (!l || Date.now() - l.at > PENDING_MS) {
+      pendingListings.delete(uid);
+      return interaction.update(asEdit(note(t('supply.check_expired'))));
     }
-    if (!raw.length) return interaction.reply(note(alreadyText(already) || t('supply.none_added')));
-    const block = !house && cheapestBlock(uid, pid, cents);
-    if (block) return interaction.reply(note(block));
-    const g = vet.gate(owner, pid, cents, raw.length);
-    if (g.error) return interaction.reply(note(g.error));
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    // Check each code before it goes anywhere: used codes and codes for a different cape are refused.
-    const chk = await codecheck.checkListing(pid, raw);
-    const list = chk.good;
-    const p = products.get(pid);
-    if (chk.bad.length) {
-      const wrong = chk.bad.filter((b) => b.wrongItem);
-      await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
-    }
-    const { added, skipped } = list.length ? codes.add(pid, owner, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
-    await vet.afterAdd(interaction.client, g, added);
-    // Codes the checker couldn't check are never put on sale. They wait in their own staff review.
-    const held = chk.unknown.length ? await vet.holdUnchecked(interaction.client, owner, pid, cents, chk.unknown, chk.unknownWhy) : 0;
-    if (added && g.status === 'available') prices.note(pid, { uid: owner, kind: 'listed', to: cents, count: added });
-    refreshShop(interaction.client);
-    if (!house) {
-      refreshPanel(interaction.client, uid);
-      if (added && g.status === 'available') pingUndercut(interaction.client, pid, cents, uid).catch(() => {});
-    }
-    const skippedTxt = skipped ? t('supply.skipped', { count: skipped }) : '';
-    const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: capLines(chk.bad.map((b) => `- ${b.why}`), 1500) })}` : '';
-    const heldTxt = held ? `\n${t('supply.check_held', { count: held })}` : '';
-    const alreadyTxt = already.length ? `\n${alreadyText(already)}` : '';
-    return interaction.editReply(asEdit(note(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt + heldTxt + alreadyTxt)));
+    if (action === 'edit') return interaction.showModal(addModal(false, l));
+    pendingListings.delete(uid);
+    if (action === 'cancel') return interaction.update(asEdit(note(t('supply.check_cancelled'))));
+    await interaction.deferUpdate(); // checking the codes can take a while
+    return listCodes(interaction, uid, l);
   }
   if (id.startsWith('sup:payok:')) {
     if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));

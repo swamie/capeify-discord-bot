@@ -22,14 +22,14 @@ function shopPanel() {
   const card = new Card().banner('shop').text(t('shop.title')).text(t('shop.body')).divider().text(t('shop.howitworks')).divider();
   const inStock = stock.filter((p) => p.stock > 0);
   if (inStock.length) {
-    // Listed prices, before the buyer's fee (so suppliers can see what to undercut). The total shows before they pay.
-    card.text([t('shop.stock_header', { fee: feePercent() }), ...inStock.map((p) => t('shop.stock_line', { emoji: p.emoji, name: p.name, price: usdExact(p.min_price), stock: p.stock }))].join('\n'));
+    // What a buyer pays for one code, fee included. Suppliers see the listed price (before the fee) on their desk.
+    card.text([t('shop.stock_header', { fee: feePercent() }), ...inStock.map((p) => t('shop.stock_line', { emoji: p.emoji, name: p.name, price: usdExact(withFee(p.min_price)), stock: p.stock }))].join('\n'));
   } else {
     card.text(t('shop.stock_empty'));
   }
   const menu = new StringSelectMenuBuilder().setCustomId('shop:pick').setPlaceholder(t('shop.select_placeholder'));
   if (inStock.length) {
-    menu.addOptions(inStock.slice(0, 25).map((p) => ({ label: p.name.slice(0, 100), value: String(p.id), description: t('shop.select_option', { price: usdExact(p.min_price), stock: p.stock }).slice(0, 100), emoji: capes.selectEmoji(p) })));
+    menu.addOptions(inStock.slice(0, 25).map((p) => ({ label: p.name.slice(0, 100), value: String(p.id), description: t('shop.select_option', { price: usdExact(withFee(p.min_price)), stock: p.stock }).slice(0, 100), emoji: capes.selectEmoji(p) })));
   } else {
     menu.addOptions({ label: 'Sold out', value: 'none' }).setDisabled(true);
   }
@@ -71,18 +71,18 @@ function chooser(userId, pid) {
   if (!p || !avail.length) return note(noStockText(pid, userId));
   if (st.qty > avail.length) st.qty = undefined; // stock dropped below the custom amount
   const feemin = usdExact(Math.round(SHOP.buyerFeeMinUsd * 100));
-  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usdExact(avail[0].price_cents), fee: feePercent(), feemin }));
+  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usdExact(withFee(avail[0].price_cents)), fee: feePercent(), feemin }));
   const coinMenu = new StringSelectMenuBuilder().setCustomId(`shop:coin:${pid}`).setPlaceholder(t('shop.coin_placeholder'))
     .addOptions(config.coins.map((c) => ({ label: `${c.label} · ${c.name}`, value: c.id, default: st.coin === c.id })));
   const subFor = (n) => avail.slice(0, n).reduce((sum, c) => sum + c.price_cents, 0); // listed prices, before the fee
   const preset = Math.min(SHOP.maxQuantity, avail.length);
   const qtyOpts = [];
   for (let i = 1; i <= preset; i++) {
-    qtyOpts.push({ label: t('shop.qty_option', { qty: i, total: usdExact(subFor(i)) }).slice(0, 100), value: String(i), default: st.qty === i && !st.custom });
+    qtyOpts.push({ label: t('shop.qty_option', { qty: i, total: usdExact(withFee(subFor(i))) }).slice(0, 100), value: String(i), default: st.qty === i && !st.custom });
   }
   // A typed amount above the presets shows as its own picked option, so "Custom amount" can be picked again to change it.
   if (st.custom && st.qty > preset) {
-    qtyOpts.push({ label: t('shop.qty_custom_chosen', { qty: st.qty, total: usdExact(subFor(st.qty)) }).slice(0, 100), value: String(st.qty), default: true });
+    qtyOpts.push({ label: t('shop.qty_custom_chosen', { qty: st.qty, total: usdExact(withFee(subFor(st.qty))) }).slice(0, 100), value: String(st.qty), default: true });
   }
   if (avail.length > preset) {
     qtyOpts.push({ label: t('shop.qty_custom').slice(0, 100), description: t('shop.qty_custom_desc', { max: avail.length }).slice(0, 100), value: 'custom', emoji: '✏️' });

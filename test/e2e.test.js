@@ -122,7 +122,18 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   // 1. A lists 3 codes at $10 from their desk. New supplier: they go to staff review first.
   const add = press('sup:addmodal:me', A, { fields: modal({ price: '10', codes: A_CODES.join('\n') }, { product: [String(pid)] }) });
   await sup.handle(add.i);
-  assert.match(text(add.out.updates[0]), /staff check/);
+  // First the itemised check: nothing is listed until they press List them.
+  const check = text(add.out.replies[0]);
+  assert.match(check, /Supplier cape price: \*\*\$10\.00\*\*/);
+  assert.match(check, /Capeify fee \(paid by the buyer, 7\.5%, at least \$0\.50 per order\): \*\*\$0\.75\*\*/);
+  assert.match(check, /Final price on market: \*\*\$10\.75\*\*/);
+  assert.match(check, /You get per sale: \*\*\$9\.00\*\* \(after our 10% supplier fee\)/);
+  assert.match(check, /cheapest on the market \(next cheapest: \$12\.90\)/);
+  assert.equal(supCount(A, 'review'), 0, 'not listed yet');
+  assert.equal(db.prepare(`SELECT COUNT(*) n FROM reviews WHERE supplier_id = ?`).get(A).n, 0, 'no staff review opened by the check');
+  const go = press(`sup:list:go:${A}`, A);
+  await sup.handle(go.i);
+  assert.match(text(go.out.updates[0]), /staff check/);
   assert.equal(supCount(A, 'review'), 3);
   const rid = db.prepare(`SELECT id FROM reviews WHERE supplier_id = ? AND status = 'open'`).get(A).id;
 

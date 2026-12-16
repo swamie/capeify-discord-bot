@@ -5,7 +5,8 @@
 // Staff get the same moments in supplier-changes (guild log 'changes'), with who did it: which supplier changed
 // their price (from what to what), listed or pulled codes, and who had the cheapest listing before and after.
 // Suppliers show as a link to their desk channel, never a ping.
-const { Card, t, usd } = require('../ui');
+const { Card, t, usd, usdExact } = require('../ui');
+const { withFee } = require('../fees');
 const { db, setting, products } = require('../db');
 const guild = require('../guild');
 require('../capes'); // decorates products with their server emoji
@@ -25,17 +26,20 @@ function current() {
 const parse = (raw) => Object.fromEntries(Object.entries(JSON.parse(raw)).map(([id, v]) => [id, v && typeof v === 'object' ? v : { price: v ?? null, by: null }]));
 const pricesOf = (snap) => Object.fromEntries(Object.entries(snap).map(([id, v]) => [id, v.price]));
 
-/** The lines to post for what changed between two snapshots ({ id: price }). Pure. */
+/**
+ * The lines to post for what changed between two snapshots ({ id: listed price }). Pure. Buyers see the price they pay
+ * for one code (fee included), with the listed price next to it so suppliers know what to undercut.
+ */
 function diff(before, now, labelOf) {
   const lines = [];
   for (const [id, price] of Object.entries(now)) {
     if (!(id in before)) continue; // a cape added since last time: nothing to compare yet
     const old = before[id];
     if (old === price) continue;
-    const vars = { cape: labelOf(Number(id)), old: old == null ? '' : usd(old), price: price == null ? '' : usd(price) };
+    const vars = { cape: labelOf(Number(id)), old: old == null ? '' : usdExact(withFee(old)), price: price == null ? '' : usdExact(withFee(price)), listed: price == null ? '' : usd(price) };
     if (old == null) lines.push(t('prices.restock', vars));
     else if (price == null) lines.push(t('prices.soldout', vars));
-    else lines.push(t(price < old ? 'prices.down' : 'prices.up', { ...vars, pct: Math.round((Math.abs(price - old) / old) * 100) }));
+    else lines.push(t(price < old ? 'prices.down' : 'prices.up', { ...vars, pct: Math.round((Math.abs(withFee(price) - withFee(old)) / withFee(old)) * 100) }));
   }
   return lines;
 }
