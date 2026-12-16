@@ -512,30 +512,30 @@ What you get before our cut. Buyers pay this plus our {pct}% fee. You'll see the
 Codes, one per line
 
 ## supply.check_title
-### 🧾 Check your listing
+### Check your listing
 **{count}x {cape}**
 
 ## supply.check_lines
-✅ Supplier cape price: **{price}**
-➕ Capeify fee (paid by the buyer, {pct}%, at least {feemin} per order): **{fee}**
-🏷️ Final price on market: **{market}**
-💰 You get per sale: **{yours}** (after our {cut}% supplier fee)
+Supplier cape price: **{price}**
+Capeify fee (paid by the buyer, {pct}%, at least {feemin} per order): **{fee}**
+Final price on market: **{market}**
+You get per sale: **{yours}** (after our {cut}% supplier fee)
 {rank}
 
 ## supply.check_rank_alone
-🥇 Nobody else is selling this cape right now.
+Nobody else is selling this cape right now.
 
 ## supply.check_rank_first
-🥇 You'll be the cheapest on the market (next cheapest: {next}).
+You'll be the cheapest on the market (next cheapest: {next}).
 
 ## supply.check_rank_tie
-🤝 Same price as the cheapest on the market ({market}). Whoever listed first sells first.
+Same price as the cheapest on the market ({market}). Whoever listed first sells first.
 
 ## supply.check_rank_behind
-⚠️ Not the cheapest: the cheapest on the market is {market} (listed at {listed}). List under {listed} to sell first.
+Not the cheapest: the cheapest on the market is {market} (listed at {listed}). List under {listed} to sell first.
 
 ## supply.check_review
--# 🔎 New suppliers' listings get a quick staff check before they go on sale.
+-# New suppliers' listings get a quick staff check before they go on sale.
 
 ## supply.check_footer
 -# Nothing is listed until you press **List them**.

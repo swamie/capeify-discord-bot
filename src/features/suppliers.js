@@ -79,8 +79,8 @@ function listingCheck(uid, l, { count, review, extra = '' }) {
   return new Card().text(t('supply.check_title', { count, cape: p?.label || 'cape' })).text(priceBreakdown(uid, l.pid, l.cents))
     .text(review ? t('supply.check_review') : '').text(extra).text(t('supply.check_footer'))
     .row(
-      button(`sup:list:go:${uid}`, t('supply.check_go'), ButtonStyle.Success, '✅'),
-      button(`sup:list:edit:${uid}`, t('supply.check_edit'), ButtonStyle.Secondary, '✏️'),
+      button(`sup:list:go:${uid}`, t('supply.check_go'), ButtonStyle.Success),
+      button(`sup:list:edit:${uid}`, t('supply.check_edit'), ButtonStyle.Secondary),
       button(`sup:list:cancel:${uid}`, t('supply.check_cancel'), ButtonStyle.Secondary),
     );
 }
