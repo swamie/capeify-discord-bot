@@ -160,19 +160,34 @@ function recordOk(row, orderId) {
  * Returns { good: [rows], bad: [{ row, why }], unknown: [rows] }.
  * why is 'record' (bad record) or 'live' (the checker said it's used, invalid or the wrong cape).
  */
+/** How many codes to check at once: one per Microsoft token (each token has its own pace), else one. */
+const lanes = () => (useMicrosoft() ? Math.max(1, microsoft().tokenCount()) : 1);
+
+/** Runs fn over items with at most n at a time. Results keep the items' order. */
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
+  return out;
+}
+
 async function checkOrder(orderId) {
   const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved' ORDER BY price_cents, id`).all(orderId);
   const out = { good: [], bad: [], unknown: [] };
-  for (const row of rows) {
-    if (!recordOk(row, orderId)) {
-      out.bad.push({ row, why: 'record' });
-      continue;
-    }
-    const r = await checkOne(codes.reveal(row), products.get(row.product_id));
-    if (r.state === 'bad') out.bad.push({ row, why: 'live', detail: r.why, wrongItem: r.wrongItem });
+  const results = await pool(rows, lanes(), (row) => (recordOk(row, orderId) ? checkOne(codes.reveal(row), products.get(row.product_id)) : { state: 'record' }));
+  rows.forEach((row, i) => {
+    const r = results[i];
+    if (r.state === 'record') out.bad.push({ row, why: 'record' });
+    else if (r.state === 'bad') out.bad.push({ row, why: 'live', detail: r.why, wrongItem: r.wrongItem });
     else if (r.state === 'unknown') out.unknown.push(row);
     else out.good.push(row);
-  }
+  });
   return out;
 }
 
@@ -186,7 +201,8 @@ function estimateSeconds(n) {
   if (!enabled()) return 0;
   if (!useMicrosoft()) return n * 2;
   const tokens = Math.max(1, microsoft().tokenCount());
-  return Math.ceil((n * Math.max((CC.microsoft?.spacingSeconds ?? 7.5) / tokens, 1)));
+  // Each token checks one code per spacing (or per Microsoft's answer time, about 0.7s, if that's longer).
+  return Math.ceil(n * Math.max(microsoft().spacingMs / 1000, 0.7) / tokens) + 2;
 }
 
 /** onProgress(done, total) runs after each code, so the supplier can see it moving. */
@@ -194,9 +210,15 @@ async function checkListing(productId, list, onProgress = null) {
   const product = products.get(productId);
   const out = { good: [], bad: [], unknown: [], unknownWhy: '' };
   if (!enabled()) return { good: list, bad: [], unknown: [] };
-  for (const [i, code] of list.entries()) {
-    if (onProgress) await Promise.resolve(onProgress(i, list.length)).catch(() => {});
+  let done = 0;
+  const results = await pool(list, lanes(), async (code) => {
     const r = await checkOne(code, product);
+    done++;
+    if (onProgress) await Promise.resolve(onProgress(done, list.length)).catch(() => {});
+    return r;
+  });
+  for (const [i, code] of list.entries()) {
+    const r = results[i];
     if (r.state === 'bad') out.bad.push({ code, why: r.why, wrongItem: r.wrongItem });
     else if (r.state === 'unknown') { out.unknown.push(code); out.unknownWhy ||= r.reason || "the checker didn't answer"; }
     else out.good.push(code);

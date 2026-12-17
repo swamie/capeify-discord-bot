@@ -129,3 +129,34 @@ test('renew script: due list and a timed out run, printing no secrets', () => {
   assert.equal(store.load()[0].state, 'needs attention');
   assert.match(run('broken'), /skipped, needs attention/);
 });
+
+test('tokens check side by side: N tokens run N codes at once, and one token is never used faster than its spacing', async () => {
+  reset();
+  store.update((l) => {
+    for (let i = 1; i <= 4; i++) l.push(acct({ name: `c${i}`, email: `c${i}@example.com`, token: `WLID1.0=tok${i}`, tokenAt: Date.now() }));
+  });
+  let inFlight = 0;
+  let most = 0;
+  const uses = {}; // token -> times it was used
+  ms._test.setFetch(async (url, opts) => {
+    const tok = opts.headers.authorization;
+    (uses[tok] ||= []).push(Date.now());
+    inFlight++;
+    most = Math.max(most, inFlight);
+    await new Promise((r) => setTimeout(r, 50)); // Microsoft's answer time
+    inFlight--;
+    return new Response('', { status: 404 });
+  });
+  const started = Date.now();
+  const codes = Array.from({ length: 12 }, (_, i) => `ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZ${String(i).padStart(3, '0')}`);
+  const results = await Promise.all(codes.map((c) => ms.check(c)));
+  const took = Date.now() - started;
+  assert.ok(results.every((r) => r.state === 'bad'));
+  assert.equal(most, 4, 'all 4 tokens were working at the same time');
+  assert.equal(Object.keys(uses).length, 4, 'every token took a share');
+  for (const times of Object.values(uses)) {
+    for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= ms.spacingMs - 15, `a token was used again after ${times[i] - times[i - 1]}ms`);
+  }
+  // 12 codes over 4 tokens is 3 rounds: about 2 spacings, not 11 as it was one at a time.
+  assert.ok(took < 2 * ms.spacingMs + 1000, `took ${took}ms`);
+});

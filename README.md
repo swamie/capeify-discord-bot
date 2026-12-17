@@ -59,7 +59,7 @@ The bot asks Microsoft what each code is, without redeeming it (the same call as
 | Tokens | Renewed every 6 hours on the server from checker accounts, see [MS-TOKENS.md](MS-TOKENS.md). Backup: one per line in `data/ms-tokens.txt` (file is `600`, gitignored), add them in Discord with `/tokens add` |
 | Check | `tokenState` Active = unused |
 | Which cape | Learned product ids first (`/tokens learn`, or `productIds` in config), then a cape name in the reply or Microsoft's store catalog. It must be the cape it's listed as. **If the bot can't tell, the code is never passed**: listings go to staff review and orders wait for staff |
-| Pace | One check at a time, `spacingSeconds` (7.5) between uses of the same token. A 429 rests that token |
+| Pace | Every token checks side by side, `spacingSeconds` (0.75) between uses of the same token, so N tokens check about N codes every 0.75s. A 429 rests that token |
 | Token dies | Staff log gets a 🔑 message once. The bot also tests every token every `healthCheckHours` (3) |
 | No working tokens | New listings go to staff review instead of on sale. Paid orders wait for staff. Nothing is skipped |
 | First reply | Saved to `data/ms-sample.json` with the code masked, so you can see what Microsoft sends back |

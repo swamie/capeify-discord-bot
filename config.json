@@ -20,7 +20,7 @@
     "microsoft": {
       "enabled": true,
       "tokenFile": "",
-      "spacingSeconds": 7.5,
+      "spacingSeconds": 0.75,
       "market": "US",
       "language": "en-US",
       "itemPath": "",

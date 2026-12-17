@@ -5,8 +5,9 @@
 // Tokens: one per line in data/ms-tokens.txt (or the file in codeCheck.microsoft.tokenFile).
 // The bot reads them, never prints them, and reloads the file when it changes.
 //
-// The bot only checks codes suppliers list and codes about to be delivered, one at a time, and waits
-// spacingSeconds between uses of the same token. A 429 rests that token for Retry-After (or longer).
+// The bot only checks codes suppliers list and codes about to be delivered. Every token works on its own, side by
+// side with the others: each check books the token that's free soonest and waits spacingSeconds between uses of the
+// same token, so N tokens check about N codes per spacing. A 429 rests that token for Retry-After (or longer).
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../../config.json');
@@ -16,7 +17,8 @@ const MS = config.codeCheck?.microsoft || {};
 const DATA = path.dirname(process.env.DB_PATH || path.join(__dirname, '..', '..', 'data', 'x'));
 const TOKEN_FILE = MS.tokenFile ? path.resolve(MS.tokenFile) : path.join(DATA, 'ms-tokens.txt');
 const SAMPLE_FILE = path.join(DATA, 'ms-sample.json');
-const SPACING = (MS.spacingSeconds ?? 7.5) * 1000;
+// Measured 2026-12-17 on one token: 1 and 2 checks a second were fine, 4 a second got 429s after about 10.
+const SPACING = (MS.spacingSeconds ?? 0.75) * 1000;
 
 let fetchImpl = (...a) => fetch(...a);
 const url = (code) => `https://purchase.mp.microsoft.com/v7.0/tokenDescriptions/${encodeURIComponent(code)}?market=${MS.market || 'US'}&language=${MS.language || 'en-US'}`;
@@ -276,6 +278,10 @@ async function checkNow(code) {
 const PROBE = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX';
 
 async function testOne(tok) {
+  const now = Date.now();
+  const at = Math.max(now, tok.nextUse || 0);
+  tok.nextUse = at + SPACING;
+  if (at > now) await sleep(at - now);
   let res;
   try {
     res = await fetchImpl(url(PROBE), { headers: { authorization: tok.value }, signal: AbortSignal.timeout(20000) });
@@ -381,8 +387,10 @@ function accountAlerts() {
 }
 
 module.exports = {
-  check: (code) => queued(() => checkNow(code)),
+  // No global queue: each call books the token that's free soonest (synchronously, so parallel calls spread out).
+  check: (code) => checkNow(code),
   tokenCount: () => loadTokens().length,
+  spacingMs: SPACING,
   tokenFile: TOKEN_FILE,
   findItem,
   findIds,
