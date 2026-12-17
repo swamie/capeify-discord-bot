@@ -66,9 +66,85 @@ async function holdUnchecked(client, supplierId, productId, priceCents, list, wh
   const { added } = codes.add(productId, supplierId, priceCents, list, 'review', rid);
   if (!added) { trust.dropReview(rid); return 0; }
   trust.setReviewCount(rid, added);
-  const extra = `⚠️ **Not checked:** ${why}. Fix the checker (\`/tokens status\`), then approve. Approved codes are still checked again when someone orders them and before delivery.`;
-  await guild.log(client, reviewCard(trust.review(rid), added, extra), 'actions');
+  const extra = `**Not checked yet:** ${why}. The bot checks them again by itself every few minutes and updates this card. Approve now to put them on sale without waiting (they're still checked when someone orders them).`;
+  const msg = await guild.log(client, reviewCard(trust.review(rid), added, extra), 'actions');
+  trust.markUnchecked(rid, Date.now() + RECHECK_MIN[0] * 60000, msg ? `${msg.channelId}:${msg.id}` : null);
   return added;
+}
+
+// ---------- re-checking listings the checker couldn't check ----------
+// Waits between tries (minutes), then every hour. After a day the bot stops and leaves it to staff.
+const RECHECK_MIN = [2, 5, 10, 20, 30, 60];
+const RECHECK_GIVE_UP_MS = 24 * 3600000;
+let rechecking = false;
+
+/** Runs every minute: re-checks held listings that are due. */
+async function recheckHeld(client) {
+  const codecheck = require('../codecheck');
+  if (rechecking || !codecheck.enabled()) return;
+  rechecking = true;
+  try {
+    for (const r of trust.dueRechecks()) {
+      try { await recheckOne(client, r); } catch (e) { console.error(`recheck listing #${r.id}:`, e.message); trust.setRecheck(r.id, { recheck_at: Date.now() + 10 * 60000 }); }
+    }
+  } finally {
+    rechecking = false;
+  }
+}
+
+async function editCard(client, loc, payload) {
+  const [ch, msg] = String(loc || '').split(':');
+  if (!ch || !msg) return false;
+  const c = await client.channels.fetch(ch).catch(() => null);
+  const m = c && (await c.messages.fetch(msg).catch(() => null));
+  return Boolean(m && (await m.edit({ ...asEdit(payload), attachments: [] }).then(() => true).catch(() => false)));
+}
+
+async function recheckOne(client, r) {
+  const codecheck = require('../codecheck');
+  const rows = db.prepare(`SELECT * FROM codes WHERE review_id = ? AND status = 'review'`).all(r.id);
+  const product = products.get(r.product_id);
+  // Staff handled it meanwhile, the cape is gone, or the supplier isn't a supplier any more: nothing to re-check.
+  if (!rows.length || !product || suppliers.get(r.supplier_id)?.status !== 'approved') return trust.setRecheck(r.id, { unchecked: 0 });
+  const list = rows.map((row) => codes.reveal(row));
+  const chk = await codecheck.checkListing(r.product_id, list);
+  if (trust.review(r.id)?.status !== 'open') return; // staff approved or rejected while it was checking
+  const rowOf = new Map(list.map((c, i) => [c, rows[i]]));
+  const good = chk.good.map((c) => rowOf.get(c));
+  const bad = chk.bad.map((b) => ({ row: rowOf.get(b.code), why: b.why, wrongItem: b.wrongItem }));
+  const unknown = chk.unknown.length;
+  // Passed codes go on sale if this supplier's listings skip review, otherwise they wait for staff, now checked.
+  const goLive = trust.isTrusted(r.supplier_id) || !TR.reviewNewListings;
+  let onSale = 0;
+  for (const g of good) if (goLive) onSale += db.prepare(`UPDATE codes SET status = 'available' WHERE id = ? AND status = 'review'`).run(g.id).changes;
+  for (const b of bad) db.prepare(`UPDATE codes SET status = 'removed' WHERE id = ? AND status = 'review'`).run(b.row.id);
+  const left = db.prepare(`SELECT COUNT(*) n FROM codes WHERE review_id = ? AND status = 'review'`).get(r.id).n;
+  trust.setReviewCount(r.id, left);
+  if (unknown) {
+    const tries = (r.recheck_tries || 0) + 1;
+    const gaveUp = Date.now() - r.created_at > RECHECK_GIVE_UP_MS;
+    trust.setRecheck(r.id, gaveUp ? { unchecked: 0, recheck_tries: tries } : { recheck_tries: tries, recheck_at: Date.now() + RECHECK_MIN[Math.min(tries, RECHECK_MIN.length - 1)] * 60000 });
+    if (gaveUp) await guild.log(client, new Card().text(`⚠️ Listing review #${r.id}: ${unknown} code(s) still couldn't be checked after a day, so the bot stopped trying. Check the checker (\`/tokens status\`), then approve or reject the listing.`).payload(), 'actions');
+  } else {
+    // Nothing left to re-check: closed if every code went on sale or failed, else a normal staff review now.
+    if (!left) db.prepare(`UPDATE reviews SET status = ? WHERE id = ? AND status = 'open'`).run(onSale ? 'approved' : 'rejected', r.id);
+    trust.setRecheck(r.id, { unchecked: 0 });
+  }
+  if (!good.length && !bad.length) return; // still nothing checked: try again later, no news
+  const p = product;
+  const summary = `Re-checked: **${onSale}** on sale${good.length - onSale ? `, **${good.length - onSale}** passed and wait for approval` : ''}${bad.length ? `, **${bad.length}** failed (${bad.slice(0, 5).map((b) => b.why).join('; ')}${bad.length > 5 ? '; …' : ''})` : ''}${unknown ? `, **${unknown}** still couldn't be checked (trying again later)` : ''}.`;
+  const review = trust.review(r.id);
+  const card = left ? reviewCard(review, left, summary) : new Card().text(`### 📝 Listing review #${r.id}`).text(`<@${r.supplier_id}> · **${p.label}** at **${usd(r.price_cents)}**\n${summary}\n-# Done by the bot, nothing to approve.`).payload();
+  if (!(await editCard(client, r.card, card))) await guild.log(client, card, 'actions');
+  if (bad.some((b) => b.wrongItem)) await guild.log(client, new Card().text(`🎭 <@${r.supplier_id}> listed ${bad.filter((b) => b.wrongItem).length} code(s) as **${p.label}** that unlock a different cape (found on re-check). Consider \`/vet strike\`.`).payload(), 'suppliers');
+  await notifySupplier(client, r.supplier_id, t('supply.recheck_done', { product: p.label, live: onSale, waiting: good.length - onSale, failed: bad.length, unknown }));
+  const sup = require('./suppliers');
+  if (onSale) {
+    require('./prices').note(r.product_id, { uid: r.supplier_id, kind: 'listed', to: r.price_cents, count: onSale });
+    sup.pingUndercut(client, r.product_id, r.price_cents, r.supplier_id).catch(() => {});
+  }
+  require('./shop').refreshShop(client);
+  await sup.refreshPanel(client, r.supplier_id).catch(() => {});
 }
 
 // ---------- strikes ----------
@@ -327,4 +403,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };
+module.exports = { recheckHeld, gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };

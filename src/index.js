@@ -62,6 +62,8 @@ client.once(Events.ClientReady, async (c) => {
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
+  // Listings the checker couldn't check: re-check them until they pass or fail.
+  setInterval(safe(() => require('./features/trust').recheckHeld(client)), 60 * 1000);
   // Approved supplier payouts: spot the staff payment on its chain and mark the payout paid.
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
   // Yesterday's sales recap in order logs, just after midnight UTC.

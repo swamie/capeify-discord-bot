@@ -163,6 +163,24 @@ function recordOk(row, orderId) {
 /** How many codes to check at once: one per Microsoft token (each token has its own pace), else one. */
 const lanes = () => (useMicrosoft() ? Math.max(1, microsoft().tokenCount()) : 1);
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Codes the checker couldn't answer for (rate limited, no token free, Microsoft down) are tried again a couple of
+// times in the same run before giving up on them. Set codeCheck.retryWaitsSeconds to change the waits.
+let RETRY_WAITS = (CC.retryWaitsSeconds || [5, 20]).map((s) => s * 1000);
+
+/** Checks items, then checks the ones that came back 'unknown' again after a short wait (twice by default). */
+async function checkWithRetries(items, run) {
+  const results = await pool(items, lanes(), run);
+  for (const wait of RETRY_WAITS) {
+    const again = results.map((r, i) => (r.state === 'unknown' ? i : -1)).filter((i) => i >= 0);
+    if (!again.length) break;
+    await sleep(wait);
+    const redo = await pool(again, lanes(), (i) => run(items[i], i));
+    again.forEach((i, k) => { results[i] = redo[k]; });
+  }
+  return results;
+}
+
 /** Runs fn over items with at most n at a time. Results keep the items' order. */
 async function pool(items, n, fn) {
   const out = new Array(items.length);
@@ -180,7 +198,7 @@ async function pool(items, n, fn) {
 async function checkOrder(orderId) {
   const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved' ORDER BY price_cents, id`).all(orderId);
   const out = { good: [], bad: [], unknown: [] };
-  const results = await pool(rows, lanes(), (row) => (recordOk(row, orderId) ? checkOne(codes.reveal(row), products.get(row.product_id)) : { state: 'record' }));
+  const results = await checkWithRetries(rows, (row) => (recordOk(row, orderId) ? checkOne(codes.reveal(row), products.get(row.product_id)) : { state: 'record' }));
   rows.forEach((row, i) => {
     const r = results[i];
     if (r.state === 'record') out.bad.push({ row, why: 'record' });
@@ -210,11 +228,10 @@ async function checkListing(productId, list, onProgress = null) {
   const product = products.get(productId);
   const out = { good: [], bad: [], unknown: [], unknownWhy: '' };
   if (!enabled()) return { good: list, bad: [], unknown: [] };
-  let done = 0;
-  const results = await pool(list, lanes(), async (code) => {
+  const counted = new Set();
+  const results = await checkWithRetries(list, async (code, i) => {
     const r = await checkOne(code, product);
-    done++;
-    if (onProgress) await Promise.resolve(onProgress(done, list.length)).catch(() => {});
+    if (!counted.has(i)) { counted.add(i); if (onProgress) await Promise.resolve(onProgress(counted.size, list.length)).catch(() => {}); }
     return r;
   });
   for (const [i, code] of list.entries()) {
@@ -226,4 +243,5 @@ async function checkListing(productId, list, onProgress = null) {
   return out;
 }
 
-module.exports = { estimateSeconds, checkOrder, checkListing, checkOne, liveCheck, itemMatches, identify, learn, capeForName, enabled, useMicrosoft };
+const _test = { setRetryWaits: (ms) => { RETRY_WAITS = ms; } };
+module.exports = { _test, estimateSeconds, checkWithRetries, checkOrder, checkListing, checkOne, liveCheck, itemMatches, identify, learn, capeForName, enabled, useMicrosoft };

@@ -559,6 +559,9 @@ Checked **{done}** of **{count}** codes, about **{time}** to go. Hold on, this m
 ## supply.check_crashed
 Something went wrong while checking your codes, so nothing was listed. Press **Add codes** and try again, or ping staff if it keeps happening.
 
+## supply.recheck_done
+Your **{product}** codes that couldn't be checked earlier have been checked again: **{live}** on sale, **{waiting}** waiting for staff approval, **{failed}** failed, **{unknown}** still to check (the bot keeps trying).
+
 ## supply.check_busy
 Still checking your codes, hold on. The message above updates by itself when it's done.
 
@@ -609,7 +612,7 @@ Pulled {count} of your {product} codes from the shop.
 Payout request for **{amount}** in {coin} sent. Staff will pay it shortly.
 
 ## supply.check_held
-**{count}** code(s) couldn't be checked right now, so staff will look at them before they go on sale.
+**{count}** code(s) couldn't be checked right now (Microsoft was busy). The bot checks them again by itself over the next few minutes and tells you how it went.
 
 ## supply.cape_removed_dm
 Staff removed **{product}** from the shop, so your {count} unsold {product} code(s) were taken off sale. Nothing was sold or lost. They're still yours.

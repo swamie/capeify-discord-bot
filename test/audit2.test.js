@@ -179,6 +179,53 @@ test('List them says it is checking at once, shows progress, and a second click 
   codecheck.checkListing = real;
 });
 
+test('codes the checker could not answer for are tried again in the same run', async () => {
+  const codecheck = require('../src/codecheck');
+  codecheck._test.setRetryWaits([10, 10]);
+  const calls = {};
+  const r = await codecheck.checkWithRetries(['a', 'b', 'c'], async (x) => {
+    calls[x] = (calls[x] || 0) + 1;
+    if (x === 'b' && calls[x] < 3) return { state: 'unknown', reason: 'rate limited' }; // answers on the third try
+    if (x === 'c') return { state: 'unknown', reason: 'rate limited' }; // never answers
+    return { state: 'ok' };
+  });
+  assert.deepEqual(r.map((x) => x.state), ['ok', 'ok', 'unknown']);
+  assert.deepEqual(calls, { a: 1, b: 3, c: 3 });
+});
+
+test('a listing held because the checker could not answer is re-checked by itself: passed go on sale, failed come off', async () => {
+  clear();
+  const codecheck = require('../src/codecheck');
+  const real = codecheck.checkListing;
+  trust.setTrusted('801', true);
+  const held = await vet.holdUnchecked(client, '801', pid, 450, ['AAAAA-R0001-11111-22222-33333', 'AAAAA-R0002-11111-22222-33333', 'AAAAA-R0003-11111-22222-33333'], 'rate limited');
+  assert.equal(held, 3);
+  const rid = db.prepare(`SELECT id FROM reviews WHERE supplier_id = '801' AND unchecked = 1 AND status = 'open' ORDER BY id DESC`).get().id;
+  // not due yet: nothing happens
+  await vet.recheckHeld(client);
+  assert.equal(codes.find('AAAAA-R0001-11111-22222-33333').status, 'review');
+  // due, and Microsoft answers for two of them: one good, one used, one still busy
+  db.prepare('UPDATE reviews SET recheck_at = 0 WHERE id = ?').run(rid);
+  codecheck.checkListing = async (_p, list) => ({ good: [list[0]], bad: [{ code: list[1], why: 'already redeemed' }], unknown: [list[2]], unknownWhy: 'rate limited' });
+  await vet.recheckHeld(client);
+  assert.equal(codes.find('AAAAA-R0001-11111-22222-33333').status, 'available', 'passed: on sale (trusted supplier)');
+  assert.equal(codes.find('AAAAA-R0002-11111-22222-33333').status, 'removed', 'failed: off');
+  assert.equal(codes.find('AAAAA-R0003-11111-22222-33333').status, 'review', 'still unchecked: waits');
+  let rv = trust.review(rid);
+  assert.equal(rv.recheck_tries, 1);
+  assert.ok(rv.recheck_at > Date.now(), 'tried again later');
+  // next time it answers: the listing is finished
+  db.prepare('UPDATE reviews SET recheck_at = 0 WHERE id = ?').run(rid);
+  codecheck.checkListing = async (_p, list) => ({ good: list, bad: [], unknown: [] });
+  await vet.recheckHeld(client);
+  assert.equal(codes.find('AAAAA-R0003-11111-22222-33333').status, 'available');
+  rv = trust.review(rid);
+  assert.equal(rv.status, 'approved');
+  assert.equal(rv.unchecked, 0);
+  codecheck.checkListing = real;
+  trust.setTrusted('801', false);
+});
+
 test('approving a listing whose codes were pulled meanwhile says so and announces nothing', async () => {
   const rid = trust.openReview('802', pid, 200);
   codes.add(pid, '802', 200, ['BBBBB-F0001-11111-22222-33333'], 'review', rid);

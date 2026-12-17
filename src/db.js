@@ -128,6 +128,10 @@ CREATE TABLE IF NOT EXISTS reviews (
 CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, code_n INTEGER NOT NULL, code_id INTEGER, supplier_id TEXT,
   user_id TEXT NOT NULL, reason TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL);`);
+// Listings held because the checker couldn't answer: the bot re-checks them by itself (recheck_at, tries), and
+// card is where their staff card is ("channelId:messageId") so it can be updated.
+for (const sql of ['ALTER TABLE reviews ADD COLUMN unchecked INTEGER DEFAULT 0', 'ALTER TABLE reviews ADD COLUMN recheck_at INTEGER',
+  'ALTER TABLE reviews ADD COLUMN recheck_tries INTEGER DEFAULT 0', 'ALTER TABLE reviews ADD COLUMN card TEXT']) addColumn(sql);
 // Supplier desk: when each strike happened (for "strikes in the last 30 days") and saved payout wallets.
 db.exec(`
 CREATE TABLE IF NOT EXISTS strike_log (id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -534,6 +538,11 @@ const trust = {
   review: (id) => db.prepare('SELECT * FROM reviews WHERE id = ?').get(id),
   setReviewCount: (id, n) => db.prepare('UPDATE reviews SET count = ? WHERE id = ?').run(n, id),
   dropReview: (id) => db.prepare('DELETE FROM reviews WHERE id = ?').run(id),
+  /** Marks a review as "held only because the checker couldn't answer": the bot re-checks it from `at`. */
+  markUnchecked: (id, at, card) => db.prepare('UPDATE reviews SET unchecked = 1, recheck_at = ?, recheck_tries = 0, card = ? WHERE id = ?').run(at, card, id),
+  /** Unchecked reviews whose next re-check is due. */
+  dueRechecks: (t = now()) => db.prepare(`SELECT * FROM reviews WHERE status = 'open' AND unchecked = 1 AND recheck_at <= ? ORDER BY recheck_at`).all(t),
+  setRecheck: (id, fields) => db.prepare(`UPDATE reviews SET ${Object.keys(fields).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(fields), id),
   /** Approve puts the codes on the shelf, reject pulls them. Returns the review, or null if already handled. */
   decideReview(id, ok) {
     return tx(() => {
