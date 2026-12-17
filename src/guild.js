@@ -15,7 +15,6 @@ function isStaff(member) {
 }
 
 /** Creates a private text channel only the given users and staff can see. */
-/** parent: category id, defaults to the tickets category. */
 async function openTicket(guild, name, userIds, parent) {
   const staff = get('staffRole');
   const overwrites = [
@@ -32,14 +31,8 @@ async function openTicket(guild, name, userIds, parent) {
   });
 }
 
-// Staff log channels by kind. Anything without a kind, or a kind whose channel isn't set, goes to staffLog.
-//   actions:   needs a staff decision or a hand fix (reviews, payout requests, reports, refunds, stuck orders)
-//   orders:    deliveries, cancels and other order events
-//   suppliers: applications decided, rules agreed, strikes, bans, trust, money freezes
-//   changes:   who changed a price, from what to what, and who was cheapest before (staff side of #price-changes)
 const LOG_KEYS = { actions: 'logActions', orders: 'logOrders', suppliers: 'logSuppliers', changes: 'logSupplierChanges' };
 
-/** Every new staff-actions post pings the actionsPingRole (if set), on a line of its own above the card. */
 function withActionsPing(payload) {
   const role = get('actionsPingRole');
   if (!role) return payload;

@@ -21,6 +21,10 @@ const config = require('../../config.json');
 const { db, setting } = require('../db');
 
 const W = config.wallet || {};
+const PARTIAL_MIN_PERCENT = 10n;
+const CLOCK_SLACK_SECONDS = 120;
+const STRAY_GRACE_SECONDS = 120;
+const STRAY_MIN_PERCENT = 20n;
 const b58 = createBase58check(sha256);
 const env = (k) => (process.env[k] || '').trim();
 
@@ -105,17 +109,19 @@ async function checkUtxo(order, coin) {
   const pending = BigInt(a.mempool_stats.funded_txo_sum);
   if (enough(confirmed)) return 'paid';
   if (enough(confirmed + pending)) return 'confirming';
-  // Dust (under a tenth of the amount) doesn't count as part paid: it would hold the codes forever.
-  if ((confirmed + pending) * 10n >= want) return 'partial';
+  if ((confirmed + pending) * 100n >= want * PARTIAL_MIN_PERCENT) return 'partial';
   return 'waiting';
 }
 
 // ---------- ETH, tokens, SOL: one address, unique amount ----------
-/**
- * The lowest tag 1..999 whose final amount no other live order on this coin uses (open, or ended in the last day and
- * still watched). It's the amount that must be unique, not the tag: two orders with different totals or prices can
- * land on the same amount with different tags. Synchronous, so the caller can save it before anything else runs.
- */
+function claimAmount(order, coin, base) {
+  const tag = pickTag(coin, base);
+  const units = taggedUnits(base, coin, tag);
+  const paymentId = `${coin.id}:-:${units}:${tag}`;
+  db.prepare('UPDATE orders SET provider = ?, payment_id = ? WHERE id = ?').run('wallet', paymentId, order.id);
+  return { units, paymentId };
+}
+
 function pickTag(coin, base) {
   const used = new Set(db.prepare(`SELECT payment_id FROM orders WHERE coin = ? AND provider = 'wallet' AND payment_id IS NOT NULL
     AND (status = 'pending' OR (status IN ('expired', 'cancelled', 'paid_no_stock') AND created_at > ?))`).all(coin.id, Date.now() - 24 * 3600000)
@@ -131,9 +137,7 @@ function taggedUnits(base, coin, tag) {
   return rounded + BigInt(tag) * step;
 }
 
-/** The smallest amount step shown to buyers. An order's amount is unique to within one step (the tag sits there). */
 const stepOf = (coin) => 10n ** BigInt(coin.decimals - coin.showDecimals);
-/** A payment matches if it's the exact amount, or a hair over it (less than one step, so it can't be another order's tag). */
 const matches = (got, want, coin) => got >= want && got < want + stepOf(coin);
 
 function claim(txid, orderId) {
@@ -157,11 +161,10 @@ async function etherscan(params) {
 async function checkEvm(order, coin) {
   const want = BigInt(order.payment_id.split(':')[2]);
   const addr = env('ETH_ADDRESS').toLowerCase();
-  const since = Math.floor(order.created_at / 1000) - 120;
+  const since = Math.floor(order.created_at / 1000) - CLOCK_SLACK_SECONDS;
   const rows = coin.kind === 'erc20'
     ? await etherscan({ action: 'tokentx', address: addr, contractaddress: coin.contract })
     : await etherscan({ action: 'txlist', address: addr });
-  // Every candidate, not just the first: an older payment of the same amount may already belong to another order.
   const hit = rows.find((r) => r.to?.toLowerCase() === addr && matches(BigInt(r.value || 0), want, coin) && Number(r.timeStamp) >= since && r.isError !== '1' && claim(r.hash, order.id));
   if (!hit) return 'waiting';
   return Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming';
@@ -179,7 +182,7 @@ async function solRpc(method, params) {
 async function checkSol(order, coin) {
   const want = BigInt(order.payment_id.split(':')[2]);
   const addr = env('SOL_ADDRESS');
-  const since = Math.floor(order.created_at / 1000) - 120;
+  const since = Math.floor(order.created_at / 1000) - CLOCK_SLACK_SECONDS;
   const sigs = await solRpc('getSignaturesForAddress', [addr, { limit: 50, commitment: 'confirmed' }]);
   for (const s of sigs) {
     if (s.err || (s.blockTime && s.blockTime < since)) continue;
@@ -197,16 +200,10 @@ async function checkSol(order, coin) {
   return 'waiting';
 }
 
-/**
- * Payments into the shared ETH/token/SOL addresses in the last day that no order claimed (wrong amount, an exchange took
- * its fee out, or paid after a cancel). Each comes back once, with the open order whose amount is closest, so staff can
- * sort it out by hand. Only looks at coins that have an order from the last day.
- */
 async function strays() {
   const out = [];
   const dayAgo = Math.floor(Date.now() / 1000) - 86400;
-  const settled = Math.floor(Date.now() / 1000) - 120; // give the order loop two minutes to claim it first
-  // Orders the money could have been meant for: not delivered yet, from the last day.
+  const settled = Math.floor(Date.now() / 1000) - STRAY_GRACE_SECONDS;
   const recent = db.prepare(`SELECT * FROM orders WHERE provider = 'wallet' AND payment_id IS NOT NULL AND status != 'delivered' AND created_at > ?`).all(Date.now() - 86400000);
   for (const coin of config.coins.filter((c) => c.kind !== 'utxo')) {
     const mine = recent.filter((o) => o.coin === coin.id);
@@ -229,8 +226,7 @@ async function strays() {
         .map((r) => ({ tx: r.hash, units: BigInt(r.value || 0) }));
     }
     for (const x of incoming) {
-      // Ignore dust and address-poisoning transfers: anything under a fifth of the smallest order.
-      if (x.units <= 0n || x.units * 5n < minWant) continue;
+      if (x.units <= 0n || x.units * 100n < minWant * STRAY_MIN_PERCENT) continue;
       if (db.prepare('SELECT 1 FROM wallet_seen WHERE txid = ?').get(x.tx)) continue;
       const k = `stray.${x.tx}`;
       if (setting.get(k)) continue;
@@ -279,11 +275,7 @@ const wallet = {
       address = env(envKey);
       if (!address) throw new Error(`${envKey} is missing from .env`);
       const base = toUnits(order.total_cents, await usdPrice(coin), coin.decimals);
-      // No await between choosing the amount and saving it, so two orders opened at once can't get the same one.
-      const tag = pickTag(coin, base);
-      units = taggedUnits(base, coin, tag);
-      paymentId = `${coin.id}:-:${units}:${tag}`;
-      db.prepare('UPDATE orders SET provider = ?, payment_id = ? WHERE id = ?').run('wallet', paymentId, order.id);
+      ({ units, paymentId } = claimAmount(order, coin, base));
     }
     const uri = payUri(coin, address, units);
     await makeQr(order.id, uri);
@@ -311,7 +303,6 @@ const wallet = {
     if (config.coins.some((c) => c.kind === 'eth' || c.kind === 'erc20') && !env('ETHERSCAN_API_KEY')) out.push('ETH and tokens need ETHERSCAN_API_KEY');
     return out;
   },
-  /** Shared pieces for supplier payouts (src/payments/payouts.js). */
   lib: { usdPrice, toUnits, fmt, payUri, getJson, solRpc, etherscan, CHAINS, QR_DIR },
   _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, setFetch: (f) => { fetchImpl = f; cache.clear(); } },
 };

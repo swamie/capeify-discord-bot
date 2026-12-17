@@ -22,7 +22,6 @@ node -v
 
 echo "==> Installing Google Chrome, a virtual screen and VNC (Microsoft token renewal)"
 # Microsoft refuses headless browsers, so the renewer runs the real Chrome on a virtual screen (xvfb).
-# x11vnc lets you see that screen when an account needs an extra check finished by hand.
 if [[ "$(dpkg --print-architecture)" == "amd64" ]]; then
   if ! command -v google-chrome >/dev/null; then
     curl -fsSL -o /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb

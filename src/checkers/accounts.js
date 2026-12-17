@@ -1,11 +1,3 @@
-// Encrypted store for the Microsoft checker accounts: data/ms-accounts.enc
-//
-// Per account: name, email, password, 2FA secret, the current WLID token, when it was taken (tokenAt)
-// and a state ("ok" or "needs attention"). The whole file is encrypted with a key made from CODE_SECRET.
-//
-// Who writes it: only the server scripts (scripts/ms-accounts.js to add or remove accounts,
-// scripts/ms-renew.js to save new tokens). The bot only reads tokens from it and never signs in.
-// Nothing in here ever prints an email, password, secret or token.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -36,7 +28,6 @@ function open(text) {
   return JSON.parse(Buffer.concat([d.update(enc), d.final()]).toString('utf8'));
 }
 
-/** Every account, secrets included. Empty list if there's no file yet. */
 function load() {
   let text;
   try { text = fs.readFileSync(FILE, 'utf8'); } catch { return []; }
@@ -55,7 +46,6 @@ function save(accounts) {
   fs.chmodSync(FILE, 0o600);
 }
 
-// Short lock so the admin script and the renewer never write at the same moment.
 function withLock(fn) {
   const lock = `${FILE}.lock`;
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
@@ -73,7 +63,6 @@ function withLock(fn) {
   try { return fn(); } finally { fs.rmSync(lock, { force: true }); }
 }
 
-/** Reads, changes and saves the list in one go. fn gets the list and may change it in place. */
 function update(fn) {
   return withLock(() => {
     const list = load();
@@ -86,10 +75,8 @@ function update(fn) {
 const normal = (name) => String(name || '').trim().toLowerCase();
 const find = (list, name) => list.find((a) => normal(a.name) === normal(name));
 
-/** Folder for this account's Chrome profile. Named by a hash of the email, so the email isn't on disk in plain text. */
 const profileDir = (acc) => path.join(PROFILES, crypto.createHash('sha256').update(normal(acc.email)).digest('hex').slice(0, 16));
 
-/** What's safe to show: never email, password, secret or token. */
 const view = (a) => ({
   name: a.name,
   state: a.state || STATES.ok,
@@ -101,9 +88,7 @@ const view = (a) => ({
   restUntil: a.restUntil || 0,
 });
 
-// ---------- reading for the bot ----------
 let cache = { stamp: -1, list: [] };
-/** Cached, safe list for the bot: views plus the token value. Reloads when the file changes. */
 function forBot() {
   let stat;
   try { stat = fs.statSync(FILE); } catch { cache = { stamp: 0, list: [] }; return cache.list; }

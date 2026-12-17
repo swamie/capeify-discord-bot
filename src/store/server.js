@@ -140,7 +140,7 @@ function catalog() {
     id: p.id,
     name: p.name,
     stock: p.stock,
-    minPrice: p.min_price == null ? p.min_price : withFee(p.min_price), // one code, service fee included
+    minPrice: p.min_price == null ? p.min_price : withFee(p.min_price),
     prices: p.stock ? products.cheapest(p.id, maxQty()).map((c) => c.price_cents) : [],
     key: capeKey(p) || String(p.id),
     texture: textureFor(p),
@@ -382,7 +382,6 @@ function start(hooks) {
   if (!port) return null;
   const host = process.env.STORE_HOST || S.host;
   const server = createStore(hooks);
-  // A busy port (the old process still shutting down) shouldn't take the whole bot down: log it and try again.
   server.on('error', (e) => {
     console.error(`Website store can't listen on ${host}:${port}: ${e.message}. Trying again in 15s.`);
     if (e.code === 'EADDRINUSE') setTimeout(() => server.listen(port, host), 15000);

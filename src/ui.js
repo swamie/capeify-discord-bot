@@ -16,6 +16,18 @@ const BANNERS = path.join(__dirname, '..', 'assets', 'banners');
 const V2 = MessageFlags.IsComponentsV2;
 
 const usd = (cents) => `$${(cents / 100).toFixed(2).replace(/\.00$/, '')}`;
+const TEXT_LIMIT = 4000;
+function capLines(lines, max = TEXT_LIMIT - 200, more = (n) => `-# …and ${n} more`) {
+  const out = [];
+  let len = 0;
+  for (const l of lines) {
+    if (len + l.length + 1 > max) break;
+    out.push(l);
+    len += l.length + 1;
+  }
+  if (out.length < lines.length) out.push(more(lines.length - out.length));
+  return out.join('\n');
+}
 const usdExact = (cents) => `$${(cents / 100).toFixed(2)}`;
 
 /** Returns a { file, item } for a banner png, or null if it hasn't been generated. */
@@ -59,7 +71,7 @@ class Card {
       if (i > 0) this.divider();
       // Discord refuses a text block over 4000 characters (and the builder throws), so cut it rather than fail.
       const txt = p.trim();
-      if (txt) this.c.addTextDisplayComponents(new TextDisplayBuilder().setContent(txt.length > 4000 ? `${txt.slice(0, 3990)}\n…` : txt));
+      if (txt) this.c.addTextDisplayComponents(new TextDisplayBuilder().setContent(txt.length > TEXT_LIMIT ? `${txt.slice(0, TEXT_LIMIT - 10)}\n…` : txt));
     });
     return this;
   }
@@ -78,7 +90,6 @@ class Card {
     this.files.push(new AttachmentBuilder(file, { name }));
     return this;
   }
-  /** A file to download, from memory (eg a CSV export). */
   file(buffer, name) {
     this.c.addFileComponents(new FileBuilder().setURL(`attachment://${name}`));
     this.files.push(new AttachmentBuilder(buffer, { name }));
@@ -115,4 +126,4 @@ const asEdit = (p) => ({ ...p, flags: V2 });
 
 const coinById = (id) => config.coins.find((c) => c.id === id);
 
-module.exports = { asEdit, Card, button, note, banner, usd, usdExact, ACCENT, V2, ButtonStyle, coinById, t };
+module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, note, banner, usd, usdExact, ACCENT, V2, ButtonStyle, coinById, t };

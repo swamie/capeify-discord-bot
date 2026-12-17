@@ -1,19 +1,11 @@
-// Price tracker: posts in the price-changes channel whenever a cape's lowest price moves,
-// it sells out or it comes back in stock. Runs after every shop refresh.
-// Codes held in an open order still count, so opening and cancelling orders doesn't spam the channel.
-//
-// Staff get the same moments in supplier-changes (guild log 'changes'), with who did it: which supplier changed
-// their price (from what to what), listed or pulled codes, and who had the cheapest listing before and after.
-// Suppliers show as a link to their desk channel, never a ping.
 const { Card, t, usd, usdExact } = require('../ui');
 const { withFee } = require('../fees');
 const { db, setting, products } = require('../db');
 const guild = require('../guild');
-require('../capes'); // decorates products with their server emoji
+require('../capes');
 
 const KEY = 'prices.last';
 
-/** { productId: { price, by } } for every active cape: its lowest price in cents (null when sold out) and whose code that is. */
 function current() {
   const rows = db.prepare(`SELECT p.id,
       (SELECT price_cents FROM codes c WHERE c.product_id = p.id AND c.status IN ('available', 'reserved') ORDER BY price_cents, id LIMIT 1) AS price,
@@ -22,18 +14,12 @@ function current() {
   return Object.fromEntries(rows.map((r) => [r.id, { price: r.price ?? null, by: r.by ?? null }]));
 }
 
-/** Older snapshots stored just the price. */
-const parse = (raw) => Object.fromEntries(Object.entries(JSON.parse(raw)).map(([id, v]) => [id, v && typeof v === 'object' ? v : { price: v ?? null, by: null }]));
 const pricesOf = (snap) => Object.fromEntries(Object.entries(snap).map(([id, v]) => [id, v.price]));
 
-/**
- * The lines to post for what changed between two snapshots ({ id: listed price }). Pure. Buyers see the price they pay
- * for one code (fee included), with the listed price next to it so suppliers know what to undercut.
- */
 function diff(before, now, labelOf) {
   const lines = [];
   for (const [id, price] of Object.entries(now)) {
-    if (!(id in before)) continue; // a cape added since last time: nothing to compare yet
+    if (!(id in before)) continue;
     const old = before[id];
     if (old === price) continue;
     const vars = { cape: labelOf(Number(id)), old: old == null ? '' : usdExact(withFee(old)), price: price == null ? '' : usdExact(withFee(price)), listed: price == null ? '' : usdExact(price) };
@@ -44,16 +30,13 @@ function diff(before, now, labelOf) {
   return lines;
 }
 
-// ---------- staff side: who did it ----------
-const notes = new Map(); // productId -> [{ uid, kind: 'price' | 'listed' | 'pulled', from, to, count }]
-/** Remembers a supplier action on a cape, so the next check can say who moved the price. */
+const notes = new Map();
 function note(productId, entry) {
   const list = notes.get(Number(productId)) || [];
   list.push(entry);
   notes.set(Number(productId), list);
 }
 
-/** A supplier as a link to their desk channel (no ping), or their name if they have no desk. */
 function deskOf(client, uid) {
   if (!uid) return 'nobody';
   if (uid === 'house') return 'House stock';
@@ -63,7 +46,6 @@ function deskOf(client, uid) {
   return u ? `**${u.globalName || u.username}**` : `supplier ${uid}`;
 }
 
-/** Staff lines for one check: each noted action, then what happened to the lowest price. Pure apart from names. */
 function staffLines(client, before, now, acts, labelOf) {
   const out = [];
   const ids = new Set([...acts.keys()].map(String));
@@ -80,11 +62,9 @@ function staffLines(client, before, now, acts, labelOf) {
       out.push(t(`changes.${a.kind}`, vars));
     }
     if (!old) continue;
-    // A snapshot from before this was tracked has no "who": don't report that as a change of hands.
-    const unknown = old.by == null && old.price != null;
-    const vars = { cape, old: old.price == null ? '' : usd(old.price), price: cur.price == null ? '' : usd(cur.price), now: deskOf(client, cur.by), before: unknown ? 'not recorded' : deskOf(client, old.by) };
-    if (old.price === cur.price && (old.by === cur.by || unknown)) {
-      if (cur.price != null && acts.has(Number(id))) out.push(t('changes.still', vars)); // only next to an action above
+    const vars = { cape, old: old.price == null ? '' : usd(old.price), price: cur.price == null ? '' : usd(cur.price), now: deskOf(client, cur.by), before: deskOf(client, old.by) };
+    if (old.price === cur.price && old.by === cur.by) {
+      if (cur.price != null && acts.has(Number(id))) out.push(t('changes.still', vars));
     } else if (cur.price == null) out.push(t('changes.soldout', vars));
     else if (old.price == null) out.push(t('changes.restock', vars));
     else if (old.price === cur.price) out.push(t('changes.holder', vars));
@@ -94,7 +74,6 @@ function staffLines(client, before, now, acts, labelOf) {
 }
 
 let busy = false;
-/** Compares with the last saved prices and posts any change. The first run only saves a baseline. */
 async function check(client) {
   if (busy) return;
   busy = true;
@@ -105,7 +84,7 @@ async function check(client) {
     const acts = new Map(notes);
     notes.clear();
     if (!raw) return;
-    const before = parse(raw);
+    const before = JSON.parse(raw);
     const labelOf = (id) => products.get(id)?.label || 'A cape';
     const time = `<t:${Math.floor(Date.now() / 1000)}:R>`;
 
@@ -133,4 +112,4 @@ function pricesPanel() {
   return new Card().banner('prices').text(t('prices.title')).text(t('prices.body', { shop: id ? `<#${id}>` : '#buy-your-cape' })).text(t('brand.footer'));
 }
 
-module.exports = { check, note, pricesPanel, _test: { diff, current, staffLines, parse } };
+module.exports = { check, note, pricesPanel, _test: { diff, current, staffLines } };

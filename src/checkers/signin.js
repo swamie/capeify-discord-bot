@@ -1,16 +1,4 @@
-// Gets a fresh WLID token for one Microsoft checker account by signing it in with the real Chrome.
-//
-//  - Playwright with the installed Google Chrome (channel "chrome"), with a window (headless: false).
-//    Microsoft refuses headless browsers. On a server with no screen, run this under xvfb-run -a.
-//  - One Chrome profile folder per account, so Microsoft remembers the device and the profile often
-//    stays signed in between runs.
-//  - Listens for the first "Authorization: WLID1.0=..." header the redeem page sends to Microsoft.
-//  - Opens the redeem page with a made-up code so it looks the code up. A made-up code can never reach
-//    a confirm step, and this file never clicks anything past "Next", so nothing is ever redeemed.
-//
-// Errors are SignInError with a kind: "person" (needs a person, eg an extra check), "login" (wrong
-// email or password), "code" (wrong 2FA code or secret), "tries" (too many tries, wait), "time"
-// (took too long), "token" (signed in but no token seen). Messages never contain secrets.
+// Microsoft refuses headless browsers: on a server with no screen, run this under xvfb-run -a.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const totp = require('./totp');
@@ -25,7 +13,6 @@ class SignInError extends Error {
 const LIMIT_MS = 150000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Hosts whose WLID header we keep: microsoft.com, *.microsoft.com, *.store-web.dynamics.com */
 function tokenHost(url) {
   let h;
   try { h = new URL(url).hostname.toLowerCase(); } catch { return false; }
@@ -34,7 +21,6 @@ function tokenHost(url) {
 
 const LOGIN_HOSTS = /(^|\.)(login\.live\.com|login\.microsoftonline\.com|account\.live\.com|login\.microsoft\.com)$/i;
 
-/** Signed in once we're back on redeem.microsoft.com or account.microsoft.com, not on a login path. */
 function isDone(url) {
   let u;
   try { u = new URL(url); } catch { return false; }
@@ -43,13 +29,11 @@ function isDone(url) {
   return !/login|signin|oauth|auth\b/i.test(u.pathname + u.search);
 }
 
-/** A made-up code in the redeem format (25 characters from Microsoft's code alphabet). Never a real one. */
 function madeUpCode() {
   const abc = 'BCDFGHJKMPQRTVWXY2346789';
   return Array.from(crypto.randomBytes(25), (b) => abc[b % abc.length]).join('');
 }
 
-// ---------- page reading ----------
 const EMAIL = 'input[name="loginfmt"]:visible, input#usernameEntry:visible, input[type="email"]:visible';
 const PASSWORD = 'input[name="passwd"]:visible, input#passwordEntry:visible, input[type="password"]:visible';
 const OTC = 'input[name="otc"]:visible, input[autocomplete="one-time-code"]:visible, input#idTxtBx_SAOTCC_OTC:visible';
@@ -60,7 +44,6 @@ async function visible(page, sel) {
   try { return (await page.locator(sel).count()) > 0; } catch { return false; }
 }
 
-/** True if the visible email box already holds something (so we're past the email step). */
 async function emailFilled(page) {
   try { return Boolean((await page.locator(EMAIL).first().inputValue({ timeout: 1000 })).trim()); } catch { return false; }
 }
@@ -69,7 +52,6 @@ async function bodyText(page) {
   try { return (await page.locator('body').innerText({ timeout: 2000 })).toLowerCase(); } catch { return ''; }
 }
 
-/** Clicks the first visible element whose text matches re. Returns true if it clicked. */
 async function clickText(page, re) {
   for (const role of ['button', 'link']) {
     const loc = page.getByRole(role, { name: re });
@@ -92,7 +74,6 @@ async function submit(page) {
   await page.keyboard.press('Enter').catch(() => {});
 }
 
-// Pages that need a person. Checked after the normal steps, so "other ways to sign in" gets a try first.
 const NEEDS_PERSON = [
   [/almost there.*one more step to verify|just one more step to verify/s, 'Microsoft wants a code sent to the account\'s backup email or phone ("almost there"). Finish it by hand once with ms-accounts.sh open'],
   [/help us protect your account|help us secure your account/, 'Microsoft wants an extra check ("help us protect your account")'],
@@ -106,7 +87,6 @@ const TOO_MANY = /too many (tries|attempts|requests)|tried to sign in too many t
 const WRONG_LOGIN = /incorrect (account or )?password|your account or password is incorrect|that microsoft account doesn.t exist|couldn.t find an account|enter a valid email|password is incorrect/;
 const WRONG_CODE = /that code (didn.t work|is incorrect|wasn.t right)|wrong code|code you entered (isn.t|is not) (right|correct)|incorrect code/;
 
-/** Signs the account in. Resolves when back on the redeem or account page. */
 async function signIn(page, acc, deadline) {
   let pwTries = 0;
   let pwAt = 0;
@@ -122,7 +102,6 @@ async function signIn(page, acc, deadline) {
     await sleep(1000);
     const url = page.url();
     if (isDone(url)) {
-      // Make sure it's not a "sign in" landing page, and that it stays put for a moment.
       if (await clickText(page, /^sign in$/i)) { doneSeen = 0; continue; }
       if (++doneSeen >= 3) return;
       continue;
@@ -135,7 +114,6 @@ async function signIn(page, acc, deadline) {
     if (pwTries && WRONG_LOGIN.test(text)) throw new SignInError('login', 'wrong email or password');
     if (codeTries && WRONG_CODE.test(text)) throw new SignInError('code', 'wrong 2FA code (check the 2FA secret)');
 
-    // Email box. Don't type it again for 5 seconds, the box stays up a moment after Next.
     // login.microsoftonline.com loads the password box on the email step too (it counts as visible),
     // so an empty email box means it's still the email step even if a password box shows.
     if (await visible(page, EMAIL) && (!(await visible(page, PASSWORD)) || !(await emailFilled(page)))) {
@@ -148,7 +126,6 @@ async function signIn(page, acc, deadline) {
       idle = 0;
       continue;
     }
-    // Password box. Don't type it again for 12 seconds, the box stays up a moment after Next.
     if (await visible(page, PASSWORD)) {
       if (Date.now() - pwAt < 12000) continue;
       if (pwTries >= 2) throw new SignInError('login', 'the password page did not move on after 2 tries (wrong email or password?)');
@@ -159,7 +136,6 @@ async function signIn(page, acc, deadline) {
       idle = 0;
       continue;
     }
-    // Authenticator code box
     if (await visible(page, OTC)) {
       if (Date.now() - codeAt < 8000) continue;
       if (codeTries >= 2) throw new SignInError('code', 'wrong 2FA code (check the 2FA secret)');
@@ -178,7 +154,6 @@ async function signIn(page, acc, deadline) {
       idle = 0;
       continue;
     }
-    // "Stay signed in?" Yes, so the profile stays signed in.
     if (/stay signed in/.test(text)) {
       try {
         const yes = page.locator(KMSI_YES).first();
@@ -186,19 +161,15 @@ async function signIn(page, acc, deadline) {
       } catch {}
       if (await clickText(page, /^yes$/i)) { idle = 0; continue; }
     }
-    // Option list: pick the authenticator app.
     if (once('authapp', 3) && await clickText(page, /use (a verification code|an authenticator app|a code from (my|your) (authenticator|mobile) app)/i)) { idle = 0; continue; }
-    // Passwordless prompts: go back to the password.
     if (once('usepw', 3) && await clickText(page, /use your password( instead)?/i)) { idle = 0; continue; }
     if (once('otherways', 2) && await clickText(page, /other ways to sign in|sign in another way|i can.t use my microsoft authenticator app right now/i)) { idle = 0; continue; }
-    // Interrupt pages (passkeys, "is your security info still accurate?").
     if (once('looksgood', 2) && await clickText(page, /^looks good!?$/i)) { idle = 0; continue; }
     if (once('skip', 4) && await clickText(page, /^(skip for now|not now|maybe later|no thanks)$/i)) { idle = 0; continue; }
 
     for (const [re, msg] of NEEDS_PERSON) if (re.test(text)) throw new SignInError('person', msg);
     if (WRONG_LOGIN.test(text)) throw new SignInError('login', 'wrong email or password');
 
-    // Unknown page. After a while with nothing to do, assume it's an extra check.
     if (++idle >= 25) {
       let host = '';
       try { host = new URL(url).hostname; } catch {}
@@ -208,7 +179,6 @@ async function signIn(page, acc, deadline) {
   throw new SignInError('time', 'sign in took longer than 150 seconds');
 }
 
-/** Gets the redeem page to look up a made-up code, so it sends the WLID header. */
 async function triggerLookup(page, got) {
   const fake = madeUpCode();
   const urls = [
@@ -223,7 +193,6 @@ async function triggerLookup(page, got) {
     let typed = false;
     while (Date.now() < end && !got()) {
       await sleep(1000);
-      // Reject optional cookies if a banner shows.
       await clickText(page, /^(reject|decline)( all| optional cookies)?$/i).catch(() => {});
       if (!typed && Date.now() > end - 5000) {
         typed = await typeCode(page, fake);
@@ -232,7 +201,6 @@ async function triggerLookup(page, got) {
   }
 }
 
-/** Types the made-up code into the visible input box (in every frame) and clicks Next. Never clicks anything else. */
 async function typeCode(page, fake) {
   for (const frame of page.frames()) {
     try {
@@ -248,17 +216,12 @@ async function typeCode(page, fake) {
   return false;
 }
 
-/** Finds the installed Chrome, or a clear error. */
 function chromeCheck() {
   if (process.platform !== 'linux') return;
   const paths = ['/opt/google/chrome/chrome', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'];
   if (!paths.some((p) => fs.existsSync(p))) throw new SignInError('setup', 'Google Chrome is not installed (run sudo bash scripts/setup-ubuntu.sh)');
 }
 
-/**
- * Signs one account in and returns its WLID header ("WLID1.0=...").
- * acc: { email, password, totpSecret }. profile: the account's Chrome profile folder.
- */
 async function getToken(acc, profile, { limitMs = LIMIT_MS, onContext } = {}) {
   chromeCheck();
   if (!process.env.DISPLAY && process.platform === 'linux') throw new SignInError('setup', 'no screen. Run it under xvfb-run -a');

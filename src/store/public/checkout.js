@@ -10,7 +10,6 @@
   const product = () => cat && cat.products.find((p) => p.id === current);
   const maxFor = (p) => Math.min(p.prices.length, cat.maxQuantity);
   const subFor = (p, n) => p.prices.slice(0, n).reduce((s, c) => s + c, 0);
-  // Same service fee as the server: a percent of the order, at least minCents per order.
   const feeFor = (sub) => (!sub || !cat.fee ? 0 : Math.max(Math.round((sub * (cat.fee.percent || 0)) / 100), cat.fee.minCents || 0));
   const totalFor = (p, n) => subFor(p, n) + feeFor(subFor(p, n));
   const qty = () => Math.max(1, parseInt($('qty').value, 10) || 1);

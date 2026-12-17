@@ -1,5 +1,3 @@
-// Supplier desk, application tickets and the house stock lock.
-// Run: npm test
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -36,13 +34,6 @@ test('house stock is a staff-only command, not an option on /supply', () => {
   const add = supply.options.find((o) => o.name === 'add');
   assert.equal((add.options || []).length, 0);
   assert.equal(defs.find((d) => d.name === 'house'), undefined, '/house is gone');
-});
-
-test('an old cached /house command just points at the supplier desk', async () => {
-  const { i, out } = fake('', A);
-  await sup.houseCommand(i);
-  assert.equal(out.modals.length, 0);
-  assert.match(text(out.replies[0]), /House stock is gone/);
 });
 
 test('db helpers: strikes in 30 days, wallets, undercut, market', () => {
@@ -104,7 +95,6 @@ test('staff can open any supplier\'s Sales, others still cannot', async () => {
   assert.match(text(r.out.replies[0]), new RegExp(`<@${A}>`));
   assert.doesNotMatch(text(r.out.replies[0]), /isn't for you|\[desk\./);
 
-  // staff still can't press the supplier's other buttons
   r = fake(`sup:p:add:${A}`, B, { member: admin });
   await sup.handle(r.i);
   assert.match(text(r.out.replies[0]), /isn't for you/);
@@ -148,13 +138,12 @@ test('/vet remove takes a pending or approved supplier off the list, codes pulle
   suppliers.setStatus(P, 'pending');
   assert.equal((await sup.removeSupplier(client, null, P, A)).was, 'pending');
 
-  // Removed (not banned) people can press Apply again.
   const { i, out } = fake('sup:apply', C);
   await sup.handle(i);
   assert.equal(out.modals.length, 1);
 
   const vet = defs.find((d) => d.name === 'vet').toJSON();
   assert.ok(vet.options.some((o) => o.name === 'remove'));
-  await new Promise((r) => setTimeout(r, 3500)); // the shop refresh runs 3s later, let it finish
+  await new Promise((r) => setTimeout(r, 3500));
   db.close();
 });

@@ -115,8 +115,6 @@ async function enable(guild, progress = async () => {}) {
   const snap = S.json('snapshot', {});
   const archived = new Set(S.json('archives', []));
   const save = (c) => {
-    // Keep the saved state only for a channel that is still sitting in the archive from an earlier cycle.
-    // Anything else (eg brought back by /layout sync since) gets its current state saved fresh.
     if (snap[c.id] && archived.has(c.parentId)) return;
     snap[c.id] = { name: c.name, type: c.type, parent: c.parentId ?? null, position: c.rawPosition ?? 0, overwrites: c.permissionOverwrites.cache.map(ow) };
   };
@@ -328,7 +326,6 @@ function plan(guild) {
       }
     }
   }
-  // Ticket categories fill up with ticket channels: those are never "not in layout".
   const ticketCats = new Set(['tickets', 'supplierTickets'].flatMap((k) => [entries.find((e) => e.kind === 'cat' && e.def.setup === k)?.match?.id, guildCfg.get(k)]).filter(Boolean));
   const extra = pool.filter((c) => !used.has(c.id) && c.type !== ChannelType.GuildCategory && !archives.has(c.parentId) && !ticketCats.has(c.parentId));
   return { entries, extra };

@@ -151,7 +151,6 @@ async function endGiveaways(client) {
     giveaways.end(g.id);
     const pool = giveaways.entries(g.id);
     const ch = await client.channels.fetch(g.channel_id).catch(() => null);
-    // People wearing the server tag when the winners are drawn get bonus entries.
     const bonus = tag.bonusEntries();
     const tagged = bonus && pool.length && ch?.guildId ? await tag.wearers(client, ch.guildId) : null;
     const winners = tag.drawWinners(pool, g.winners, (u) => 1 + (tagged?.has(u) ? bonus : 0));

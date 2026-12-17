@@ -1,24 +1,14 @@
-// Pipework: presses every button, menu, form and slash command the bot shows, as a buyer, a supplier and staff, through
-// the same router the live bot uses, against a fake Discord that enforces Discord's rules:
-//   - every interaction gets exactly one first answer (reply, deferReply, deferUpdate, update or showModal), and never two
-//   - editReply / followUp only after that first answer; update / deferUpdate only on buttons, menus and forms
-//   - message limits: 40 components, text blocks of 4000, 5 per row, 25 menu options, label lengths, custom ids
-//   - no plain `content` on a Components V2 message, and attachment:// images must come with the file
-// Anything that throws, breaks a rule, or never answers is a failure. Runs with a temp database, no network.
-// Run: npm test   (or node --test test/pipework.test.js to see the report)
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-// Timers the bot sets (ticket deletes, the shop refresh) must not keep the test process alive.
 const realSetTimeout = global.setTimeout;
 global.setTimeout = (...a) => { const tm = realSetTimeout(...a); tm.unref?.(); return tm; };
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capeify-pipe-'));
 process.env.DB_PATH = path.join(dir, 'test.db');
-// PIPE_DB=<copy of a real database>: run the same crawl over real capes, suppliers and settings (offline, on a copy).
 if (process.env.PIPE_DB) fs.copyFileSync(process.env.PIPE_DB, process.env.DB_PATH);
 process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
 process.env.ETHERSCAN_API_KEY = 'test';
@@ -44,7 +34,6 @@ const shop = require('../src/features/shop');
 const sup = require('../src/features/suppliers');
 const panels = require('../src/features/panels');
 
-// ---------- outside world ----------
 codecheck.checkListing = async (_pid, raw) => { tick('code check'); return { good: raw, bad: [], unknown: [] }; };
 codecheck.checkOrder = async (orderId) => (tick('code check'), { good: db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved'`).all(orderId), bad: [], unknown: [] });
 const json = (x) => new Response(JSON.stringify(x), { status: 200 });
@@ -57,15 +46,13 @@ wallet._test.setFetch(async (url) => {
   return json({ result: [] });
 });
 
-// ---------- rules check on every payload ----------
 const problems = [];
-const slow = []; // [label, calls before the first answer]
+const slow = [];
 let current = '';
-let active = null; // the interaction being run
-/** Counts a call that takes real time (Discord API, a blockchain or price lookup, a code check). */
+let active = null;
 const tick = (what) => { if (active && !active.state.replied && !active.state.deferred) active.state.before.push(what); };
 const fail = (msg) => problems.push(`${current}: ${msg}`);
-const discovered = new Map(); // key -> { customId, kind, options }
+const discovered = new Map();
 
 function walk(c, fn) {
   fn(c);
@@ -78,7 +65,6 @@ function walk(c, fn) {
 }
 function toJSON(c) { return c && typeof c.toJSON === 'function' ? c.toJSON() : c; }
 
-/** Validates a message payload and remembers its buttons and menus for the crawl. */
 function check(payload, how) {
   if (payload == null) return;
   if (typeof payload === 'string') return;
@@ -113,7 +99,6 @@ function remember(customId, kind, options = []) {
   if (!discovered.has(k)) discovered.set(k, { customId, kind, options });
 }
 
-// ---------- fake Discord ----------
 const GUILD = 'G1';
 const channels = new Collection();
 const members = new Map();
@@ -174,13 +159,11 @@ const client = {
   users: { fetch: async (id) => { tick('user fetch'); return fakeUser(id); }, cache: new Collection() },
 };
 
-// ---------- people ----------
 const BUYER = '100000000000000001';
 const SUP = '100000000000000002';
 const STAFF = '100000000000000003';
 const PEOPLE = { buyer: fakeMember(BUYER), supplier: fakeMember(SUP), staff: fakeMember(STAFF, true) };
 
-// ---------- server setup and stock ----------
 for (const [k, id] of Object.entries({ vouches: '900', tickets: '901', staffRole: '902', staffLog: '903', logActions: '904', logOrders: '905', logSuppliers: '906', logSupplierChanges: '907', supplierTickets: '908', transcripts: '909', supplierRole: '910', actionsPingRole: '911' })) guildCfg.set(k, id);
 fakeChannel('901', { type: 4 }); fakeChannel('908', { type: 4 });
 const [pid, pid2] = products.all().map((p) => p.id);
@@ -193,7 +176,6 @@ for (let i = 0; i < 6; i++) codes.add(pid, SUP, 500 + i * 10, [`SUPPL-${i}0000-1
 codes.add(pid2, SUP, 300, ['SUPPL-90000-11111-22222-33333', 'SUPPL-90001-11111-22222-33333']);
 db.prepare('UPDATE suppliers SET balance_cents = 2500 WHERE user_id = ?').run(SUP);
 
-// ---------- fake interactions ----------
 function interaction({ kind, customId, persona, values = [], fields = {}, command, sub, opts = {} }) {
   const member = PEOPLE[persona];
   const ch = fakeChannel(opts.channelId || '960');
@@ -241,18 +223,8 @@ function interaction({ kind, customId, persona, values = [], fields = {}, comman
   return i;
 }
 
-// The live router (src/index.js) for buttons, menus and forms.
-const ROUTES = [['shop:', shop.handle], ['order:', shop.handle], ['vouch:', shop.handle], ['sup:', sup.handle], ['tiers:', require('../src/features/tiers').handle],
-  ['mm:', panels.handle], ['tk:', panels.handle], ['gw:', panels.handle], ['rr:', panels.handle], ['support:', panels.handle], ['funds:', require('../src/features/funds').handle],
-  ['rep:', require('../src/features/trust').handle], ['vet:', require('../src/features/trust').handle], ['tokens:', require('../src/features/tokens').handle]];
-{
-  // Keep this list in step with src/index.js.
-  const live = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8').match(/\['([a-z]+:)'/g).map((x) => x.slice(2, -1));
-  const mine = ROUTES.map(([p]) => p);
-  if (live.join() !== mine.join()) throw new Error(`pipework ROUTES out of date: index.js has ${live.join(' ')}`);
-}
+const { ROUTES } = require('../src/routes');
 
-/** Runs one interaction like src/index.js does, and records anything that goes wrong. */
 async function run(i, label) {
   current = label;
   active = i;
@@ -278,7 +250,6 @@ async function run(i, label) {
   return i;
 }
 
-// Plausible answers for any form the bot shows.
 function fillModal(m) {
   const fields = {};
   walk({ components: m.components }, (c) => {
@@ -287,7 +258,7 @@ function fillModal(m) {
       const v = /price|amount/.test(id) ? '5' : /qty|quantity|count/.test(id) ? '1' : /codes?$/.test(id) ? `NEWCD-${Math.floor(Math.random() * 1e5)}-11111-22222-33333`
         : /address/.test(id) ? 'ltc1qsupplierwallet000000000000000000000000' : /email/.test(id) ? 'a@example.com' : 'testing the form';
       fields[id] = c.value ?? v;
-      if (id === 'codes' && c.value) fields[id] = c.value.split('\n').slice(1).join('\n'); // pull form: delete the first line
+      if (id === 'codes' && c.value) fields[id] = c.value.split('\n').slice(1).join('\n');
     }
     if (c.type === ComponentType.StringSelect) fields[c.custom_id] = [(c.options || [])[0]?.value].filter(Boolean);
     if (c.type === ComponentType.UserSelect) fields[c.custom_id] = [BUYER];
@@ -305,8 +276,7 @@ async function press(entry, persona) {
   }
 }
 
-// Every slash command and subcommand, with plausible options.
-const SKIP_COMMANDS = new Set(['maintenance', 'layout', 'stealemoji', 'tokens']); // whole-server rebuilds, outside downloads, Microsoft logins
+const SKIP_COMMANDS = new Set(['maintenance', 'layout', 'stealemoji', 'tokens']);
 function commandRuns() {
   const out = [];
   for (const def of commands.defs.map((d) => d.toJSON())) {
@@ -328,13 +298,11 @@ function commandRuns() {
       out.push({ name: def.name, sub: s.name, options });
     }
   }
-  // Destructive ones last, so the rest run against a normal shop.
   const last = /^(vet (ban|remove|strike)|product (remove|hide)|setup)/;
   return [...out.filter((c) => !last.test(`${c.name} ${c.sub}`)), ...out.filter((c) => last.test(`${c.name} ${c.sub}`))];
 }
 
 test('pipework: every panel, button, menu, form and command answers properly for buyers, suppliers and staff', async () => {
-  // 1. Every panel staff can post, and the supplier desk.
   for (const [name, fn] of Object.entries(commands.PANELS)) {
     current = `panel ${name}`;
     try { check((await fn()).payload(), 'send'); } catch (e) { fail(`threw ${e.message}`); }
@@ -345,7 +313,6 @@ test('pipework: every panel, button, menu, form and command answers properly for
   const po = suppliers.requestPayout(SUP, 1000, 'ltc', 'ltc1qsupplierwallet000000000000000000000000');
   check(sup.payoutCard(suppliers.payout(po)).payload(), 'send');
 
-  // A delivered order (Reveal, Vouch, Report a problem) and a buyer report waiting on staff.
   const { orders, trust } = require('../src/db');
   const done = orders.reserve(BUYER, pid2, 1, 'ltc', 30);
   orders.update(done.id, { channel_id: '970', message_id: 'card', provider: 'wallet', payment_id: 'ltc:0:1' });
@@ -358,7 +325,6 @@ test('pipework: every panel, button, menu, form and command answers properly for
   current = 'report card';
   check(require('../src/features/trust').reportCard(trust.report(rep)), 'send');
 
-  // 2. Crawl: press everything found, as each person, until nothing new turns up.
   const pressed = new Set();
   let rounds = 0;
   while (rounds++ < 8) {
@@ -370,7 +336,6 @@ test('pipework: every panel, button, menu, form and command answers properly for
     }
   }
 
-  // 3. Every slash command, as staff, and /supply as the supplier.
   for (const c of [...commandRuns().map((x) => ({ ...x, as: x.name === 'supply' ? 'supplier' : 'staff' })), ...commandRuns().map((x) => ({ ...x, as: 'buyer' }))]) {
     const persona = c.as;
     const label = `${persona} /${c.name}${c.sub ? ` ${c.sub}` : ''}`;
@@ -378,7 +343,6 @@ test('pipework: every panel, button, menu, form and command answers properly for
     if (i.state.modal) await run(interaction({ kind: 'modal', customId: i.state.modal.custom_id, persona, fields: fillModal(i.state.modal) }), `${label} -> form`);
     await run(interaction({ kind: 'autocomplete', command: c.name, sub: c.sub, persona }), `${label} (autocomplete)`);
   }
-  // Anything new the commands showed gets pressed too.
   for (const [k, entry] of [...discovered.entries()].filter(([k]) => !pressed.has(k))) {
     pressed.add(k);
     for (const persona of ['buyer', 'supplier', 'staff']) await press(entry, persona);
@@ -416,7 +380,6 @@ test('the harness itself catches a double answer, no answer, a thrown error and 
     if (i.customId === 'bad:throws') throw new Error('boom');
     if (i.customId === 'bad:big') { const c = new Card(); for (let n = 0; n < 45; n++) c.text(`line ${n}`); return i.reply(c.payload()); }
     if (i.customId === 'bad:edit') return i.editReply({ content: 'x' });
-    // bad:silent answers nothing
   }]);
   for (const id of ['bad:twice', 'bad:throws', 'bad:big', 'bad:edit', 'bad:silent']) await run(interaction({ kind: 'button', customId: id, persona: 'buyer' }), id);
   const caught = problems.slice(before);

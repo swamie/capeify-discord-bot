@@ -1,6 +1,3 @@
-// Supplier notices in their desk, undercut alerts after a staff review, staff read-only desk buttons,
-// picking which codes to pull, and the sales history behind /stats.
-// Run: npm test
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -70,7 +67,7 @@ test('staff approving a listing pings the supplier and alerts anyone it undercut
 });
 
 test('a sale pings the supplier in their desk with the order number, and goes in the sales history', async () => {
-  const o = orders.reserve('buyer9', pid, 1, 'ltc', 30); // A's $25 code is the cheapest
+  const o = orders.reserve('buyer9', pid, 1, 'ltc', 30);
   const done = orders.fulfill(o.id);
   const client = fakeClient();
   await shop.tellSupplierSold(client, done.shares[0], products.get(pid), o.id);
@@ -81,7 +78,6 @@ test('a sale pings the supplier in their desk with the order number, and goes in
   assert.equal(s.codes.suppliers, done.shares[0].share);
   assert.equal(s.orders.fees, o.fee_cents);
   assert.equal(s.suppliers[0].supplier_id, A);
-  // a bad code comes out of the numbers
   trust.clawBack(done.codes[0].id);
   assert.equal(sales.stats(0).codes.n, 0);
   assert.equal(sales.stats(0).bad.n, 1);
@@ -112,7 +108,6 @@ test('Pull codes: delete lines to pull those codes, typos keep the code, new lin
   const shown = JSON.stringify(r.out.modals[0].toJSON());
   for (const c of list) assert.ok(shown.includes(c));
 
-  // line 1 deleted, line 2 has a letter missing, line 4 kept, plus a pasted line that isn't one of theirs
   const edited = [list[1].replace('BBBBB', 'BBBB'), list[2], list[3], 'NEW00-CODE0-NOT00-MINE0-00000'].join('\n');
   const client = fakeClient();
   r = press(`sup:pm:pick:${pid2}`, A, { client, fields: { getTextInputValue: () => edited } });
@@ -125,7 +120,6 @@ test('Pull codes: delete lines to pull those codes, typos keep the code, new lin
   assert.deepEqual(Object.values(state), ['removed', 'available', 'available', 'available']);
   assert.match(client.in('suplog').join(), /<@501> pulled \*\*1x .*\. 3 left on sale/);
 
-  // the same submit again: the list is spent, nothing more is pulled
   r = press(`sup:pm:pick:${pid2}`, A, { client, fields: { getTextInputValue: () => '' } });
   await sup.handle(r.i);
   assert.match(text(r.out.replies[0]), /out of date/);
@@ -139,22 +133,20 @@ test('daily recap: nothing on the first run, then yesterday in order logs once a
   assert.equal(client.in('ordlog').length, 0);
   const dayStr = (ms) => new Date(ms).toISOString().slice(0, 10);
   const today = Math.floor(Date.now() / 86400000) * 86400000;
-  setting.set('stats.daily', dayStr(today - 86400000)); // yesterday's recap not posted yet
+  setting.set('stats.daily', dayStr(today - 86400000));
   await stats.dailyRecap(client);
   await stats.dailyRecap(client);
   assert.equal(client.in('ordlog').length, 1);
   assert.match(client.in('ordlog')[0], new RegExp(`Daily recap · ${dayStr(today - 86400000)}`));
   assert.equal(setting.get('stats.daily'), dayStr(today));
-  // the bot was down for two days: both missing days are posted, oldest first
   setting.set('stats.daily', dayStr(today - 2 * 86400000));
   await stats.dailyRecap(client);
   assert.equal(client.in('ordlog').length, 3);
   assert.match(client.in('ordlog')[1], new RegExp(dayStr(today - 2 * 86400000)));
-  // the post fails (no log channel): the day stays unposted and is tried again next time
   setting.set('stats.daily', dayStr(today - 86400000));
   const broken = { ...client, channels: { fetch: async () => null } };
   await stats.dailyRecap(broken);
   assert.equal(setting.get('stats.daily'), dayStr(today - 86400000));
-  await new Promise((res) => setTimeout(res, 3500)); // let the debounced shop refresh finish before closing
+  await new Promise((res) => setTimeout(res, 3500));
   db.close();
 });

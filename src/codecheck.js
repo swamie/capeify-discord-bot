@@ -137,7 +137,7 @@ function identify(r) {
 async function checkOne(code, product) {
   const r = await liveCheck(code);
   if (r.state === 'bad') return { state: 'bad', why: r.reason || 'used or invalid' };
-  if (r.state !== 'ok') return { state: r.state, reason: r.reason };
+  if (r.state !== 'ok') return { state: r.state, reason: r.reason, final: r.final };
   const who = identify(r);
   if (who.product) {
     if (who.product.id === product.id) return { state: 'ok', item: who.product.name };
@@ -145,7 +145,7 @@ async function checkOne(code, product) {
   }
   if (who.capeName) return { state: 'bad', why: `unlocks "${who.capeName}", not ${product.name}`, item: who.capeName, wrongItem: true };
   if (CC.requireCape === false) return { state: 'ok' };
-  return { state: 'unknown', reason: r.ids?.productId ? `couldn't tell which cape it is (product id ${sigOf(r.ids)} isn't one the bot knows yet, teach it with /tokens learn)` : "couldn't tell which cape it is" };
+  return { state: 'unknown', final: true, reason: r.ids?.productId ? `couldn't tell which cape it is (product id ${sigOf(r.ids)} isn't one the bot knows yet, teach it with /tokens learn)` : "couldn't tell which cape it is" };
 }
 
 function recordOk(row, orderId) {
@@ -155,28 +155,18 @@ function recordOk(row, orderId) {
   return s?.status === 'approved';
 }
 
-/**
- * Checks every code reserved for an order.
- * Returns { good: [rows], bad: [{ row, why }], unknown: [rows] }.
- * why is 'record' (bad record) or 'live' (the checker said it's used, invalid or the wrong cape).
- */
-/** How many codes to check at once: one per Microsoft token (each token has its own pace), else one. */
 const lanes = () => (useMicrosoft() ? Math.max(1, microsoft().tokenCount()) : 1);
 
+const MS_ANSWER_SECONDS = 0.7;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Codes the checker couldn't answer for (rate limited, no token free, Microsoft down) are tried again a couple of
-// times in the same run before giving up on them. Set codeCheck.retryWaitsSeconds to change the waits.
 let RETRY_WAITS = (CC.retryWaitsSeconds || [5, 20]).map((s) => s * 1000);
 
-// Worth trying again soon: a rate limit or Microsoft not answering. Not worth it: no tokens at all, or a code the bot
-// can't match to a cape (that needs staff to run /tokens learn; the background re-check of held listings covers it).
-const passing = (r) => r.state === 'unknown' && !/no (working )?Microsoft tokens|couldn't tell which cape/i.test(r.reason || '');
+const worthRetrying = (r) => r.state === 'unknown' && !r.final;
 
-/** Checks items, then checks the ones that came back 'unknown' for a passing reason again after a short wait. */
 async function checkWithRetries(items, run, onRetry = null) {
   const results = await pool(items, lanes(), run);
   for (const wait of RETRY_WAITS) {
-    const again = results.map((r, i) => (passing(r) ? i : -1)).filter((i) => i >= 0);
+    const again = results.map((r, i) => (worthRetrying(r) ? i : -1)).filter((i) => i >= 0);
     if (!again.length) break;
     if (onRetry) await Promise.resolve(onRetry(again.length)).catch(() => {});
     await sleep(wait);
@@ -186,14 +176,12 @@ async function checkWithRetries(items, run, onRetry = null) {
   return results;
 }
 
-/** Runs fn over items with at most n at a time. Results keep the items' order. */
 async function pool(items, n, fn) {
   const out = new Array(items.length);
   let next = 0;
   const worker = async () => {
     while (next < items.length) {
       const i = next++;
-      // One code going wrong mustn't stop the others (or leave them running after the caller gave up).
       try {
         out[i] = await fn(items[i], i);
       } catch (e) {
@@ -220,22 +208,14 @@ async function checkOrder(orderId) {
   return out;
 }
 
-/**
- * Checks codes a supplier is about to list.
- * Returns { good: [code], bad: [{ code, why, wrongItem }], unknown: [code], unknownWhy }.
- * Unknown codes (checker down, no working tokens) are not put on sale. The caller sends them to staff review.
- */
-/** About how long checking n codes takes, in seconds (Microsoft: one check per token every spacingSeconds). */
 function estimateSeconds(n) {
   if (!enabled()) return 0;
   if (!useMicrosoft()) return n * 2;
   const tokens = Math.max(1, microsoft().tokenCount());
-  // Each token checks one code per spacing (or per Microsoft's answer time, about 0.7s, if that's longer).
-  return Math.ceil(n * Math.max(microsoft().spacingMs / 1000, 0.7) / tokens) + 2;
+  return Math.ceil(n * Math.max(microsoft().spacingMs / 1000, MS_ANSWER_SECONDS) / tokens) + 2;
 }
 
-/** onProgress(done, total) runs after each code, so the supplier can see it moving. */
-async function checkListing(productId, list, onProgress = null) {
+async function checkListing(productId, list, onProgress = null, onRetry = null) {
   const product = products.get(productId);
   const out = { good: [], bad: [], unknown: [], unknownWhy: '' };
   if (!enabled()) return { good: list, bad: [], unknown: [] };
@@ -244,7 +224,7 @@ async function checkListing(productId, list, onProgress = null) {
     const r = await checkOne(code, product);
     if (!counted.has(i)) { counted.add(i); if (onProgress) await Promise.resolve(onProgress(counted.size, list.length)).catch(() => {}); }
     return r;
-  }, onProgress ? (n) => onProgress(-n, list.length) : null); // negative done: "trying n again"
+  }, onRetry);
   for (const [i, code] of list.entries()) {
     const r = results[i];
     if (r.state === 'bad') out.bad.push({ code, why: r.why, wrongItem: r.wrongItem });

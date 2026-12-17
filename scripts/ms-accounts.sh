@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Manage the Microsoft checker accounts on the server. Runs everything as the capeify user.
-#   sudo bash scripts/ms-accounts.sh list
-#   sudo bash scripts/ms-accounts.sh add
-#   sudo bash scripts/ms-accounts.sh update <name>
-#   sudo bash scripts/ms-accounts.sh remove <name>
-#   sudo bash scripts/ms-accounts.sh renew <name>   sign in now and save a fresh token
-#   sudo bash scripts/ms-accounts.sh open <name>    open Chrome (over VNC) to finish an extra check by hand
 set -uo pipefail
 
 if [[ $EUID -ne 0 ]]; then echo "Run with sudo: sudo bash scripts/ms-accounts.sh $*"; exit 1; fi

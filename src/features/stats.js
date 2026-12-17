@@ -1,9 +1,4 @@
-// Sales stats for staff. Every code sold is kept in the sales table (src/db.js), so these numbers
-// survive codes being cleared or capes being removed.
-//   /stats summary  money, orders, top capes, suppliers, buyers, coins and days for a period
-//   /stats export   the raw sales as a CSV file
-// A recap of the day before is posted in order logs every day just after midnight UTC.
-const { Card, note, usd, coinById } = require('../ui');
+const { Card, note, usd, coinById, capLines } = require('../ui');
 const { sales, products, setting } = require('../db');
 const guild = require('../guild');
 
@@ -19,7 +14,6 @@ const PERIODS = {
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 const who = (id) => (id === 'house' ? 'House stock' : String(id).startsWith('web:') ? `Website buyer ${String(id).slice(4, 10)}` : `<@${id}>`);
 const capeName = (r) => products.get(r.product_id)?.label || r.product || 'Removed cape';
-/** The plain cape name, with no custom emoji markup (for the CSV). */
 const capePlain = (r) => products.get(r.product_id)?.name || r.product || 'Removed cape';
 
 function summaryText(s, title) {
@@ -39,7 +33,7 @@ function summaryText(s, title) {
   lines.push('', '**Top buyers**', ...s.buyers.map((r) => `${who(r.buyer_id)} · ${r.orders} order${r.orders === 1 ? '' : 's'} · ${r.n} codes · ${usd(r.cents)}`));
   if (s.coins.length) lines.push('', `**Coins** ${s.coins.map((c) => `${coinById(c.coin)?.label || c.coin.toUpperCase()} ${c.n} (${usd(c.cents)})`).join(' · ')}`);
   if (s.days.length > 1) lines.push('', '**By day**', ...s.days.map((d) => `${d.day} · ${d.n} codes · ${usd(d.cents)}`));
-  return lines.join('\n').slice(0, 3900);
+  return capLines(lines);
 }
 
 const csvCell = (v) => {
@@ -70,23 +64,18 @@ async function command(interaction) {
   return interaction.reply(note(summaryText(sales.stats(from), `Capeify stats · ${period.label}`)));
 }
 
-/**
- * Once a day, just after midnight UTC: the recap of each finished day not posted yet (up to a week, if the bot was down)
- * in order logs. A day only counts as posted once the message actually went out, so a failed post is tried again.
- */
 let recapping = false;
 async function dailyRecap(client) {
   if (recapping) return;
   const today = startOfDay(Date.now());
-  const done = setting.get('stats.daily');
-  if (done === day(today)) return;
-  if (!done) return setting.set('stats.daily', day(today)); // first run after an install: start counting from tomorrow
+  const firstUnposted = setting.get('stats.daily');
+  if (firstUnposted === day(today)) return;
+  if (!firstUnposted) return setting.set('stats.daily', day(today));
   recapping = true;
   try {
-    // stats.daily is the first day whose recap hasn't gone out yet.
-    for (let d = Math.max(Date.parse(`${done}T00:00:00Z`), today - 7 * DAY); d < today; d += DAY) {
+    for (let d = Math.max(Date.parse(`${firstUnposted}T00:00:00Z`), today - 7 * DAY); d < today; d += DAY) {
       const msg = await guild.log(client, new Card().text(summaryText(sales.stats(d, d + DAY), `Daily recap · ${day(d)}`)).payload(), 'orders');
-      if (!msg) return; // log channel missing or Discord down: try again next time
+      if (!msg) return;
       setting.set('stats.daily', day(d + DAY));
     }
   } finally {

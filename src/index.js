@@ -7,9 +7,9 @@ const guild = require('./guild');
 const commands = require('./commands');
 const shop = require('./features/shop');
 const supplierFeature = require('./features/suppliers');
-const tiers = require('./features/tiers');
 const panels = require('./features/panels');
 const payments = require('./payments');
+const { routeFor } = require('./routes');
 
 for (const k of ['DISCORD_TOKEN', 'CODE_SECRET']) {
   if (!process.env[k]) {
@@ -58,18 +58,13 @@ client.once(Events.ClientReady, async (c) => {
     tokens.startHealthChecks();
   }
 
-  // Background jobs start before anything optional, so a failure there can't stop payments being watched.
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
-  // Listings the checker couldn't check: re-check them until they pass or fail.
   setInterval(safe(() => require('./features/trust').recheckHeld(client)), 60 * 1000);
-  // Approved supplier payouts: spot the staff payment on its chain and mark the payout paid.
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
-  // Yesterday's sales recap in order logs, just after midnight UTC.
   setInterval(safe(() => require('./features/stats').dailyRecap(client)), 10 * 60 * 1000);
   setInterval(safe(async () => {
-    // Money that just cleared its hold: redraw those desks so Cash out lights up.
     for (const id of suppliers.releaseMatured()) await supplierFeature.refreshPanel(client, id).catch(() => {});
     for (const id of trust.promote()) {
       await guild.log(client, new Card().text(`✅ <@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload(), 'suppliers');
@@ -77,9 +72,8 @@ client.once(Events.ClientReady, async (c) => {
     }
   }), 5 * 60 * 1000);
   try { await shop.clearHalfOpened(client); } catch (e) { console.error('clearHalfOpened', e); }
-  shop.refreshShop(client); // redraw the shop panel, so text and price changes show right after a restart
+  shop.refreshShop(client);
 
-  // Website store (off unless STORE_PORT is set). Same process and database as the Discord shop.
   try {
     require('./store/server').start({
       screen: (o) => shop.screenOrder(client, o, true),
@@ -98,30 +92,14 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(safe(() => tag.syncRole(client)), Math.max(5, config.giveaways?.tagRoleSyncMinutes || 30) * 60 * 1000);
 });
 
-const ROUTES = [
-  ['shop:', shop.handle],
-  ['order:', shop.handle],
-  ['vouch:', shop.handle],
-  ['sup:', supplierFeature.handle],
-  ['tiers:', tiers.handle],
-  ['mm:', panels.handle],
-  ['tk:', panels.handle],
-  ['gw:', panels.handle],
-  ['rr:', panels.handle],
-  ['support:', panels.handle],
-  ['funds:', require('./features/funds').handle],
-  ['rep:', require('./features/trust').handle],
-  ['vet:', require('./features/trust').handle],
-  ['tokens:', require('./features/tokens').handle],
-];
 
 client.on(Events.InteractionCreate, async (interaction) => {
   try {
     if (interaction.isAutocomplete()) return await commands.autocomplete(interaction);
     if (interaction.isChatInputCommand()) return await commands.run(interaction);
     if (interaction.isMessageComponent() || interaction.isModalSubmit()) {
-      const route = ROUTES.find(([p]) => interaction.customId.startsWith(p));
-      if (route) return await route[1](interaction);
+      const handle = routeFor(interaction.customId);
+      if (handle) return await handle(interaction);
     }
   } catch (e) {
     console.error(`Interaction ${interaction.customId || interaction.commandName} failed:`, e);

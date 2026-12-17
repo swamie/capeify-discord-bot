@@ -27,7 +27,6 @@ addStock(prods[1].id, sample.purple);
 addStock(prods[2].id, sample.menace);
 addStock(prods[3].id, sample.home);
 addStock(prods[4].id, sample.copper);
-// a sample supplier for the supplier desk preview
 db.suppliers.setStatus('1', 'approved');
 db.codes.add(prods[2].id, '1', 1800, ['SAMPLE-SUP-1', 'SAMPLE-SUP-2']);
 db.codes.add(prods[3].id, '1', 1500, ['SAMPLE-SUP-3']);

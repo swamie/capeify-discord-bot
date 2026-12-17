@@ -1,6 +1,3 @@
-// The buyer's service fee, added on top of the cape price at checkout. It goes to the house, the
-// supplier's share is still worked out from the cape price. config.shop.buyerFeePercent of the
-// order, at least config.shop.buyerFeeMinUsd per order.
 const config = require('../config.json');
 
 function buyerFee(subtotalCents) {
@@ -10,7 +7,6 @@ function buyerFee(subtotalCents) {
   return Math.max(Math.round((subtotalCents * pct) / 100), min);
 }
 
-/** What the buyer pays for a subtotal, fee included. */
 const withFee = (subtotalCents) => subtotalCents + buyerFee(subtotalCents);
 
 const feePercent = () => Number(config.shop.buyerFeePercent) || 0;

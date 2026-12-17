@@ -1,7 +1,3 @@
-// Regressions for the second audit (agent swarm, 2026-12-16): payment amounts unique per order, orders that already
-// moved on are never ended or re-filled, replacement codes capped at the bad code's price, payouts fail closed when the
-// chain can't be read, report and review edge cases, and the cheapest-seller rule surviving a pull and re-list.
-// Run: npm test
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -46,7 +42,6 @@ for (const u of ['801', '802']) { suppliers.setStatus(u, 'approved'); setting.se
 
 test('an ETH/token amount is unique per order, not just its tag, and is saved before create() returns', async () => {
   const base = 5000000n;
-  // Another live order already has the amount tag 1 would give, under a different tag (different total or price).
   db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, coin, created_at, expires_at, status, provider, payment_id)
     VALUES ('x', ?, 1, 500, 'usdt', ?, ?, 'pending', 'wallet', ?)`).run(pid, Date.now(), Date.now() + 1e6, `usdt:-:${wallet._test.taggedUnits(base, USDT, 1)}:7`);
   assert.notEqual(wallet._test.pickTag(USDT, base), 1);
@@ -68,7 +63,7 @@ test("ending an order only ever touches a still-open one: a delivered or paid or
   assert.equal(orders.get(a.id).status, 'delivered');
 
   const b = orders.reserve('buyerC', pid, 1, 'ltc', 30);
-  orders.update(b.id, { pay_seen_at: Date.now() }); // payment spotted while the expiry loop was busy
+  orders.update(b.id, { pay_seen_at: Date.now() });
   assert.equal(orders.release(b.id, 'expired', { unpaid: true }), false);
   assert.equal(orders.get(b.id).status, 'pending');
   assert.equal(codes.forOrder(b.id)[0].status, 'reserved', 'codes kept');
@@ -83,8 +78,8 @@ test('a reported code is only replaced with one at the same price or less, never
   codes.add(pid, '801', 300, ['AAAAA-C0001-11111-22222-33333']);
   const o = orders.reserve('802', pid, 1, 'ltc', 30);
   orders.fulfill(o.id);
-  codes.add(pid, '803', 4000, ['CCCCC-C0001-11111-22222-33333']); // much pricier
-  codes.add(pid, '802', 100, ['BBBBB-C0001-11111-22222-33333']); // the buyer's own
+  codes.add(pid, '803', 4000, ['CCCCC-C0001-11111-22222-33333']);
+  codes.add(pid, '802', 100, ['BBBBB-C0001-11111-22222-33333']);
   const r = shop.replaceById(o.id, codes.forOrder(o.id)[0].id);
   assert.ok(r.error && r.bad, 'no fitting code: falls through to a refund');
   assert.equal(codes.find('CCCCC-C0001-11111-22222-33333').status, 'available');
@@ -103,7 +98,6 @@ test('payouts: Reject is refused when the chain can\'t be read, and Etherscan er
   assert.equal(suppliers.payout(id).status, 'approved');
   assert.equal(suppliers.get('801').balance_cents, 0, 'not handed back');
 
-  // Mark paid once the payment is visible: the transaction is recorded against this payout.
   wallet._test.setFetch(async (url) => json({ status: '1', result: [{ to: '0xsup0000000000000000000000000000000000801', value: '15000000', hash: '0xpaid1', timeStamp: String(Math.floor(Date.now() / 1000)), confirmations: '3', isError: '0' }] }));
   await sup.handle(press(`sup:paid:${id}`, '9', { member: admin }).i);
   assert.equal(suppliers.payout(id).status, 'paid');
@@ -115,7 +109,7 @@ test('Approve & pay after someone else rejected it: "Already handled", the suppl
   const id = suppliers.requestPayout('802', 1200, 'usdt', '0xsup0000000000000000000000000000000000802');
   const payouts = require('../src/payments/payouts');
   const realQuote = payouts.quote;
-  payouts.quote = async (...a) => { suppliers.resolvePayout(id, false); return realQuote(...a); }; // staff B rejects meanwhile
+  payouts.quote = async (...a) => { suppliers.resolvePayout(id, false); return realQuote(...a); };
   const ok = press(`sup:payok:${id}`, '9', { member: admin });
   await sup.handle(ok.i);
   payouts.quote = realQuote;
@@ -139,7 +133,7 @@ test('a staff freeze on money already frozen for a report survives the report be
   codes.add(pid, '802', 500, ['BBBBB-D0001-11111-22222-33333']);
   const o = orders.reserve('buyerD', pid, 1, 'ltc', 30);
   orders.fulfill(o.id);
-  funds.holdOrder(o.id); // the bot froze it for a report
+  funds.holdOrder(o.id);
   const msg = await require('../src/features/funds').holdOrder(client, o.id, '9', 'looking into it');
   assert.match(msg, /stays frozen until staff release it/);
   assert.equal(funds.releaseAfterReport(o.id), 0);
@@ -185,8 +179,8 @@ test('codes the checker could not answer for are tried again in the same run', a
   const calls = {};
   const r = await codecheck.checkWithRetries(['a', 'b', 'c'], async (x) => {
     calls[x] = (calls[x] || 0) + 1;
-    if (x === 'b' && calls[x] < 3) return { state: 'unknown', reason: 'rate limited' }; // answers on the third try
-    if (x === 'c') return { state: 'unknown', reason: 'rate limited' }; // never answers
+    if (x === 'b' && calls[x] < 3) return { state: 'unknown', reason: 'rate limited' };
+    if (x === 'c') return { state: 'unknown', reason: 'rate limited' };
     return { state: 'ok' };
   });
   assert.deepEqual(r.map((x) => x.state), ['ok', 'ok', 'unknown']);
@@ -201,10 +195,8 @@ test('a listing held because the checker could not answer is re-checked by itsel
   const held = await vet.holdUnchecked(client, '801', pid, 450, ['AAAAA-R0001-11111-22222-33333', 'AAAAA-R0002-11111-22222-33333', 'AAAAA-R0003-11111-22222-33333'], 'rate limited');
   assert.equal(held, 3);
   const rid = db.prepare(`SELECT id FROM reviews WHERE supplier_id = '801' AND unchecked = 1 AND status = 'open' ORDER BY id DESC`).get().id;
-  // not due yet: nothing happens
   await vet.recheckHeld(client);
   assert.equal(codes.find('AAAAA-R0001-11111-22222-33333').status, 'review');
-  // due, and Microsoft answers for two of them: one good, one used, one still busy
   db.prepare('UPDATE reviews SET recheck_at = 0 WHERE id = ?').run(rid);
   codecheck.checkListing = async (_p, list) => ({ good: [list[0]], bad: [{ code: list[1], why: 'already redeemed' }], unknown: [list[2]], unknownWhy: 'rate limited' });
   await vet.recheckHeld(client);
@@ -214,7 +206,6 @@ test('a listing held because the checker could not answer is re-checked by itsel
   let rv = trust.review(rid);
   assert.equal(rv.recheck_tries, 1);
   assert.ok(rv.recheck_at > Date.now(), 'tried again later');
-  // next time it answers: the listing is finished
   db.prepare('UPDATE reviews SET recheck_at = 0 WHERE id = ?').run(rid);
   codecheck.checkListing = async (_p, list) => ({ good: list, bad: [], unknown: [] });
   await vet.recheckHeld(client);
@@ -230,7 +221,7 @@ test('approving a listing whose codes were pulled meanwhile says so and announce
   const rid = trust.openReview('802', pid, 200);
   codes.add(pid, '802', 200, ['BBBBB-F0001-11111-22222-33333'], 'review', rid);
   trust.setReviewCount(rid, 1);
-  db.prepare(`UPDATE codes SET status = 'removed' WHERE review_id = ?`).run(rid); // pulled, eg by a ban
+  db.prepare(`UPDATE codes SET status = 'removed' WHERE review_id = ?`).run(rid);
   const r = press(`vet:ok:${rid}`, '9', { member: admin });
   await vet.handle(r.i);
   assert.match(text(r.out.updates[0]), /nothing left to approve/);
@@ -281,7 +272,6 @@ test("Open order on another cape's picker shows that cape fresh, not stuck in a 
   clear();
   codes.add(pid, 'house', 400, ['HOUSE-J0001-11111-22222-33333']);
   const [, pid2] = products.all().map((p) => p.id);
-  // the buyer picks a coin on cape 2's picker, then presses Open on cape 1's older picker
   const pick2 = press(`shop:coin:${pid2}`, 'buyerJ'); pick2.i.values = ['ltc'];
   await shop.handle(pick2.i);
   const go = press(`shop:go:${pid}`, 'buyerJ');
@@ -309,7 +299,7 @@ test('a desk redraws when a buyer\'s order takes or returns its codes, and Pull 
   const edits = [];
   const deskClient = { ...client, channels: { fetch: async (id) => ({ id, send: async () => ({}), messages: { fetch: async (mid) => ({ id: mid, edit: async (p) => edits.push(text(p)) }) } }) } };
   codes.add(pid, '802', 700, ['BBBBB-Q0001-11111-22222-33333']);
-  await sup.refreshChangedPanels(deskClient); // first run: draws every desk once
+  await sup.refreshChangedPanels(deskClient);
   const before = edits.length;
   await sup.refreshChangedPanels(deskClient);
   assert.equal(edits.length, before, 'nothing changed, nothing redrawn');
@@ -329,17 +319,17 @@ test('a desk redraws when a buyer\'s order takes or returns its codes, and Pull 
 test('the payment connection pool rebuilds itself after a host stops answering three times', async () => {
   const http = require('node:http');
   const net = require('../src/net');
-  const server = http.createServer(() => {}); // accepts, never answers
+  const server = http.createServer(() => {});
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${server.address().port}/`;
-  const before = net._test.resets();
+  const before = net._test.rebuilds();
   for (let i = 0; i < 3; i++) await net.httpFetch(url, { signal: AbortSignal.timeout(100) }).catch(() => {});
-  assert.equal(net._test.resets(), before + 1);
+  assert.equal(net._test.rebuilds(), before + 1);
   server.closeAllConnections?.();
   await new Promise((r) => server.close(r));
 });
 
 test('close', async () => {
-  await new Promise((res) => setTimeout(res, 3500)); // let the debounced shop refresh finish before closing
+  await new Promise((res) => setTimeout(res, 3500));
   db.close();
 });

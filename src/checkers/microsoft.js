@@ -4,10 +4,6 @@
 //
 // Tokens: one per line in data/ms-tokens.txt (or the file in codeCheck.microsoft.tokenFile).
 // The bot reads them, never prints them, and reloads the file when it changes.
-//
-// The bot only checks codes suppliers list and codes about to be delivered. Every token works on its own, side by
-// side with the others: each check books the token that's free soonest and waits spacingSeconds between uses of the
-// same token, so N tokens check about N codes per spacing. A 429 rests that token for Retry-After (or longer).
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../../config.json');
@@ -27,7 +23,7 @@ let pool = [];
 let manualStamp = -1;
 let manual = [];
 
-// Account tokens older than this are skipped (a WLID token lasts about 24 hours).
+// A WLID token lasts about 24 hours.
 const RENEW = MS.renew || {};
 const MAX_AGE = (RENEW.tokenMaxAgeHours ?? 22) * 3600000;
 const ALERT_AFTER = (RENEW.alertAfterHours ?? 13) * 3600000;
@@ -41,11 +37,6 @@ function readManual() {
   return manual;
 }
 
-/**
- * Every usable token: the ones added by hand with /tokens add (data/ms-tokens.txt, numbered #1, #2...)
- * plus the fresh ones the renewer saved for each checker account (named after the account).
- * The bot only reads these. It never signs in.
- */
 function loadTokens() {
   const old = new Map(pool.map((t) => [t.value, t]));
   const fresh = (t) => ({ nextUse: 0, restUntil: 0, hits: 0, health: 'untested', checkedAt: 0, ...t });
@@ -221,15 +212,19 @@ function saveSample(code, data) {
   } catch {}
 }
 
+const MAX_REQUESTS_PER_CODE = 6;
+const MAX_UNANSWERED_PER_CODE = 2;
+const resting = (tok) => Date.now() < tok.restUntil;
+
 async function checkNow(code) {
-  let sent = 0; // requests actually sent for this code
-  let down = 0; // ones Microsoft didn't answer at all
-  for (let loop = 0; loop < 30 && sent < 6; loop++) {
+  let requestsSent = 0;
+  let unanswered = 0;
+  for (let loop = 0; loop < 30 && requestsSent < MAX_REQUESTS_PER_CODE; loop++) {
     const tokens = loadTokens();
-    if (!tokens.length) { noneLeftCheck(); return { state: 'unknown', reason: 'no Microsoft tokens loaded' }; }
+    if (!tokens.length) { noneLeftCheck(); return { state: 'unknown', final: true, reason: 'no Microsoft tokens loaded' }; }
     const now = Date.now();
     const alive = tokens.filter((t) => t.health !== 'expired' || now >= t.restUntil);
-    if (!alive.length) { noneLeftCheck(); return { state: 'unknown', reason: 'no working Microsoft tokens' }; }
+    if (!alive.length) { noneLeftCheck(); return { state: 'unknown', final: true, reason: 'no working Microsoft tokens' }; }
     const ready = alive.filter((t) => now >= t.restUntil);
     if (!ready.length) {
       const wait = Math.min(...alive.map((t) => t.restUntil)) - now;
@@ -241,23 +236,21 @@ async function checkNow(code) {
     const at = Math.max(now, tok.nextUse);
     tok.nextUse = at + SPACING;
     if (at > now) await sleep(at - now);
-    // The token may have been rate limited or refused while this request waited its turn: pick another, don't send.
-    if (Date.now() < tok.restUntil) continue;
+    if (resting(tok)) continue;
     let res;
-    sent++;
+    requestsSent++;
     try {
       res = await fetchImpl(url(code), {
         headers: { authorization: tok.value }, signal: AbortSignal.timeout(20000),
       });
     } catch {
-      // No answer (timeout, network). Twice in a row for one code means Microsoft is down: stop, don't wait minutes.
-      if (++down >= 2) return { state: 'unknown', reason: 'Microsoft is not answering' };
+      if (++unanswered >= MAX_UNANSWERED_PER_CODE) return { state: 'unknown', reason: 'Microsoft is not answering' };
       continue;
     }
-    if (!res.ok) await discard(res); // the body of a refusal isn't needed; read it so the connection is freed
+    if (!res.ok) await discard(res);
     if (res.status === 429) {
-      // Only the first 429 counts towards a longer rest: requests already on their way get the same answer.
-      if (Date.now() >= tok.restUntil) tok.hits++;
+      const firstRefusal = !resting(tok);
+      if (firstRefusal) tok.hits++;
       const ra = Number(res.headers.get('retry-after'));
       tok.restUntil = Math.max(tok.restUntil, Date.now() + Math.max(Number.isFinite(ra) ? ra * 1000 : 0, 30000 * tok.hits));
       continue;
@@ -288,7 +281,7 @@ async function checkNow(code) {
 const PROBE = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX';
 
 async function testOne(tok) {
-  if (Date.now() < tok.restUntil && tok.health !== 'expired') return { health: 'rate limited' };
+  if (resting(tok) && tok.health !== 'expired') return { health: 'rate limited' };
   const now = Date.now();
   const at = Math.max(now, tok.nextUse || 0);
   tok.nextUse = at + SPACING;
@@ -299,7 +292,7 @@ async function testOne(tok) {
   } catch {
     return { health: 'no answer' };
   }
-  await discard(res); // a test only needs the status
+  await discard(res);
   if (res.status === 401 || res.status === 403) {
     markDead(tok, res.status);
     return { health: 'expired', http: res.status };
@@ -361,9 +354,6 @@ function removeTokens(which) {
   return gone;
 }
 
-// ---------- checker account alerts ----------
-// One alert when an account needs attention, and one when no account has a fresh token
-// (the renewal failed several runs in a row). Remembered in data/ms-alerts.json so a restart doesn't repeat them.
 const ALERT_FILE = path.join(DATA, 'ms-alerts.json');
 function alertMemory() {
   try { return JSON.parse(fs.readFileSync(ALERT_FILE, 'utf8')); } catch { return { accounts: {}, stale: false }; }
@@ -372,7 +362,6 @@ function saveAlertMemory(m) {
   try { fs.writeFileSync(ALERT_FILE, JSON.stringify(m), { mode: 0o600 }); } catch {}
 }
 
-/** Safe view of the checker accounts (no secrets, no tokens). */
 const accountSummary = () => accounts.forBot().map(({ token, ...v }) => ({ ...v, fresh: Boolean(token) && Date.now() - v.tokenAt <= ALERT_AFTER }));
 
 function accountAlerts() {
@@ -399,7 +388,6 @@ function accountAlerts() {
 }
 
 module.exports = {
-  // No global queue: each call books the token that's free soonest (synchronously, so parallel calls spread out).
   check: (code) => checkNow(code),
   tokenCount: () => loadTokens().length,
   spacingMs: SPACING,

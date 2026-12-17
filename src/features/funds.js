@@ -1,5 +1,4 @@
 // Staff money controls: freeze one order's supplier money, freeze a supplier, or pause all payouts.
-// Frozen money stays put after its hold until staff release it.
 const { Card, button, note, usd, ButtonStyle, asEdit, t } = require('../ui');
 const { funds, orders, suppliers } = require('../db');
 const guild = require('../guild');
@@ -10,11 +9,10 @@ const releaseButton = (orderId) => button(`funds:release:${orderId}`, 'Release s
 /** Freezes an order's supplier money and logs it. Returns a short staff-facing line. */
 async function holdOrder(client, orderId, by, reason, { quiet = false } = {}) {
   const r = funds.holdOrder(orderId);
-  // Staff froze it on purpose: settling a buyer report later won't unfreeze it, only staff releasing it will.
-  // That includes money the bot had already frozen for a report: staff asking to freeze it means keep it frozen.
-  const preFrozen = !r.frozen && by !== 'bot' && funds.frozenForOrder(orderId) > 0;
-  if ((r.frozen || preFrozen) && by !== 'bot') funds.markStaffHold(orderId);
-  if (preFrozen) return `🧊 Order #${orderId}: its money was already frozen for a buyer report. It now stays frozen until staff release it, whatever happens to the report.`;
+  const staff = by !== 'bot';
+  const alreadyFrozenForReport = staff && !r.frozen && funds.frozenForOrder(orderId) > 0;
+  if (staff && (r.frozen || alreadyFrozenForReport)) funds.markStaffHold(orderId);
+  if (alreadyFrozenForReport) return `🧊 Order #${orderId}: its money was already frozen for a buyer report. It now stays frozen until staff release it, whatever happens to the report.`;
   if (!r.frozen) {
     const already = funds.releasedForOrder(orderId);
     return already

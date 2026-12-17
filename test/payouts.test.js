@@ -1,5 +1,3 @@
-// Supplier payouts: Approve & pay quotes the coin amount with a pay link and QR, then the bot spots the payment.
-// Run: npm test
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,7 +21,6 @@ const ETH_ADDR = '0x1111111111111111111111111111111111111111';
 const text = (payload) => JSON.stringify(payload.components.map((c) => (c.toJSON ? c.toJSON() : c)));
 const json = (x) => new Response(JSON.stringify(x), { status: 200 });
 
-// One fake for every chain API. `chain` holds what each "network" has seen so far.
 const chain = { sol: [], ltc: [], usdt: [] };
 function stub() {
   wallet._test.setFetch(async (url, opts = {}) => {
@@ -86,7 +83,7 @@ test('only staff can approve, and approving quotes the coin amount with a pay li
   await sup.handle(r.i);
   const p = suppliers.payout(pid);
   assert.equal(p.status, 'approved');
-  assert.equal(p.coin_units, '271800000'); // $27.18 at $100 = 0.2718 SOL
+  assert.equal(p.coin_units, '271800000');
   assert.equal(p.msg, 'chan:msg');
   const card = r.out.edits[0];
   const s = text(card);
@@ -102,7 +99,6 @@ test('watcher: SOL payment seen, then marked paid with the transaction, and the 
   const p = suppliers.approvedPayouts().find((x) => x.coin === 'sol');
   const now = Math.floor(Date.now() / 1000);
   const tx = (delta) => ({ transaction: { message: { accountKeys: [{ pubkey: 'Staff' }, { pubkey: SOL_ADDR }] } }, meta: { preBalances: [5e9, 1e9], postBalances: [5e9 - delta, 1e9 + delta] } });
-  // an old payment of the right size and a new one that is too small don't count
   chain.sol = [
     { sig: { signature: 'old', blockTime: now - 3600, confirmationStatus: 'finalized' }, tx: tx(271800000) },
     { sig: { signature: 'small', blockTime: now, confirmationStatus: 'finalized' }, tx: tx(100000000) },
@@ -132,7 +128,7 @@ test('watcher: SOL payment seen, then marked paid with the transaction, and the 
 });
 
 test('watcher: LTC and USDT payments are spotted, and one transaction never pays two payouts', async () => {
-  const ltc = newPayout('ltc', LTC_ADDR, 4000); // $40 at $80 = 0.5 LTC
+  const ltc = newPayout('ltc', LTC_ADDR, 4000);
   const usdt = newPayout('usdt', ETH_ADDR, 1500);
   for (const pid of [ltc, usdt]) await sup.handle(press(`sup:payok:${pid}`).i);
   assert.equal(suppliers.payout(ltc).coin_units, '50000000');
@@ -146,7 +142,6 @@ test('watcher: LTC and USDT payments are spotted, and one transaction never pays
   assert.equal(suppliers.payout(ltc).tx, 'ltctx');
   assert.equal(suppliers.payout(usdt).status, 'paid');
 
-  // a second LTC payout to the same wallet can't reuse the first transaction
   const again = newPayout('ltc', LTC_ADDR, 4000);
   await sup.handle(press(`sup:payok:${again}`).i);
   await sup.watchPayouts(fakeClient());
@@ -181,6 +176,6 @@ test('a wallet the chain API cannot read shows a warning on the card', async () 
   assert.match(text(r.out.edits[0]), /couldn't look up this wallet/);
   stub();
   suppliers.resolvePayout(pid, false);
-  await new Promise((res) => setTimeout(res, 3500)); // let the debounced shop refresh finish before closing
+  await new Promise((res) => setTimeout(res, 3500));
   db.close();
 });

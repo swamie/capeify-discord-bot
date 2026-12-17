@@ -1,5 +1,3 @@
-// Buyer service fee, suppliers never buying their own codes, and staff log channels by kind.
-// Run: npm test
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -67,7 +65,7 @@ test('shop panel and picker show the price buyers pay, fee included', () => {
 
 test('a supplier buying never gets their own codes', () => {
   clearShelf();
-  list('sMe', 20); // cheapest, but it's theirs
+  list('sMe', 20);
   const other = list('sOther', 30);
   assert.equal(products.cheapest(pid, 5, 'sMe').length, 1);
   const o = orders.reserve('sMe', pid, 1, 'ltc', 30);
@@ -86,9 +84,9 @@ test('staff logs go to their own channel, or system-logs when that one is not se
   guild.set('logOrders', 'ORD');
   await guild.log(client, {}, 'actions');
   await guild.log(client, {}, 'orders');
-  await guild.log(client, {}, 'suppliers'); // not set: falls back
+  await guild.log(client, {}, 'suppliers');
   await guild.log(client, {});
   assert.deepEqual(sent, ['ACT', 'ORD', 'SYS', 'SYS']);
-  await new Promise((r) => setTimeout(r, 3500)); // shop refreshes run 3s later
+  await new Promise((r) => setTimeout(r, 3500));
   db.close();
 });

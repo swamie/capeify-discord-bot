@@ -1,12 +1,3 @@
-// Renews the WLID token of one Microsoft checker account by signing it in again.
-// Run by scripts/ms-renew.sh (the 6 hour timer) inside timeout 330 xvfb-run -a.
-//
-//   node scripts/ms-renew.js --due          prints the names of accounts due a renewal, one per line
-//   node scripts/ms-renew.js <name>         renews that account (skips it if resting or needs attention)
-//   node scripts/ms-renew.js <name> --force renews it anyway (used after fixing an account by hand)
-//   node scripts/ms-renew.js <name> --timed-out  records a run that hit the 330 second limit
-//
-// Prints only the account name and the result. Never an email, password, 2FA secret or token.
 const path = require('node:path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 const store = require('../src/checkers/accounts');
@@ -17,7 +8,6 @@ const R = config.codeCheck?.microsoft?.renew || {};
 const TOO_MANY_WAIT = (R.tooManyTriesWaitHours ?? 12) * 3600000;
 const FAILS_BEFORE_ATTENTION = R.failsBeforeAttention ?? 4;
 
-/** Keeps known secrets out of an error message, and keeps it short. */
 function scrub(msg, acc) {
   let s = String(msg || '').split('\n')[0];
   for (const v of [acc.email, acc.password, acc.totpSecret, acc.token]) if (v) s = s.split(v).join('***');
@@ -91,7 +81,7 @@ async function renew(name, force, timedOut = false) {
 
 const [arg, flag] = process.argv.slice(2);
 (async () => {
-  if (!arg) { console.log('Usage: node scripts/ms-renew.js --due | <name> [--force]'); return 1; }
+  if (!arg) { console.log('Usage: node scripts/ms-renew.js --due | <name> [--force | --timed-out]'); return 1; }
   if (arg === '--due') { due(); return 0; }
   return renew(arg, flag === '--force', flag === '--timed-out');
 })().then((c) => process.exit(c || 0), (e) => { console.log(`error: ${String(e?.message || e).split('\n')[0].slice(0, 160)}`); process.exit(1); });

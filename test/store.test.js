@@ -13,7 +13,7 @@ process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
 delete process.env.STORE_ORIGIN;
 
 const dbm = require('../src/db');
-const { withFee } = require('../src/fees'); // buyer service fee on top of the code prices
+const { withFee } = require('../src/fees');
 const { products, orders, codes, db } = dbm;
 const store = require('../src/store/server');
 

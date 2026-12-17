@@ -1,6 +1,3 @@
-// Shop prices before the fee with a total before Open order, "you can't buy your own cape", the cheapest seller
-// can't undercut themselves, the staff supplier-changes log, and the role ping on staff-actions posts.
-// Run: npm test
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -82,19 +79,16 @@ test("a supplier picking their own cape is told they can't buy it, not that it s
 
 test('a supplier can undercut their own price, even when they are already the cheapest or the only seller', async () => {
   codes.add(pid, A, 3000, ['AAAAA-00001-11111-22222-33333']);
-  // A is cheapest ($30 vs B's $40) and can still go lower
   assert.match(await setPrice(A, 25), /Updated 1 of your/);
   assert.equal(codes.lowestOf(A, pid), 2500);
   assert.match(await setPrice(A, 35), /Updated 1 of your/);
   assert.match(await setPrice(B, 33), /Updated 2 of your/);
   assert.match(await setPrice(A, 33), /Updated/);
   assert.match(await setPrice(A, 32), /Updated/);
-  // adding new codes below their own cheapest goes to the listing check, not a refusal
   const add = press('sup:addmodal:me', A, { fields: { getTextInputValue: (k) => (k === 'price' ? '20' : 'AAAAA-00009-11111-22222-33333'), getStringSelectValues: () => [String(pid)] } });
   await sup.handle(add.i);
   assert.match(text(add.out.replies[0]), /Check your listing/);
   await sup.handle(press(JSON.parse(text(add.out.replies[0])).flatMap((c) => c.components).flatMap((c) => c.components || []).find((b) => /sup:list:cancel/.test(b.custom_id)).custom_id, A).i);
-  // the only seller can lower too
   db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ?`).run(B);
   assert.match(await setPrice(A, 10), /Updated/);
   assert.match(await setPrice(A, 32), /Updated/);
@@ -111,7 +105,6 @@ test('an older check card cannot list the newer listing, and a removed supplier 
   await sup.handle(old.i);
   assert.match(text(old.out.updates[0]), /older check/);
   assert.equal(codes.find('AAAAA-N0001-11111-22222-33333'), undefined);
-  // the newest card works, unless the supplier was removed meanwhile
   const newGo = JSON.parse(text(second.out.replies[0])).flatMap((c) => c.components).flatMap((c) => c.components || []).find((b) => /sup:list:go/.test(b.custom_id)).custom_id;
   suppliers.setStatus(A, 'removed');
   const go = press(newGo, A);
@@ -127,7 +120,7 @@ test('listing check: Change opens the form filled in, Cancel lists nothing, some
   await sup.handle(add.i);
   const check = text(add.out.replies[0]);
   assert.match(check, /Supplier cape price: \*\*\$45\.00\*\*.*Capeify fee.*\*\*\$3\.38\*\*.*Final price on market: \*\*\$48\.38\*\*.*You get per sale: \*\*\$40\.50\*\*/s);
-  assert.match(check, /Nobody else is selling this cape right now/); // B's codes were pulled in the test above
+  assert.match(check, /Nobody else is selling this cape right now/);
   const ids = JSON.parse(check).flatMap((c) => c.components).flatMap((c) => c.components || []).map((b) => b.custom_id).filter(Boolean);
   const idOf = (a) => ids.find((x) => x.startsWith(`sup:list:${a}:`));
   const other = press(idOf('go'), B);
@@ -146,30 +139,22 @@ test('listing check: Change opens the form filled in, Cancel lists nothing, some
 });
 
 test('supplier-changes: who changed the price, from what to what, and who was cheapest before, as desk links', async () => {
-  db.prepare(`UPDATE codes SET status = 'available' WHERE supplier_id = ?`).run(B); // B back at $33, A at $32
+  db.prepare(`UPDATE codes SET status = 'available' WHERE supplier_id = ?`).run(B);
   guild.set('logSupplierChanges', 'changes');
   const client = fakeClient();
-  await prices.check(client); // baseline
-  assert.match(await setPrice(B, 31), /Updated/); // B undercuts A
+  await prices.check(client);
+  assert.match(await setPrice(B, 31), /Updated/);
   await prices.check(client);
   const posts = client.in('changes').map((m) => text(m.payload));
   assert.equal(posts.length, 1);
   assert.match(posts[0], /<#9002> changed .* from \*\*\$33\*\* to \*\*\$31\*\* \(2 codes\)/);
   assert.match(posts[0], /Lowest .* went \*\*\$32\*\* → \*\*\$31\*\* · cheapest now <#9002> \(before: <#9001>\)/);
   assert.doesNotMatch(posts[0], /<@/, 'no pings, desk links only');
-  // a change that doesn't move the cheapest still shows, with who is cheapest
   assert.match(await setPrice(A, 50), /Updated/);
   await prices.check(client);
   const last = text(client.in('changes').at(-1).payload);
   assert.match(last, /<#9001> changed .* from \*\*\$32\*\* to \*\*\$50\*\*/);
   assert.match(last, /still <#9002> at \$31/);
-});
-
-test('the old price snapshot (just numbers) still reads, and is not reported as a change of hands', () => {
-  const before = prices._test.parse(JSON.stringify({ 1: 500, 2: null }));
-  assert.deepEqual(before, { 1: { price: 500, by: null }, 2: { price: null, by: null } });
-  const lines = prices._test.staffLines(null, before, { 1: { price: 500, by: '701' }, 2: { price: null, by: null } }, new Map(), () => 'Cape');
-  assert.deepEqual(lines, []);
 });
 
 test('every staff-actions post pings the staff ping role; other logs do not', async () => {
@@ -184,6 +169,6 @@ test('every staff-actions post pings the staff ping role; other logs do not', as
   assert.match(text(a.payload), /<@&555>.*needs a look/);
   assert.deepEqual(a.payload.allowedMentions.roles, ['555']);
   assert.doesNotMatch(text(client.in('orders')[0].payload), /<@&555>/);
-  await new Promise((res) => setTimeout(res, 3500)); // let the debounced shop refresh finish before closing
+  await new Promise((res) => setTimeout(res, 3500));
   db.close();
 });

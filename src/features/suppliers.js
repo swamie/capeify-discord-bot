@@ -1,8 +1,6 @@
-// Supplier program: apply (opens a private application ticket), list codes, set prices, balances and payouts.
-// Approved suppliers get a "supplier desk": a private channel with a panel that has every tool on buttons.
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
-const { Card, button, note, usd, usdExact, ButtonStyle, t, asEdit, coinById } = require('../ui');
+const { Card, button, note, usd, usdExact, ButtonStyle, t, asEdit, coinById, capLines, TEXT_LIMIT } = require('../ui');
 const { buyerFee, withFee, feePercent } = require('../fees');
 const { db, products, codes, suppliers, setting, funds, tickets, trust } = require('../db');
 const guild = require('../guild');
@@ -27,7 +25,6 @@ function supplierPanel() {
 const input = (id, label, style = TextInputStyle.Short, required = true, max = 400) =>
   new LabelBuilder().setLabel(label.slice(0, 45)).setTextInputComponent(new TextInputBuilder().setCustomId(id).setStyle(style).setRequired(required).setMaxLength(max));
 
-/** Supplier terms the applicant has to accept before the application form opens. */
 function applyModal() {
   return new ModalBuilder().setCustomId('sup:applymodal').setTitle(t('supplier.apply_modal_title').slice(0, 45)).addLabelComponents(
     input('q1', t('supplier.apply_q1')),
@@ -36,7 +33,7 @@ function applyModal() {
   );
 }
 
-function addModal(house, prefill = null) {
+function addModal(prefill = null) {
   const prods = products.all();
   const select = new StringSelectMenuBuilder().setCustomId('product').setRequired(true)
     .addOptions(prods.slice(0, 25).map((p) => ({ label: p.name.slice(0, 100), value: String(p.id), emoji: require('../capes').selectEmoji(p), default: prefill?.pid === p.id })));
@@ -46,26 +43,20 @@ function addModal(house, prefill = null) {
     price.setValue((prefill.cents / 100).toFixed(2));
     list.setValue(prefill.pasted.join('\n').slice(0, 4000));
   }
-  return new ModalBuilder().setCustomId(`sup:addmodal:${house ? 'house' : 'me'}`).setTitle(t('supply.add_modal_title').slice(0, 45)).addLabelComponents(
+  return new ModalBuilder().setCustomId(prefill ? 'sup:addmodal:edit' : 'sup:addmodal:me').setTitle(t('supply.add_modal_title').slice(0, 45)).addLabelComponents(
     new LabelBuilder().setLabel(t('supply.add_product_label').slice(0, 45)).setStringSelectMenuComponent(select),
     new LabelBuilder().setLabel(t('supply.add_price_label').slice(0, 45)).setDescription(t('supply.add_price_help', { pct: feePercent() }).slice(0, 100)).setTextInputComponent(price),
     new LabelBuilder().setLabel(t('supply.add_codes_label').slice(0, 45)).setTextInputComponent(list),
   );
 }
 
-// ---------- listing check: the itemised price before anything goes on sale ----------
-const pendingListings = new Map(); // supplier id -> { pid, cents, pasted, at } waiting for "List them"
+const pendingListings = new Map();
 const PENDING_MS = 15 * 60000;
-const listingBusy = new Set(); // suppliers whose codes are being checked right now
+const listingBusy = new Set();
 let listingSeq = 0;
 
-/** "45 seconds", "3 minutes". */
 const humanTime = (sec) => (sec < 60 ? `${Math.max(5, Math.ceil(sec / 5) * 5)} seconds` : `${Math.ceil(sec / 60)} minute${Math.ceil(sec / 60) === 1 ? '' : 's'}`);
 
-/**
- * Itemised price of one code at `cents`: the supplier's price, Capeify's fee (the buyer pays it on top), the final
- * price on the market, what the supplier gets per sale, and where that puts them against everyone else.
- */
 function priceBreakdown(uid, pid, cents) {
   const fee = buyerFee(cents);
   const others = codes.lowestOthers(uid, pid);
@@ -81,7 +72,7 @@ function priceBreakdown(uid, pid, cents) {
 
 function listingCheck(uid, l, { count, review, extra = '' }) {
   const p = products.get(l.pid);
-  const k = `${uid}:${l.nonce}`; // this card's own id: an older card's buttons can't act on a newer listing
+  const k = `${uid}:${l.nonce}`;
   return new Card().text(t('supply.check_title', { count, cape: p?.label || 'cape' })).text(priceBreakdown(uid, l.pid, l.cents))
     .text(review ? t('supply.check_review') : '').text(extra).text(t('supply.check_footer'))
     .row(
@@ -92,7 +83,6 @@ function listingCheck(uid, l, { count, review, extra = '' }) {
 }
 
 const isApproved = (id) => suppliers.get(id)?.status === 'approved';
-// Suppliers must press "I agree to the rules" (min payout and all) before they can list, use their desk or cash out.
 const agreedKey = (id) => `suprules.${id}`;
 const agreedAt = (id) => Number(setting.get(agreedKey(id))) || null;
 const canSell = (id) => isApproved(id) && Boolean(agreedAt(id));
@@ -113,7 +103,6 @@ async function command(interaction) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const ch = await deskChannel(interaction.guild, interaction.user);
     if (!ch) return interaction.editReply(asEdit(note(t('common.not_setup'))));
-    // Not agreed yet: the rules come first, the desk opens once they press the button.
     if (!agreedAt(uid)) {
       await ch.send({ ...rulesCard(uid).payload(), allowedMentions: { users: [uid] } });
       return interaction.editReply(asEdit(note(t('apply.agree_first_here', { channel: `<#${ch.id}>` }))));
@@ -122,7 +111,7 @@ async function command(interaction) {
     return interaction.editReply(asEdit(note(t('desk.opened', { channel: `<#${ch.id}>` }))));
   }
   if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
-  if (sub === 'add') return interaction.showModal(addModal(false));
+  if (sub === 'add') return interaction.showModal(addModal());
 
   if (sub === 'list') {
     const rows = codes.listingsFor(uid);
@@ -152,12 +141,7 @@ async function command(interaction) {
   }
 }
 
-/** /house is gone: house stock is listed from a supplier desk like anyone else's. Kept for an old cached command. */
-async function houseCommand(interaction) {
-  return interaction.reply(note(t('supply.house_gone')));
-}
 
-/** Set price from /supply price or the desk form: every one of their codes for that cape moves to the new price. */
 async function setPrice(interaction, uid, p, cents) {
   if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
   const from = codes.lowestOf(uid, p.id);
@@ -170,7 +154,6 @@ async function setPrice(interaction, uid, p, cents) {
   if (n) await pingUndercut(interaction.client, p.id, cents, uid).catch((e) => console.warn('undercut', e.message));
 }
 
-/** Cashes out the whole ready balance. Returns the text to show the supplier. */
 async function payout(client, uid, coin, address) {
   if (!coin || !address) return t('common.error');
   if (funds.blocked(uid)) return t('supply.payout_paused');
@@ -182,7 +165,6 @@ async function payout(client, uid, coin, address) {
   if (!pid) return t('common.error');
   const msg = await guild.log(client, payoutCard(suppliers.payout(pid)).payload(), 'actions');
   if (!msg) {
-    // Staff would never see it (no log channel, or Discord refused the post): undo it so the money isn't stuck.
     suppliers.resolvePayout(pid, false);
     db.prepare(`UPDATE payouts SET status = 'failed' WHERE id = ?`).run(pid);
     console.error(`payout #${pid}: couldn't post the staff card, request undone`);
@@ -193,12 +175,10 @@ async function payout(client, uid, coin, address) {
   return t('supply.payout_sent', { amount: usd(amount), coin: coin.label });
 }
 
-// ---------- application ticket ----------
-const appKey = (uid) => `supapp.${uid}`; // "channelId:messageId" of the application card
-const deskKey = (uid) => `supch.${uid}`; // the supplier's private channel
-const panelKey = (uid) => `suppanel.${uid}`; // "channelId:messageId" of their desk panel
+const appKey = (uid) => `supapp.${uid}`;
+const deskKey = (uid) => `supch.${uid}`;
+const panelKey = (uid) => `suppanel.${uid}`;
 
-/** The application card. status: null (waiting, shows Accept/Decline) or a line saying who decided. */
 function applicationCard(uid, a, status) {
   const c = new Card().text(t('apply.ticket_title'))
     .text(t('apply.ticket_details', {
@@ -216,7 +196,6 @@ function rulesCard(uid, readAt) {
   return c.row(button(`sup:t:read:${uid}`, t('apply.rules_button'), ButtonStyle.Success, '📜'));
 }
 
-/** Old staff-log application card, used when the bot can't open a ticket channel. */
 async function applyToStaffLog(interaction, uid, a) {
   await guild.log(interaction.client, new Card().text(t('supplier.app_staff', { mention: `<@${uid}>`, username: interaction.user.username, q1: a.q1, q2: a.q2, q3: a.q3 }))
     .row(button(`sup:approve:${uid}`, t('supplier.approve_button'), ButtonStyle.Success), button(`sup:deny:${uid}`, t('supplier.deny_button'), ButtonStyle.Danger)).payload(), 'actions');
@@ -251,7 +230,6 @@ async function openApplication(interaction) {
   return interaction.editReply(asEdit(note(t('apply.opened', { channel: `<#${ch.id}>` }))));
 }
 
-/** Rewrites the application card with who decided, so the buttons go away. */
 async function closeApplicationCard(client, uid, status) {
   const [chId, msgId] = (setting.get(appKey(uid)) || '').split(':');
   if (!chId) return;
@@ -262,8 +240,6 @@ async function closeApplicationCard(client, uid, status) {
   if (msg) await msg.edit({ ...asEdit(applicationCard(uid, a, status).payload()), attachments: [] }).catch(() => {});
 }
 
-// ---------- supplier desk (private channel + panel) ----------
-/** The supplier's private channel: the one saved for them, or a new one. */
 async function deskChannel(g, user) {
   if (!g) return null;
   const saved = setting.get(deskKey(user.id));
@@ -312,7 +288,6 @@ async function postPanel(ch, uid) {
   return msg;
 }
 
-/** Redraws a supplier's desk panel after anything changes. Never throws. */
 async function refreshPanel(client, uid) {
   try {
     const [chId, msgId] = (setting.get(panelKey(uid)) || '').split(':');
@@ -325,27 +300,20 @@ async function refreshPanel(client, uid) {
   }
 }
 
-/**
- * Redraws every desk whose numbers changed since it was last drawn: codes taken by or back from a buyer's order,
- * sold, reviewed, balance released. Runs with every shop refresh (and at startup), so desks never show stale stock.
- */
-const deskSeen = new Map(); // supplier id -> signature last drawn
+const deskSeen = new Map();
 async function refreshChangedPanels(client) {
   for (const { user_id: uid, sig } of suppliers.deskSignatures()) {
     if (deskSeen.get(uid) === sig) continue;
     deskSeen.set(uid, sig);
-    await refreshPanel(client, uid); // the first run after a restart redraws every desk once
+    await refreshPanel(client, uid);
   }
 }
 
-// Last price each supplier was told about, so a flood of listings doesn't spam them.
 const lastPing = new Map();
-/** Tells suppliers (with pings on) that someone just listed a cape below their cheapest price. */
 async function pingUndercut(client, pid, cents, byId) {
   const p = products.get(pid);
   for (const r of suppliers.undercut(pid, cents, byId)) {
     if (!pingsOn(r.supplier_id)) continue;
-    // keyed on their own price too, so after they change it the next undercut pings again
     const k = `${r.supplier_id}:${pid}:${r.price}`;
     if (lastPing.has(k) && lastPing.get(k) <= cents) continue;
     lastPing.set(k, cents);
@@ -363,12 +331,8 @@ const coinSelect = (list, id = 'coin') => new StringSelectMenuBuilder().setCusto
   .addOptions(list.slice(0, 25).map((c) => ({ label: `${c.label} (${c.name})`, value: c.id })));
 const selectLabel = (key, menu) => new LabelBuilder().setLabel(t(key).slice(0, 45)).setStringSelectMenuComponent(menu);
 
-// ---------- pulling codes ----------
-// Pull codes opens the supplier's codes for one cape, one per line. They delete the lines they want off sale.
-// The bot never writes codes back from the box: it only takes off sale the codes whose line is gone, so an
-// edited line can't change a code. A line that looks like one of their codes with a typo keeps that code.
 const PULL_MAX = 120; // a modal text box holds 4000 characters
-const pullShown = new Map(); // `${uid}:${pid}` -> code ids shown in the box
+const pullShown = new Map();
 const norm = (c) => c.trim().toUpperCase();
 const maskCode = (c) => `…${c.trim().slice(-5)}`;
 
@@ -407,7 +371,6 @@ function distance(a, b) {
   return d[b.length];
 }
 
-/** Works out which codes to pull from what's left in the box. */
 function planPull(shown, text) {
   const lines = String(text || '').split(/\r?\n/).map(norm).filter(Boolean);
   const kept = new Set(lines);
@@ -438,7 +401,6 @@ async function pullPicked(interaction, uid, pid) {
   const ids = pullShown.get(`${uid}:${pid}`);
   if (!p || !ids) return interaction.reply(note(t('desk.pull_expired')));
   pullShown.delete(`${uid}:${pid}`);
-  // only codes that are still on sale right now (some may have sold while the box was open)
   const shown = codes.availableFor(uid, pid, 100000).filter((r) => ids.includes(r.id)).map((r) => ({ id: r.id, code: codes.reveal(r) }));
   const plan = planPull(shown, interaction.fields.getTextInputValue('codes'));
   const n = plan.pull.length ? codes.pullIds(uid, plan.pull.map((s) => s.id)) : 0;
@@ -455,11 +417,6 @@ async function pullPicked(interaction, uid, pid) {
   return refreshPanel(interaction.client, uid);
 }
 
-/**
- * The payout request card in staff actions. Requested: Approve & pay / Mark paid / Reject.
- * Approved: the locked coin amount, pay link and QR, and the bot is watching the supplier's wallet.
- * Seen: a matching payment is on its way, only Mark paid is left (in case the chain API stalls).
- */
 function payoutCard(p, { warn = '', seen = null } = {}) {
   const coin = coinById(p.coin);
   const c = new Card().text(t('supply.payout_staff', { id: p.id, mention: `<@${p.supplier_id}>`, amount: usd(p.amount_cents), coin: coin?.label || p.coin, address: p.address }));
@@ -496,10 +453,8 @@ async function finishPayout(client, p, coin, txid) {
   await notifySupplier(client, p.supplier_id, t('supply.payout_paid_dm_tx', vars));
 }
 
-// Payouts whose "payment seen" card is already up, so it is only edited once.
 const payoutSeen = new Set();
 let watchingPayouts = false;
-/** Runs every minute: looks for each approved payout's payment on its chain and marks it paid once it confirms. */
 async function watchPayouts(client) {
   if (watchingPayouts) return;
   watchingPayouts = true;
@@ -509,7 +464,6 @@ async function watchPayouts(client) {
       if (!coin || !p.coin_units) continue;
       let r;
       try { r = await payouts.check(p, coin); } catch (e) { console.warn(`payout #${p.id} check: ${e.message}`); continue; }
-      // Staff may have marked it paid, rejected or re-quoted it while the chain was being read.
       const cur = suppliers.payout(p.id);
       if (cur?.status !== 'approved' || cur.coin_units !== p.coin_units) continue;
       if (r.state === 'paid') await finishPayout(client, cur, coin, r.tx);
@@ -524,7 +478,6 @@ async function watchPayouts(client) {
   }
 }
 
-/** The supplier's own view shows their last 10 sales. Staff see every sale (as many as fit) plus totals. */
 function salesText(uid, staff = false) {
   const rows = suppliers.recentSales(uid, staff ? 500 : 10);
   if (!rows.length) return t(staff ? 'desk.sales_empty_staff' : 'desk.sales_empty', { mention: `<@${uid}>` });
@@ -537,12 +490,7 @@ function salesText(uid, staff = false) {
   if (!staff) return [t('desk.sales_title'), ...lines].join('\n');
   const tot = suppliers.soldTotals(uid);
   const head = t('desk.sales_title_staff', { cut: SHOP.houseCutPercent, mention: `<@${uid}>`, n: tot.n, gross: usd(tot.gross), earned: usd(tot.earned), ready: usd(suppliers.get(uid)?.balance_cents || 0), held: usd(suppliers.pendingCents(uid)) });
-  // One message holds about 4000 characters, so keep the newest lines that fit and say how many are left out.
-  const out = [];
-  let len = head.length + 120;
-  for (const l of lines) { if (len + l.length + 1 > 3900) break; out.push(l); len += l.length + 1; }
-  if (out.length < lines.length) out.push(t('desk.sales_more', { n: lines.length - out.length }));
-  return [head, ...out].join('\n');
+  return [head, capLines(lines, TEXT_LIMIT - 100 - head.length - 120, (n) => t('desk.sales_more', { n }))].join('\n');
 }
 
 function marketText(uid) {
@@ -553,7 +501,6 @@ function marketText(uid) {
   })), t('desk.market_footer')].join('\n');
 }
 
-/** Panel buttons and the forms they open. Only the desk's owner can use them. */
 async function handleDesk(interaction) {
   const id = interaction.customId;
   const uid = interaction.user.id;
@@ -599,9 +546,7 @@ async function handleDesk(interaction) {
   }
 
   const [, , action, owner] = id.split(':');
-  // Staff can open any supplier's sales from their desk; every other button is the supplier's own.
   if (uid !== owner && guild.isStaff(interaction.member)) {
-    // Staff can open the read-only buttons on any supplier's desk; everything that changes stock or money is the supplier's own.
     if (action === 'sales') return interaction.reply(note(salesText(owner, true)));
     if (action === 'market') return interaction.reply(note(marketText(owner)));
     if (action === 'guide') return interaction.reply(note(t('desk.guide', vars())));
@@ -610,10 +555,9 @@ async function handleDesk(interaction) {
   if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
   if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
 
-  if (action === 'add') return interaction.showModal(addModal(false));
+  if (action === 'add') return interaction.showModal(addModal());
   if (action === 'pull') {
     const capes = [...new Set(codes.listingsFor(uid).map((r) => r.product_id))];
-    // Nothing on the shelf, but codes held in a buyer's open order: say why they can't be pulled yet.
     const held = suppliers.liveCounts(uid).reserved;
     if (!capes.length && held) return interaction.reply(note(t('supply.pull_only_reserved', { count: held })));
     if (!capes.length) return interaction.reply(note(t('supply.list_empty')));
@@ -648,7 +592,6 @@ async function handleDesk(interaction) {
   }
 }
 
-/** Accept, decline and "I've read the rules" in an application ticket. */
 async function handleTicket(interaction) {
   const id = interaction.customId;
   const uid = interaction.user.id;
@@ -716,21 +659,7 @@ const STATUS_WHY = {
   sold: 'already sold', bad: 'flagged as bad', removed: 'pulled by another supplier',
 };
 /** "These codes are already in the shop" lines, or '' when there are none. */
-/** The chain API refused the wallet address itself (4xx / invalid), as opposed to being down or rate limited. */
 const badAddress = (e) => /invalid|\b(400|404|422)\b/i.test(e?.message || '') && !/rate limit|429|timeout|timed out|5\d\d/i.test(e?.message || '');
-
-/** Joins lines, keeping only as many as fit in `max` characters, then "…and N more". */
-function capLines(lines, max) {
-  const out = [];
-  let len = 0;
-  for (const l of lines) {
-    if (len + l.length + 1 > max) break;
-    out.push(l);
-    len += l.length + 1;
-  }
-  if (out.length < lines.length) out.push(`-# …and ${lines.length - out.length} more`);
-  return out.join('\n');
-}
 
 function alreadyText(list) {
   if (!list.length) return '';
@@ -738,12 +667,9 @@ function alreadyText(list) {
   return t('supply.already', { count: list.length, list: capLines(lines, 1500) });
 }
 
-/** Sorts the pasted codes and checks the price and limits. { error } or { raw, already, gate }. */
 function precheckListing(uid, { pid, cents, pasted }, { dry = false } = {}) {
   if (!products.get(pid)) return { error: t('common.error') };
   if (!cents) return { error: t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) }) };
-  // Codes already in the system are sorted out first, so the reply can say why they weren't added.
-  // A code its own supplier pulled earlier can be listed again.
   const already = [];
   const raw = [];
   for (const c of pasted) {
@@ -758,12 +684,10 @@ function precheckListing(uid, { pid, cents, pasted }, { dry = false } = {}) {
   return { raw, already, gate };
 }
 
-/** "List them": checks every code and puts them on sale (or in staff review). The interaction is already deferred. */
 async function listCodes(interaction, uid, l) {
   // Discord only lets the bot edit this message for 15 minutes; a long check posts the result in their desk instead.
   const say = (txt) => interaction.editReply(asEdit(note(txt))).catch(() => notifySupplier(interaction.client, uid, txt));
   const { pid, cents } = l;
-  // Checked again: the shelf may have changed while the supplier looked at the breakdown.
   const pre = precheckListing(uid, l);
   if (pre.error) {
     console.log(`Listing: ${uid} stopped before checking: ${pre.error.split('\n')[0].slice(0, 120)}`);
@@ -775,24 +699,22 @@ async function listCodes(interaction, uid, l) {
     if (row && row.status === 'removed' && row.supplier_id === uid) codes.forget(row.id);
   }
   let lastEdit = Date.now();
+  const retrying = async (count) => {
+    lastEdit = Date.now();
+    await interaction.editReply(asEdit(note(t('supply.checking_retry', { count })))).catch(() => {});
+  };
   const progress = async (done, total) => {
-    if (done < 0) { // some codes are being tried again after a rate limit
-      lastEdit = Date.now();
-      return interaction.editReply(asEdit(note(t('supply.checking_retry', { count: -done })))).catch(() => {});
-    }
-    if (!done || Date.now() - lastEdit < 8000) return; // at most every 8 seconds
+    if (!done || Date.now() - lastEdit < 8000) return;
     lastEdit = Date.now();
     await interaction.editReply(asEdit(note(t('supply.checking_progress', { done, count: total, time: humanTime(codecheck.estimateSeconds(total - done)) })))).catch(() => {});
   };
-  // Check each code before it goes anywhere: used codes and codes for a different cape are refused.
   let chk;
   try {
-    chk = await codecheck.checkListing(pid, pre.raw, progress);
+    chk = await codecheck.checkListing(pid, pre.raw, progress, retrying);
   } catch (e) {
-    if (g.reviewId) trust.dropReview(g.reviewId); // the review opened above never got any codes
+    if (g.reviewId) trust.dropReview(g.reviewId);
     throw e;
   }
-  // Staff may have removed or banned them during the check: then nothing goes up.
   if (!isApproved(uid)) {
     if (g.reviewId) trust.dropReview(g.reviewId);
     return say(t('supplier.not_supplier'));
@@ -805,9 +727,8 @@ async function listCodes(interaction, uid, l) {
     await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
   }
   const { added, skipped } = list.length ? codes.add(pid, uid, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
-  l.added = added; // so a crash after this point says what already went up
+  l.added = added;
   await vet.afterAdd(interaction.client, g, added);
-  // Codes the checker couldn't check are never put on sale. They wait in their own staff review.
   const held = chk.unknown.length ? await vet.holdUnchecked(interaction.client, uid, pid, cents, chk.unknown, chk.unknownWhy) : 0;
   if (added && g.status === 'available') prices.note(pid, { uid, kind: 'listed', to: cents, count: added });
   refreshShop(interaction.client);
@@ -850,7 +771,6 @@ async function handle(interaction) {
     return interaction.update(asEdit(new Card().text(`${ok ? '✅ Approved' : '❌ Denied'} <@${target}> · by <@${uid}>`).payload()));
   }
   if (id.startsWith('sup:addmodal:')) {
-    if (id.endsWith(':house')) return interaction.reply(note(t('supply.house_gone'))); // house stock is listed from a supplier desk now
     if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
     if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
     const l = {
@@ -860,14 +780,10 @@ async function handle(interaction) {
     };
     const pre = precheckListing(uid, l, { dry: true });
     if (pre.error) return interaction.reply(note(pre.error));
-    // Nothing is listed yet: show the itemised price first, the supplier confirms with "List them".
     l.nonce = String(++listingSeq);
     pendingListings.set(uid, { ...l, at: Date.now() });
     const card = listingCheck(uid, l, { count: pre.raw.length, review: pre.gate.status === 'review', extra: pre.already.length ? alreadyText(pre.already) : '' });
-    // Sent from Change on an older check card: replace that card instead of leaving a second one around.
-    // (Only that case: the desk's own Add codes button opens this form from the desk panel, which must stay.)
-    const fromCheck = interaction.isFromMessage?.() && JSON.stringify(interaction.message?.components ?? []).includes('sup:list:');
-    if (fromCheck) return interaction.update(asEdit(card.payload()));
+    if (id === 'sup:addmodal:edit' && interaction.isFromMessage?.()) return interaction.update(asEdit(card.payload()));
     return interaction.reply(card.payload({ ephemeral: true }));
   }
   if (id.startsWith('sup:list:')) {
@@ -875,20 +791,18 @@ async function handle(interaction) {
     if (owner !== uid) return interaction.reply(note(t('desk.not_yours')));
     if (listingBusy.has(uid)) return interaction.reply(note(t('supply.check_busy')));
     const l = pendingListings.get(uid);
-    if (l && nonce && l.nonce !== nonce) return interaction.update(asEdit(note(t('supply.check_old')))); // a newer check card replaced this one
+    if (l && nonce && l.nonce !== nonce) return interaction.update(asEdit(note(t('supply.check_old'))));
     if (!l || Date.now() - l.at > PENDING_MS) {
       pendingListings.delete(uid);
       return interaction.update(asEdit(note(t('supply.check_expired'))));
     }
-    if (action === 'edit') return interaction.showModal(addModal(false, l));
+    if (action === 'edit') return interaction.showModal(addModal(l));
     if (action === 'cancel') { pendingListings.delete(uid); return interaction.update(asEdit(note(t('supply.check_cancelled')))); }
-    // Removed, banned or rules not agreed since the card was shown: nothing goes on sale.
     if (!isApproved(uid)) { pendingListings.delete(uid); return interaction.update(asEdit(note(t('supplier.not_supplier')))); }
     if (!agreedAt(uid)) { pendingListings.delete(uid); return interaction.update(asEdit(note(t('apply.agree_first')))); }
     const pre = precheckListing(uid, l, { dry: true });
     pendingListings.delete(uid);
     if (pre.error) return interaction.update(asEdit(note(pre.error)));
-    // Say straight away that the codes are being checked and roughly how long it takes; the message updates when done.
     listingBusy.add(uid);
     const started = Date.now();
     const count = pre.raw.length;
@@ -897,7 +811,6 @@ async function handle(interaction) {
       await interaction.update(asEdit(note(t('supply.checking', { count, time: humanTime(codecheck.estimateSeconds(count)) }))));
       return await listCodes(interaction, uid, l);
     } catch (e) {
-      // Never leave the supplier staring at "checking": say it failed (and whether anything went up), and log why.
       console.error(`Listing: ${uid} failed after ${Math.round((Date.now() - started) / 1000)}s:`, e);
       const txt = l.added ? t('supply.check_crashed_after', { count: l.added }) : t('supply.check_crashed');
       await interaction.editReply(asEdit(note(txt))).catch(() => notifySupplier(interaction.client, uid, txt));
@@ -918,7 +831,6 @@ async function handle(interaction) {
     if (!coin) return interaction.reply(note(t('common.error')));
     await interaction.deferUpdate();
     if (req.status === 'approved' && req.coin_units) {
-      // A new quote changes the amount the bot looks for: not once a payment for the old one is on its way.
       let sent = { state: 'waiting' };
       try { sent = await payouts.check(req, coin); } catch (e) {
         if (!badAddress(e)) return interaction.followUp(note(t('supply.payout_chain_down', { coin: coin.label, error: e.message })));
@@ -929,7 +841,6 @@ async function handle(interaction) {
     try { q = await payouts.quote(req, coin); } catch (e) {
       return interaction.followUp(note(t('supply.payout_quote_failed', { coin: coin.label, error: e.message })));
     }
-    // Someone else rejected or marked it paid while the quote was being made: leave their card alone.
     if (!suppliers.approvePayout(pid, q.units, uid)) return interaction.followUp(note('Already handled.'));
     suppliers.setPayoutMsg(pid, `${interaction.channelId}:${interaction.message.id}`);
     payoutSeen.delete(pid);
@@ -937,7 +848,6 @@ async function handle(interaction) {
     if (req.status === 'requested') {
       await notifySupplier(interaction.client, p.supplier_id, t('supply.payout_approved_note', { id: pid, amount: usd(p.amount_cents), coinAmount: `${q.amount} ${coin.label}`, coin: coin.label }));
     }
-    // Look the wallet up once now, so a typo in the address shows before anyone sends money.
     let warn = '';
     try { await payouts.check(p, coin); } catch (e) { warn = t('supply.payout_check_warn', { coin: coin.label, error: e.message }); }
     return interaction.editReply({ ...asEdit(payoutCard(p, { warn }).payload()), attachments: [] });
@@ -952,16 +862,13 @@ async function handle(interaction) {
     }
     let txid = null;
     if (req?.status === 'approved' && req.coin_units) {
-      await interaction.deferUpdate(); // the chain lookup can take a few seconds
+      await interaction.deferUpdate();
       const coin = coinById(req.coin);
       let sent = null;
       try { sent = coin ? await payouts.check(req, coin) : null; } catch (e) {
-        // Reject: staff may already have sent it, and rejecting would hand the money back a second time. Don't guess,
-        // unless the chain says the wallet address itself is invalid (nothing can have been sent to it).
         if (!paid && !badAddress(e)) return interaction.followUp(note(t('supply.payout_chain_down', { coin: coin?.label || req.coin, error: e.message })));
       }
       if (!paid && sent && sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_reject_sent', { link: payouts.txLink(coin, sent.tx) })));
-      // Mark paid: remember which payment it was, so that payment can never settle another payout too.
       if (paid && sent && sent.state !== 'waiting') txid = sent.tx;
     }
     const answer = (p) => (interaction.deferred ? interaction.editReply(p) : interaction.update(p));
@@ -973,18 +880,12 @@ async function handle(interaction) {
   }
 }
 
-/**
- * Staff: takes someone off the supplier list, pending or approved. Supplier access is bound to the
- * user ID in the database (status 'approved'), so this is what actually removes it. Their codes come
- * off sale, they lose their desk channel, and their balance stays as it is (staff can still pay it
- * out). Unlike a ban they can apply again later. Returns null if they weren't pending or approved.
- */
 async function removeSupplier(client, g, uid, byId) {
   const s = suppliers.get(uid);
   if (!s || !['pending', 'approved'].includes(s.status)) return null;
   const was = s.status;
   suppliers.setStatus(uid, 'removed');
-  trust.setTrusted(uid, false); // a removed supplier who comes back starts as new
+  trust.setTrusted(uid, false);
   const pulled = trust.pullCodes(uid);
   setting.set(agreedKey(uid), null);
   setting.set(`supterms.${uid}`, null);
@@ -1001,4 +902,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { refreshChangedPanels, supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { refreshChangedPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };

@@ -1,7 +1,3 @@
-// End to end: a supplier lists codes, staff approve them, a buyer pays on chain, the codes go out, the supplier's money
-// clears its hold, they cash out and staff pay them, a buyer reports a bad code. Plus the money edge cases around it.
-// Discord, the chain APIs and the code checker are all fakes: nothing leaves this process.
-// Run: npm test
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -29,8 +25,8 @@ const guild = require('../src/guild');
 const USDT = config.coins.find((c) => c.id === 'usdt');
 const STEP = 10n ** BigInt(USDT.decimals - USDT.showDecimals);
 const [pid] = products.all().map((p) => p.id);
-const A = '601'; // new supplier
-const B = '602'; // already selling the same cape
+const A = '601';
+const B = '602';
 const BUYER = '777';
 const SUP_ETH = '0x5up0000000000000000000000000000000000601';
 
@@ -44,8 +40,7 @@ guild.set('logOrders', 'ordlog');
 guild.set('logActions', 'actlog');
 guild.set('staffLog', 'stafflog');
 
-// ---------- fakes ----------
-const bad = new Set(); // codes the fake checker says are used
+const bad = new Set();
 codecheck.checkListing = async (_pid, raw) => ({ good: raw.filter((c) => !bad.has(c)), bad: raw.filter((c) => bad.has(c)).map((c) => ({ code: c, why: 'used' })), unknown: [] });
 codecheck.checkOrder = async (orderId) => {
   const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved' ORDER BY price_cents, id`).all(orderId);
@@ -54,7 +49,7 @@ codecheck.checkOrder = async (orderId) => {
   return out;
 };
 
-const transfers = []; // what the fake Ethereum has seen: { to, value, hash, confirmations, timeStamp }
+const transfers = [];
 const json = (x) => new Response(JSON.stringify(x), { status: 200 });
 const fakeChain = async (url) => {
   if (url.includes('etherscan')) {
@@ -67,7 +62,6 @@ const fakeChain = async (url) => {
 };
 wallet._test.setFetch(fakeChain);
 let txn = 0;
-// A new transfer on the fake chain (and drop the wallet's 15 second API cache so the bot sees it now).
 const pay = (to, value) => { transfers.push({ to, value, hash: `0xtx${++txn}`, timeStamp: String(Math.floor(Date.now() / 1000)) }); wallet._test.setFetch(fakeChain); };
 
 const text = (payload) => JSON.stringify(payload.components.map((c) => (c.toJSON ? c.toJSON() : c)));
@@ -104,7 +98,6 @@ function press(customId, user, opts = {}) {
 const modal = (vals, selects = {}) => ({ getTextInputValue: (k) => vals[k] ?? '', getStringSelectValues: (k) => selects[k] || [] });
 const settle = () => new Promise((r) => setTimeout(r, 30));
 
-/** Opens a USDT order the way the Discord shop does (reserve, then the wallet makes the amount). */
 async function openOrder(buyer, qty) {
   const o = orders.reserve(buyer, pid, qty, 'usdt', 30);
   assert.ok(o, 'stock to reserve');
@@ -116,13 +109,10 @@ async function openOrder(buyer, qty) {
 const A_CODES = ['AAAAA-00001-11111-22222-33333', 'AAAAA-00002-11111-22222-33333', 'AAAAA-00003-11111-22222-33333'];
 
 test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, report', async () => {
-  // B already sells this cape at $12
   codes.add(pid, B, 1200, ['BBBBB-00001-11111-22222-33333', 'BBBBB-00002-11111-22222-33333']);
 
-  // 1. A lists 3 codes at $10 from their desk. New supplier: they go to staff review first.
   const add = press('sup:addmodal:me', A, { fields: modal({ price: '10', codes: A_CODES.join('\n') }, { product: [String(pid)] }) });
   await sup.handle(add.i);
-  // First the itemised check: nothing is listed until they press List them.
   const check = text(add.out.replies[0]);
   assert.match(check, /Supplier cape price: \*\*\$10\.00\*\*/);
   assert.match(check, /Capeify fee \(paid by the buyer, 7\.5%, at least \$0\.50 per order\): \*\*\$0\.75\*\*/);
@@ -141,20 +131,17 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   assert.equal(supCount(A, 'review'), 3);
   const rid = db.prepare(`SELECT id FROM reviews WHERE supplier_id = ? AND status = 'open'`).get(A).id;
 
-  // 2. Staff approve: the codes go on sale, A is told, B is told they've been undercut.
   await vet.handle(press(`vet:ok:${rid}`, '9', { member: admin }).i);
   await settle();
   assert.equal(supCount(A, 'available'), 3);
   assert.match(client.in('deskA').join(), /approved your listing/);
   assert.match(client.in('deskB').join(), /<@602>.*under your/);
 
-  // 3. A buyer orders 2 and pays the exact USDT amount on chain.
   const { o, want } = await openOrder(BUYER, 2);
   assert.equal(o.total_cents, 2000 + Math.max(50, Math.round(2000 * 0.075)));
   pay(SHOP_ETH, want);
   await shop.pollPayments(client);
 
-  // 4. Delivered: codes are sold, the buyer got them by DM, A is pinged with the order number, sales are recorded.
   const done = orders.get(o.id);
   assert.equal(done.status, 'delivered');
   assert.equal(codes.forOrder(o.id).filter((c) => c.status === 'sold').length, 2);
@@ -165,12 +152,10 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   assert.match(client.in('ordlog').join(), new RegExp(`Delivered order #${o.id}`));
   assert.equal(sales.stats(0).codes.n, 2);
 
-  // 5. The hold runs out: A's 90% lands in their balance.
   db.prepare('UPDATE ledger SET release_at = 0 WHERE supplier_id = ?').run(A);
   suppliers.releaseMatured();
   assert.equal(suppliers.get(A).balance_cents, 1800);
 
-  // 6. A cashes out to their USDT wallet. The request card goes to staff actions.
   const cash = press('x', A, { options: { getSubcommand: () => 'payout', getString: (k) => (k === 'coin' ? 'usdt' : SUP_ETH) } });
   await sup.command(cash.i);
   assert.match(text(cash.out.replies[0]), /Payout request for \*\*\$18/);
@@ -178,7 +163,6 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   const po = db.prepare('SELECT * FROM payouts WHERE supplier_id = ?').get(A);
   assert.ok(po.msg, 'the staff card location is saved');
 
-  // 7. Staff press Approve & pay: the coin amount is locked in, A is told it's on the way.
   const ok = press(`sup:payok:${po.id}`, '9', { member: admin });
   await sup.handle(ok.i);
   const approved = suppliers.payout(po.id);
@@ -186,7 +170,6 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   assert.equal(approved.coin_units, '18000000');
   assert.match(client.in('deskA').join(), /approved your payout/i);
 
-  // 8. Staff send it from their wallet; the watcher spots it and marks it paid.
   pay(SUP_ETH, 18000000n);
   await sup.watchPayouts(client);
   const paid = suppliers.payout(po.id);
@@ -194,7 +177,6 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   assert.ok(paid.tx);
   assert.match(client.in('deskA').join(), /payout #\d+ for \$18 was sent/);
 
-  // 9. The buyer reports code 1. Staff double-click Refund: it runs once, one strike, one refund note.
   const code1 = codes.forOrder(o.id)[0];
   const repId = trust.addReport({ orderId: o.id, codeN: 1, codeId: code1.id, supplierId: A, userId: BUYER, reason: 'used' });
   funds.holdOrder(o.id);
@@ -205,11 +187,9 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   assert.equal(suppliers.get(A).strikes, 1, 'one strike, not two');
   assert.equal(client.in('actlog').filter((m) => /Send <@777> a refund/.test(m)).length, 1);
   assert.match(text(r2.out.replies[0]), /Already handled/);
-  // The share was already paid out, so it comes off A's balance.
   assert.equal(suppliers.get(A).balance_cents, -900);
   assert.equal(sales.stats(0).bad.n, 1);
 
-  // 10. Stats see all of it.
   const s = stats._test.summaryText(sales.stats(0), 'test');
   assert.match(s, /Bad codes\*\* 1/);
   assert.match(s, /paid out to suppliers\*\* \$18/);
@@ -222,15 +202,14 @@ function supCount(u, status) {
 test('a payment a hair over the amount still matches, a wrong one alerts staff once', async () => {
   codes.add(pid, 'house', 500, ['HOUSE-00001-11111-22222-33333', 'HOUSE-00002-11111-22222-33333']);
   const { o, want } = await openOrder('buyer2', 1);
-  pay(SHOP_ETH, want + STEP - 1n); // under one shown digit over: still this order
+  pay(SHOP_ETH, want + STEP - 1n);
   await shop.pollPayments(client);
   assert.equal(orders.get(o.id).status, 'delivered');
 
   const two = await openOrder('buyer3', 1);
-  pay(SHOP_ETH, two.want - 3000n); // the exchange took its fee out
+  pay(SHOP_ETH, two.want - 3000n);
   await shop.pollPayments(client);
   assert.equal(orders.get(two.o.id).status, 'pending');
-  // the stray check runs every couple of minutes and only for payments a couple of minutes old
   transfers[transfers.length - 1].timeStamp = String(Math.floor(Date.now() / 1000) - 300);
   wallet._test.setFetch(fakeChain);
   const strays = await wallet._test.strays();
@@ -243,7 +222,7 @@ test('a payment a hair over the amount still matches, a wrong one alerts staff o
 test('paying after cancelling still delivers, and the tag is not handed to the next order', async () => {
   codes.add(pid, 'house', 500, ['HOUSE-00003-11111-22222-33333', 'HOUSE-00004-11111-22222-33333']);
   const { o, want } = await openOrder('buyer4', 1);
-  orders.release(o.id, 'cancelled'); // buyer pressed Cancel, their wallet had already sent it
+  orders.release(o.id, 'cancelled');
   const next = await openOrder('buyer5', 1);
   assert.notEqual(next.want, want, 'a new order never reuses a cancelled order amount');
   pay(SHOP_ETH, want);
@@ -267,12 +246,11 @@ test('a code that fails after payment with no stock left: held once, not spammed
   assert.equal(orders.get(o.id).status, 'pending');
   assert.equal(orders.get(o.id).last_status, 'check_hold');
   assert.equal(client.in('actlog').length - before, 1, 'one hold note, no repeats');
-  // stock comes in at the same price: the next poll fills the order and delivers
   codes.add(pid, 'house', 500, ['HOUSE-00006-11111-22222-33333']);
   wallet._test.setFetch(fakeChain);
   await shop.pollPayments(client);
   assert.equal(orders.get(o.id).status, 'pending', 'a held order is retried every 10 minutes, not on every poll');
-  shop._test.holdRetry.clear(); // 10 minutes later
+  shop._test.holdRetry.clear();
   await shop.pollPayments(client);
   assert.equal(orders.get(o.id).status, 'delivered');
 });
@@ -295,7 +273,7 @@ test('staff Force during a slow check: the check result is ignored once the orde
   codes.add(pid, 'house', 500, ['HOUSE-00011-11111-22222-33333', 'HOUSE-00012-11111-22222-33333']);
   const o = orders.reserve('buyer8', pid, 1, 'usdt', 30);
   const row = codes.forOrder(o.id)[0];
-  orders.fulfill(o.id); // Force went through first
+  orders.fulfill(o.id);
   assert.deepEqual(orders.swapBad(o.id, row.id, false), { stale: true });
   assert.equal(codes.forOrder(o.id)[0].status, 'sold', 'the delivered code is untouched');
   assert.equal(db.prepare(`SELECT COUNT(*) n FROM codes WHERE status = 'reserved' AND order_id = ?`).get(o.id).n, 0, 'no stray code reserved');
@@ -347,6 +325,6 @@ test('reject is refused once the payout is already on its way', async () => {
   assert.match(text(rej.out.follow[0]), /already on its way/);
   assert.equal(suppliers.payout(pidOut).status, 'approved');
   assert.equal(suppliers.get(B).balance_cents, 0, 'not handed back');
-  await new Promise((res) => setTimeout(res, 3500)); // let the debounced shop refresh finish before closing
+  await new Promise((res) => setTimeout(res, 3500));
   db.close();
 });

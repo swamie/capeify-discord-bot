@@ -1,8 +1,3 @@
-// Paying suppliers from your own wallet, with no private key on the server.
-//
-// Staff press Approve on a payout request. The bot locks in the coin amount at the current price and shows a
-// pay link and QR code for it. Staff send that from their own wallet. The bot then watches the supplier's
-// address and marks the payout paid by itself once a matching payment lands there.
 const fs = require('node:fs');
 const path = require('node:path');
 const QRCode = require('qrcode');
@@ -13,8 +8,9 @@ const { lib } = require('./wallet');
 const W = config.wallet || {};
 // A wallet or exchange can shave a little off (withdrawal fees), so a payment this close still counts.
 const tolBp = () => BigInt(Math.round((W.payoutTolerancePercent ?? 1) * 100));
-// And at most 10% over: a payment that much bigger belongs to something else (another payout, or the supplier's own money).
-const enough = (got, want) => got * 10000n >= want * (10000n - tolBp()) && got * 100n <= want * 110n;
+const MAX_OVERPAY_PERCENT = 10n;
+const CLOCK_SLACK_SECONDS = 120;
+const enough = (got, want) => got * 10000n >= want * (10000n - tolBp()) && got * 100n <= want * (100n + MAX_OVERPAY_PERCENT);
 
 const EXPLORER = { btc: 'https://mempool.space/tx/', ltc: 'https://litecoinspace.org/tx/', eth: 'https://etherscan.io/tx/', sol: 'https://solscan.io/tx/' };
 const explorerKey = (coin) => (coin.kind === 'utxo' ? coin.chain : coin.kind === 'sol' ? 'sol' : 'eth');
@@ -24,7 +20,6 @@ const qrFile = (pid) => path.join(lib.QR_DIR, `payout-${pid}.png`);
 const amountOf = (p, coin) => lib.fmt(BigInt(p.coin_units), coin.decimals);
 const uriOf = (p, coin) => lib.payUri(coin, p.address, BigInt(p.coin_units));
 
-/** Coin amount for the payout at today's price, rounded up to the shown decimals, plus its QR code. */
 async function quote(p, coin) {
   let units = lib.toUnits(p.amount_cents, await lib.usdPrice(coin), coin.decimals);
   const step = 10n ** BigInt(coin.decimals - (coin.showDecimals ?? Math.min(coin.decimals, 8)));
@@ -35,7 +30,6 @@ async function quote(p, coin) {
   return { units: units.toString(), amount: lib.fmt(units, coin.decimals), uri };
 }
 
-/** A transaction can only pay one payout. */
 const taken = (tx, pid) => Boolean(db.prepare('SELECT 1 FROM payouts WHERE tx = ? AND id != ?').get(tx, pid));
 const sameAddr = (a, b) => Boolean(a) && (a === b || a.toLowerCase() === b.toLowerCase());
 
@@ -62,7 +56,7 @@ async function checkEvm(p, coin, want, since) {
   return { state: Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming', tx: hit.hash };
 }
 
-const solGot = new Map(); // `${signature}:${address}` -> lamports that address received
+const solGot = new Map();
 async function checkSol(p, want, since) {
   const sigs = await lib.solRpc('getSignaturesForAddress', [p.address, { limit: 25, commitment: 'confirmed' }]);
   for (const s of sigs) {
@@ -83,10 +77,9 @@ async function checkSol(p, want, since) {
   return { state: 'waiting' };
 }
 
-/** { state: 'waiting' | 'confirming' | 'paid', tx? } for an approved payout. Throws if the chain API can't read the address. */
 async function check(p, coin) {
   const want = BigInt(p.coin_units);
-  const since = Math.floor(p.approved_at / 1000) - 120;
+  const since = Math.floor(p.approved_at / 1000) - CLOCK_SLACK_SECONDS;
   if (coin.kind === 'utxo') return checkUtxo(p, coin, want, since);
   if (coin.kind === 'sol') return checkSol(p, want, since);
   return checkEvm(p, coin, want, since);

@@ -1,5 +1,3 @@
-// Microsoft checker accounts: TOTP, the encrypted store, the bot reading account tokens, alerts.
-// Run: npm test
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -21,7 +19,7 @@ const acct = (o) => ({ name: 'checker1', email: 'someone@example.com', password:
 const reset = () => { fs.rmSync(store.FILE, { force: true }); ms._test.reset(); };
 
 test('TOTP matches the RFC 6238 test values', () => {
-  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'; // "12345678901234567890"
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
   assert.equal(totp.code(secret, 59000, { digits: 8 }), '94287082');
   assert.equal(totp.code(secret, 1111111109000), '081804');
   assert.equal(totp.code('gezd gnbv gy3t qojq gezd gnbv gy3t qojq', 1234567890000, { digits: 8 }), '89005924');
@@ -91,7 +89,6 @@ test('one alert per broken account, one when no token is fresh', () => {
   assert.equal(alerts.length, 2);
   assert.ok(alerts[0].includes('checker1') && alerts[0].includes('puzzle'));
   assert.ok(alerts[1].includes('no checker account has a token'));
-  // Fixed: fresh token again, no new alerts, and a later break alerts again.
   store.update((l) => { Object.assign(l[0], { state: 'ok', note: '', token: 'WLID1.0=c', tokenAt: Date.now() }); });
   ms.accountAlerts();
   assert.equal(alerts.length, 2);
@@ -137,13 +134,13 @@ test('tokens check side by side: N tokens run N codes at once, and one token is 
   });
   let inFlight = 0;
   let most = 0;
-  const uses = {}; // token -> times it was used
+  const uses = {};
   ms._test.setFetch(async (url, opts) => {
     const tok = opts.headers.authorization;
     (uses[tok] ||= []).push(Date.now());
     inFlight++;
     most = Math.max(most, inFlight);
-    await new Promise((r) => setTimeout(r, 50)); // Microsoft's answer time
+    await new Promise((r) => setTimeout(r, 50));
     inFlight--;
     return new Response('', { status: 404 });
   });
@@ -157,7 +154,6 @@ test('tokens check side by side: N tokens run N codes at once, and one token is 
   for (const times of Object.values(uses)) {
     for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= ms.spacingMs - 15, `a token was used again after ${times[i] - times[i - 1]}ms`);
   }
-  // 12 codes over 4 tokens is 3 rounds: about 2 spacings, not 11 as it was one at a time.
   assert.ok(took < 2 * ms.spacingMs + 1000, `took ${took}ms`);
 });
 

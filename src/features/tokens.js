@@ -138,7 +138,6 @@ function wireAlerts(client, log) {
 function startHealthChecks() {
   const hours = config.codeCheck?.microsoft?.healthCheckHours ?? 3;
   if (!codecheck.useMicrosoft()) return;
-  // Checker accounts: alert once when one breaks, or when none has a fresh token.
   const alerts = () => { try { ms.accountAlerts(); } catch (e) { console.warn(`Code checker: ${e.message}`); } };
   setTimeout(alerts, 30000);
   setInterval(alerts, 5 * 60000);

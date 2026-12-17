@@ -1,13 +1,3 @@
-// Admin tool for the Microsoft checker accounts. Run it on the server through scripts/ms-accounts.sh,
-// never in Discord. Passwords and 2FA secrets are typed here (shown on screen so you can check them),
-// saved encrypted in data/ms-accounts.enc, and never printed again.
-//
-//   list               names, state and token age
-//   add                asks for a name, email, password and 2FA secret
-//   update <name>      change the email, password or 2FA secret (Enter keeps the old one)
-//   remove <name>      deletes the account and its Chrome profile
-//   open <name>        opens Chrome with that account's profile so you can finish an extra check by hand
-//   (renew is handled by ms-accounts.sh, it needs a virtual screen)
 const path = require('node:path');
 const fs = require('node:fs');
 const readline = require('node:readline');

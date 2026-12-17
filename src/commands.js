@@ -2,7 +2,7 @@
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } = require('discord.js');
 const STAT_PERIODS = Object.entries(require('./features/stats').PERIODS).map(([value, p]) => ({ name: p.label, value }));
 const config = require('../config.json');
-const { Card, note, usd, usdExact, t, asEdit } = require('./ui');
+const { Card, note, usd, usdExact, t, asEdit, capLines } = require('./ui');
 const content = require('./content');
 const { products, orders, codes, setting, db } = require('./db');
 const guild = require('./guild');
@@ -80,7 +80,6 @@ const defs = [
     .addSubcommand((s) => s.setName('payout').setDescription('Cash out your balance')
       .addStringOption((o) => o.setName('coin').setDescription('Coin').setRequired(true).addChoices(...coinChoices))
       .addStringOption((o) => o.setName('address').setDescription('Your wallet address').setRequired(true))),
-  // Staff only, and hidden from everyone else. House stock used to be an option on /supply add, where anyone could see it.
   new SlashCommandBuilder().setName('product').setDescription('Manage capes for sale').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('add').setDescription('Add a cape type')
       .addStringOption((o) => o.setName('name').setDescription('Name, eg Migrator cape').setRequired(true).setMaxLength(80))
@@ -182,7 +181,6 @@ async function run(interaction) {
   const sub = interaction.options.getSubcommand(false);
   if (SLOW.has(`${name} ${sub}`)) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    // From here on, the handlers' reply() fills in that first answer.
     interaction.reply = (p) => interaction.editReply(asEdit(p));
   }
 
@@ -247,7 +245,6 @@ async function run(interaction) {
   }
 
   if (name === 'supply') return suppliers.command(interaction);
-  if (name === 'house') return suppliers.houseCommand(interaction);
   if (name === 'funds') return funds.command(interaction);
   if (name === 'stats') return require('./features/stats').command(interaction);
   if (name === 'vet') return vet.command(interaction);
@@ -330,12 +327,7 @@ async function run(interaction) {
         FROM codes c JOIN products p ON p.id = c.product_id WHERE c.status = 'available'
         GROUP BY p.id, c.supplier_id ORDER BY p.name, lo`).all();
       const lines = rows.map((r) => `**${products.get(r.pid)?.label || r.name}** · ${r.supplier_id === 'house' ? 'House' : `<@${r.supplier_id}>`} · ${r.n} codes · ${usd(r.lo)}${r.hi !== r.lo ? `-${usd(r.hi)}` : ''}`);
-      // One message holds about 4000 characters.
-      const shown = [];
-      let len = 0;
-      for (const l of lines) { if (len + l.length > 3800) break; shown.push(l); len += l.length + 1; }
-      if (shown.length < lines.length) shown.push(`-# …and ${lines.length - shown.length} more`);
-      const body = rows.length ? shown.join('\n') : 'No stock.';
+      const body = rows.length ? capLines(lines) : 'No stock.';
       return interaction.reply(note(body));
     }
   }
