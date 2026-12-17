@@ -36,7 +36,7 @@ function diff(before, now, labelOf) {
     if (!(id in before)) continue; // a cape added since last time: nothing to compare yet
     const old = before[id];
     if (old === price) continue;
-    const vars = { cape: labelOf(Number(id)), old: old == null ? '' : usdExact(withFee(old)), price: price == null ? '' : usdExact(withFee(price)), listed: price == null ? '' : usd(price) };
+    const vars = { cape: labelOf(Number(id)), old: old == null ? '' : usdExact(withFee(old)), price: price == null ? '' : usdExact(withFee(price)), listed: price == null ? '' : usdExact(price) };
     if (old == null) lines.push(t('prices.restock', vars));
     else if (price == null) lines.push(t('prices.soldout', vars));
     else lines.push(t(price < old ? 'prices.down' : 'prices.up', { ...vars, pct: Math.round((Math.abs(withFee(price) - withFee(old)) / withFee(old)) * 100) }));

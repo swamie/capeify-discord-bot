@@ -221,7 +221,9 @@ function saveSample(code, data) {
 }
 
 async function checkNow(code) {
-  for (let attempt = 0; attempt < 6; attempt++) {
+  let sent = 0; // requests actually sent for this code
+  let down = 0; // ones Microsoft didn't answer at all
+  for (let loop = 0; loop < 30 && sent < 6; loop++) {
     const tokens = loadTokens();
     if (!tokens.length) { noneLeftCheck(); return { state: 'unknown', reason: 'no Microsoft tokens loaded' }; }
     const now = Date.now();
@@ -238,22 +240,28 @@ async function checkNow(code) {
     const at = Math.max(now, tok.nextUse);
     tok.nextUse = at + SPACING;
     if (at > now) await sleep(at - now);
+    // The token may have been rate limited or refused while this request waited its turn: pick another, don't send.
+    if (Date.now() < tok.restUntil) continue;
     let res;
+    sent++;
     try {
       res = await fetchImpl(url(code), {
         headers: { authorization: tok.value }, signal: AbortSignal.timeout(20000),
       });
     } catch {
+      // No answer (timeout, network). Twice in a row for one code means Microsoft is down: stop, don't wait minutes.
+      if (++down >= 2) return { state: 'unknown', reason: 'Microsoft is not answering' };
       continue;
     }
     if (res.status === 429) {
-      tok.hits++;
+      // Only the first 429 counts towards a longer rest: requests already on their way get the same answer.
+      if (Date.now() >= tok.restUntil) tok.hits++;
       const ra = Number(res.headers.get('retry-after'));
-      tok.restUntil = Date.now() + Math.max(Number.isFinite(ra) ? ra * 1000 : 0, 30000 * tok.hits);
+      tok.restUntil = Math.max(tok.restUntil, Date.now() + Math.max(Number.isFinite(ra) ? ra * 1000 : 0, 30000 * tok.hits));
       continue;
     }
     if (res.status === 401 || res.status === 403) {
-      markDead(tok, res.status);
+      if (tok.health !== 'expired') markDead(tok, res.status);
       continue;
     }
     tok.health = 'working';
@@ -278,6 +286,7 @@ async function checkNow(code) {
 const PROBE = 'XXXXX-XXXXX-XXXXX-XXXXX-XXXXX';
 
 async function testOne(tok) {
+  if (Date.now() < tok.restUntil && tok.health !== 'expired') return { health: 'rate limited' };
   const now = Date.now();
   const at = Math.max(now, tok.nextUse || 0);
   tok.nextUse = at + SPACING;

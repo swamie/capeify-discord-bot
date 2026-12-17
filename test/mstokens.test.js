@@ -160,3 +160,30 @@ test('tokens check side by side: N tokens run N codes at once, and one token is 
   // 12 codes over 4 tokens is 3 rounds: about 2 spacings, not 11 as it was one at a time.
   assert.ok(took < 2 * ms.spacingMs + 1000, `took ${took}ms`);
 });
+
+test('a 429 rests the token once, queued requests skip it, and Microsoft not answering stops a code quickly', async () => {
+  reset();
+  store.update((l) => {
+    l.push(acct({ name: 'a1', email: 'a1@example.com', token: 'WLID1.0=tokA', tokenAt: Date.now() }));
+    l.push(acct({ name: 'a2', email: 'a2@example.com', token: 'WLID1.0=tokB', tokenAt: Date.now() }));
+  });
+  const sentTo = { 'WLID1.0=tokA': 0, 'WLID1.0=tokB': 0 };
+  ms._test.setFetch(async (url, opts) => {
+    const tok = opts.headers.authorization;
+    sentTo[tok]++;
+    if (tok === 'WLID1.0=tokA') return new Response('', { status: 429 });
+    return new Response('', { status: 404 });
+  });
+  const results = await Promise.all(Array.from({ length: 6 }, (_, i) => ms.check(`TTTTT-TTTTT-TTTTT-TTTTT-TT${String(i).padStart(3, '0')}`)));
+  assert.ok(results.every((r) => r.state === 'bad'), 'every code was answered by the other token');
+  assert.equal(sentTo['WLID1.0=tokA'], 1, 'the rate-limited token got exactly one request, queued ones went elsewhere');
+
+  reset();
+  store.update((l) => l.push(acct({ name: 'a3', email: 'a3@example.com', token: 'WLID1.0=tokC', tokenAt: Date.now() })));
+  let tries = 0;
+  ms._test.setFetch(async () => { tries++; throw new Error('timeout'); });
+  const r = await ms.check('UUUUU-UUUUU-UUUUU-UUUUU-UUUUU');
+  assert.equal(r.state, 'unknown');
+  assert.match(r.reason, /not answering/);
+  assert.equal(tries, 2, 'gave up after two silent tries, not six');
+});

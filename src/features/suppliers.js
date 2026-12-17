@@ -57,6 +57,7 @@ function addModal(house, prefill = null) {
 const pendingListings = new Map(); // supplier id -> { pid, cents, pasted, at } waiting for "List them"
 const PENDING_MS = 15 * 60000;
 const listingBusy = new Set(); // suppliers whose codes are being checked right now
+let listingSeq = 0;
 
 /** "45 seconds", "3 minutes". */
 const humanTime = (sec) => (sec < 60 ? `${Math.max(5, Math.ceil(sec / 5) * 5)} seconds` : `${Math.ceil(sec / 60)} minute${Math.ceil(sec / 60) === 1 ? '' : 's'}`);
@@ -80,12 +81,13 @@ function priceBreakdown(uid, pid, cents) {
 
 function listingCheck(uid, l, { count, review, extra = '' }) {
   const p = products.get(l.pid);
+  const k = `${uid}:${l.nonce}`; // this card's own id: an older card's buttons can't act on a newer listing
   return new Card().text(t('supply.check_title', { count, cape: p?.label || 'cape' })).text(priceBreakdown(uid, l.pid, l.cents))
     .text(review ? t('supply.check_review') : '').text(extra).text(t('supply.check_footer'))
     .row(
-      button(`sup:list:go:${uid}`, t('supply.check_go'), ButtonStyle.Success),
-      button(`sup:list:edit:${uid}`, t('supply.check_edit'), ButtonStyle.Secondary),
-      button(`sup:list:cancel:${uid}`, t('supply.check_cancel'), ButtonStyle.Secondary),
+      button(`sup:list:go:${k}`, t('supply.check_go'), ButtonStyle.Success),
+      button(`sup:list:edit:${k}`, t('supply.check_edit'), ButtonStyle.Secondary),
+      button(`sup:list:cancel:${k}`, t('supply.check_cancel'), ButtonStyle.Secondary),
     );
 }
 
@@ -756,14 +758,29 @@ async function listCodes(interaction, uid, l) {
     const row = codes.find(c);
     if (row && row.status === 'removed' && row.supplier_id === uid) codes.forget(row.id);
   }
-  // Check each code before it goes anywhere: used codes and codes for a different cape are refused.
   let lastEdit = Date.now();
   const progress = async (done, total) => {
+    if (done < 0) { // some codes are being tried again after a rate limit
+      lastEdit = Date.now();
+      return interaction.editReply(asEdit(note(t('supply.checking_retry', { count: -done })))).catch(() => {});
+    }
     if (!done || Date.now() - lastEdit < 8000) return; // at most every 8 seconds
     lastEdit = Date.now();
     await interaction.editReply(asEdit(note(t('supply.checking_progress', { done, count: total, time: humanTime(codecheck.estimateSeconds(total - done)) })))).catch(() => {});
   };
-  const chk = await codecheck.checkListing(pid, pre.raw, progress);
+  // Check each code before it goes anywhere: used codes and codes for a different cape are refused.
+  let chk;
+  try {
+    chk = await codecheck.checkListing(pid, pre.raw, progress);
+  } catch (e) {
+    if (g.reviewId) trust.dropReview(g.reviewId); // the review opened above never got any codes
+    throw e;
+  }
+  // Staff may have removed or banned them during the check: then nothing goes up.
+  if (!isApproved(uid)) {
+    if (g.reviewId) trust.dropReview(g.reviewId);
+    return say(t('supplier.not_supplier'));
+  }
   console.log(`Listing: ${uid} checked ${pre.raw.length}: ${chk.good.length} good, ${chk.bad.length} failed, ${chk.unknown.length} unchecked`);
   const list = chk.good;
   const p = products.get(pid);
@@ -772,6 +789,7 @@ async function listCodes(interaction, uid, l) {
     await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
   }
   const { added, skipped } = list.length ? codes.add(pid, uid, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
+  l.added = added; // so a crash after this point says what already went up
   await vet.afterAdd(interaction.client, g, added);
   // Codes the checker couldn't check are never put on sale. They wait in their own staff review.
   const held = chk.unknown.length ? await vet.holdUnchecked(interaction.client, uid, pid, cents, chk.unknown, chk.unknownWhy) : 0;
@@ -827,32 +845,45 @@ async function handle(interaction) {
     const pre = precheckListing(uid, l, { dry: true });
     if (pre.error) return interaction.reply(note(pre.error));
     // Nothing is listed yet: show the itemised price first, the supplier confirms with "List them".
+    l.nonce = String(++listingSeq);
     pendingListings.set(uid, { ...l, at: Date.now() });
-    return interaction.reply(listingCheck(uid, l, { count: pre.raw.length, review: pre.gate.status === 'review', extra: pre.already.length ? alreadyText(pre.already) : '' }).payload({ ephemeral: true }));
+    const card = listingCheck(uid, l, { count: pre.raw.length, review: pre.gate.status === 'review', extra: pre.already.length ? alreadyText(pre.already) : '' });
+    // Sent from Change on an older check card: replace that card instead of leaving a second one around.
+    // (Only that case: the desk's own Add codes button opens this form from the desk panel, which must stay.)
+    const fromCheck = interaction.isFromMessage?.() && JSON.stringify(interaction.message?.components ?? []).includes('sup:list:');
+    if (fromCheck) return interaction.update(asEdit(card.payload()));
+    return interaction.reply(card.payload({ ephemeral: true }));
   }
   if (id.startsWith('sup:list:')) {
-    const [, , action, owner] = id.split(':');
+    const [, , action, owner, nonce] = id.split(':');
     if (owner !== uid) return interaction.reply(note(t('desk.not_yours')));
     if (listingBusy.has(uid)) return interaction.reply(note(t('supply.check_busy')));
     const l = pendingListings.get(uid);
+    if (l && nonce && l.nonce !== nonce) return interaction.update(asEdit(note(t('supply.check_old')))); // a newer check card replaced this one
     if (!l || Date.now() - l.at > PENDING_MS) {
       pendingListings.delete(uid);
       return interaction.update(asEdit(note(t('supply.check_expired'))));
     }
     if (action === 'edit') return interaction.showModal(addModal(false, l));
+    if (action === 'cancel') { pendingListings.delete(uid); return interaction.update(asEdit(note(t('supply.check_cancelled')))); }
+    // Removed, banned or rules not agreed since the card was shown: nothing goes on sale.
+    if (!isApproved(uid)) { pendingListings.delete(uid); return interaction.update(asEdit(note(t('supplier.not_supplier')))); }
+    if (!agreedAt(uid)) { pendingListings.delete(uid); return interaction.update(asEdit(note(t('apply.agree_first')))); }
+    const pre = precheckListing(uid, l, { dry: true });
     pendingListings.delete(uid);
-    if (action === 'cancel') return interaction.update(asEdit(note(t('supply.check_cancelled'))));
+    if (pre.error) return interaction.update(asEdit(note(pre.error)));
     // Say straight away that the codes are being checked and roughly how long it takes; the message updates when done.
     listingBusy.add(uid);
     const started = Date.now();
-    console.log(`Listing: ${uid} started checking ${l.pasted.length} code(s) for product ${l.pid}`);
+    const count = pre.raw.length;
+    console.log(`Listing: ${uid} started checking ${count} code(s) for product ${l.pid}`);
     try {
-      await interaction.update(asEdit(note(t('supply.checking', { count: l.pasted.length, time: humanTime(codecheck.estimateSeconds(l.pasted.length)) }))));
+      await interaction.update(asEdit(note(t('supply.checking', { count, time: humanTime(codecheck.estimateSeconds(count)) }))));
       return await listCodes(interaction, uid, l);
     } catch (e) {
-      // Never leave the supplier staring at "checking": say it failed, and log why (no codes in the log).
+      // Never leave the supplier staring at "checking": say it failed (and whether anything went up), and log why.
       console.error(`Listing: ${uid} failed after ${Math.round((Date.now() - started) / 1000)}s:`, e);
-      const txt = t('supply.check_crashed');
+      const txt = l.added ? t('supply.check_crashed_after', { count: l.added }) : t('supply.check_crashed');
       await interaction.editReply(asEdit(note(txt))).catch(() => notifySupplier(interaction.client, uid, txt));
     } finally {
       listingBusy.delete(uid);
@@ -937,6 +968,7 @@ async function removeSupplier(client, g, uid, byId) {
   if (!s || !['pending', 'approved'].includes(s.status)) return null;
   const was = s.status;
   suppliers.setStatus(uid, 'removed');
+  trust.setTrusted(uid, false); // a removed supplier who comes back starts as new
   const pulled = trust.pullCodes(uid);
   setting.set(agreedKey(uid), null);
   setting.set(`supterms.${uid}`, null);

@@ -562,6 +562,15 @@ Something went wrong while checking your codes, so nothing was listed. Press **A
 ## supply.recheck_done
 Your **{product}** codes that couldn't be checked earlier have been checked again: **{live}** on sale, **{waiting}** waiting for staff approval, **{failed}** failed, **{unknown}** still to check (the bot keeps trying).
 
+## supply.check_crashed_after
+Something went wrong partway through. **{count}** of your codes were already listed; check **Market** or your desk, then add any missing ones again.
+
+## supply.check_old
+That's an older check. Use the newest one, or press **Add codes** again.
+
+## supply.checking_retry
+Microsoft asked us to slow down, so **{count}** code(s) are being checked again in a moment. Hold on, this message updates by itself.
+
 ## supply.check_busy
 Still checking your codes, hold on. The message above updates by itself when it's done.
 

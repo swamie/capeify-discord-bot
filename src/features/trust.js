@@ -85,7 +85,11 @@ async function recheckHeld(client) {
   rechecking = true;
   try {
     for (const r of trust.dueRechecks()) {
-      try { await recheckOne(client, r); } catch (e) { console.error(`recheck listing #${r.id}:`, e.message); trust.setRecheck(r.id, { recheck_at: Date.now() + 10 * 60000 }); }
+      try { await recheckOne(client, r); } catch (e) {
+        console.error(`recheck listing #${r.id}:`, e.message);
+        const tries = (r.recheck_tries || 0) + 1;
+        trust.setRecheck(r.id, Date.now() - r.created_at > RECHECK_GIVE_UP_MS ? { unchecked: 0, recheck_tries: tries } : { recheck_tries: tries, recheck_at: Date.now() + RECHECK_MIN[Math.min(tries, RECHECK_MIN.length - 1)] * 60000 });
+      }
     }
   } finally {
     rechecking = false;
@@ -105,7 +109,11 @@ async function recheckOne(client, r) {
   const rows = db.prepare(`SELECT * FROM codes WHERE review_id = ? AND status = 'review'`).all(r.id);
   const product = products.get(r.product_id);
   // Staff handled it meanwhile, the cape is gone, or the supplier isn't a supplier any more: nothing to re-check.
-  if (!rows.length || !product || suppliers.get(r.supplier_id)?.status !== 'approved') return trust.setRecheck(r.id, { unchecked: 0 });
+  if (!rows.length || !product || suppliers.get(r.supplier_id)?.status !== 'approved') {
+    trust.setRecheck(r.id, { unchecked: 0 });
+    if (rows.length) await editCard(client, r.card, reviewCard(trust.review(r.id), rows.length, '**Not re-checked:** the supplier or cape is gone, so the bot stopped. Approve or reject by hand.'));
+    return;
+  }
   const list = rows.map((row) => codes.reveal(row));
   const chk = await codecheck.checkListing(r.product_id, list);
   if (trust.review(r.id)?.status !== 'open') return; // staff approved or rejected while it was checking
@@ -120,9 +128,10 @@ async function recheckOne(client, r) {
   for (const b of bad) db.prepare(`UPDATE codes SET status = 'removed' WHERE id = ? AND status = 'review'`).run(b.row.id);
   const left = db.prepare(`SELECT COUNT(*) n FROM codes WHERE review_id = ? AND status = 'review'`).get(r.id).n;
   trust.setReviewCount(r.id, left);
+  let gaveUp = false;
   if (unknown) {
     const tries = (r.recheck_tries || 0) + 1;
-    const gaveUp = Date.now() - r.created_at > RECHECK_GIVE_UP_MS;
+    gaveUp = Date.now() - r.created_at > RECHECK_GIVE_UP_MS;
     trust.setRecheck(r.id, gaveUp ? { unchecked: 0, recheck_tries: tries } : { recheck_tries: tries, recheck_at: Date.now() + RECHECK_MIN[Math.min(tries, RECHECK_MIN.length - 1)] * 60000 });
     if (gaveUp) await guild.log(client, new Card().text(`⚠️ Listing review #${r.id}: ${unknown} code(s) still couldn't be checked after a day, so the bot stopped trying. Check the checker (\`/tokens status\`), then approve or reject the listing.`).payload(), 'actions');
   } else {
@@ -132,10 +141,13 @@ async function recheckOne(client, r) {
   }
   if (!good.length && !bad.length) return; // still nothing checked: try again later, no news
   const p = product;
-  const summary = `Re-checked: **${onSale}** on sale${good.length - onSale ? `, **${good.length - onSale}** passed and wait for approval` : ''}${bad.length ? `, **${bad.length}** failed (${bad.slice(0, 5).map((b) => b.why).join('; ')}${bad.length > 5 ? '; …' : ''})` : ''}${unknown ? `, **${unknown}** still couldn't be checked (trying again later)` : ''}.`;
+  const summary = `Re-checked: **${onSale}** on sale${good.length - onSale ? `, **${good.length - onSale}** passed and wait for approval` : ''}${bad.length ? `, **${bad.length}** failed (${bad.slice(0, 5).map((b) => b.why).join('; ')}${bad.length > 5 ? '; …' : ''})` : ''}${unknown ? `, **${unknown}** still couldn't be checked (${gaveUp ? 'the bot stopped trying, approve or reject by hand' : 'trying again later'})` : ''}.`;
   const review = trust.review(r.id);
   const card = left ? reviewCard(review, left, summary) : new Card().text(`### 📝 Listing review #${r.id}`).text(`<@${r.supplier_id}> · **${p.label}** at **${usd(r.price_cents)}**\n${summary}\n-# Done by the bot, nothing to approve.`).payload();
-  if (!(await editCard(client, r.card, card))) await guild.log(client, card, 'actions');
+  if (!(await editCard(client, r.card, card))) {
+    const msg = await guild.log(client, card, 'actions');
+    if (msg) trust.setRecheck(r.id, { card: `${msg.channelId}:${msg.id}` }); // update this one next time, not post again
+  }
   if (bad.some((b) => b.wrongItem)) await guild.log(client, new Card().text(`🎭 <@${r.supplier_id}> listed ${bad.filter((b) => b.wrongItem).length} code(s) as **${p.label}** that unlock a different cape (found on re-check). Consider \`/vet strike\`.`).payload(), 'suppliers');
   await notifySupplier(client, r.supplier_id, t('supply.recheck_done', { product: p.label, live: onSale, waiting: good.length - onSale, failed: bad.length, unknown }));
   const sup = require('./suppliers');

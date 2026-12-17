@@ -168,12 +168,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // times in the same run before giving up on them. Set codeCheck.retryWaitsSeconds to change the waits.
 let RETRY_WAITS = (CC.retryWaitsSeconds || [5, 20]).map((s) => s * 1000);
 
-/** Checks items, then checks the ones that came back 'unknown' again after a short wait (twice by default). */
-async function checkWithRetries(items, run) {
+// Worth trying again soon: a rate limit or Microsoft not answering. Not worth it: no tokens at all, or a code the bot
+// can't match to a cape (that needs staff to run /tokens learn; the background re-check of held listings covers it).
+const passing = (r) => r.state === 'unknown' && !/no (working )?Microsoft tokens|couldn't tell which cape/i.test(r.reason || '');
+
+/** Checks items, then checks the ones that came back 'unknown' for a passing reason again after a short wait. */
+async function checkWithRetries(items, run, onRetry = null) {
   const results = await pool(items, lanes(), run);
   for (const wait of RETRY_WAITS) {
-    const again = results.map((r, i) => (r.state === 'unknown' ? i : -1)).filter((i) => i >= 0);
+    const again = results.map((r, i) => (passing(r) ? i : -1)).filter((i) => i >= 0);
     if (!again.length) break;
+    if (onRetry) await Promise.resolve(onRetry(again.length)).catch(() => {});
     await sleep(wait);
     const redo = await pool(again, lanes(), (i) => run(items[i], i));
     again.forEach((i, k) => { results[i] = redo[k]; });
@@ -188,7 +193,13 @@ async function pool(items, n, fn) {
   const worker = async () => {
     while (next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i], i);
+      // One code going wrong mustn't stop the others (or leave them running after the caller gave up).
+      try {
+        out[i] = await fn(items[i], i);
+      } catch (e) {
+        console.error('code check:', e.message);
+        out[i] = { state: 'unknown', reason: 'the check failed' };
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker));
@@ -233,7 +244,7 @@ async function checkListing(productId, list, onProgress = null) {
     const r = await checkOne(code, product);
     if (!counted.has(i)) { counted.add(i); if (onProgress) await Promise.resolve(onProgress(counted.size, list.length)).catch(() => {}); }
     return r;
-  });
+  }, onProgress ? (n) => onProgress(-n, list.length) : null); // negative done: "trying n again"
   for (const [i, code] of list.entries()) {
     const r = results[i];
     if (r.state === 'bad') out.bad.push({ code, why: r.why, wrongItem: r.wrongItem });

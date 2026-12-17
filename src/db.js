@@ -204,11 +204,15 @@ const codes = {
   reprice: (supplierId, productId, priceCents) => tx(() => {
     // Codes in a buyer's open order keep the price that buyer saw; the new one applies if they come back on the shelf.
     db.prepare(`UPDATE codes SET pending_price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'reserved'`).run(priceCents, supplierId, productId);
+    // Codes waiting in a staff review (or a re-check) follow the new price too.
+    db.prepare(`UPDATE codes SET price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'review'`).run(priceCents, supplierId, productId);
+    db.prepare(`UPDATE reviews SET price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'open'`).run(priceCents, supplierId, productId);
     return db.prepare(`UPDATE codes SET price_cents = ?, pending_price_cents = NULL WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(priceCents, supplierId, productId).changes;
   }),
   pull: (supplierId, productId) => tx(() => {
     db.prepare(`UPDATE codes SET pull_on_release = 1 WHERE supplier_id = ? AND product_id = ? AND status = 'reserved'`).run(supplierId, productId);
-    return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND product_id = ? AND status = 'available'`).run(supplierId, productId).changes;
+    // Pulling a cape also pulls codes still waiting in a review or re-check, so they don't go up later.
+    return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND product_id = ? AND status IN ('available', 'review')`).run(supplierId, productId).changes;
   }),
   /** How many of a supplier's codes for a cape are sitting in a buyer's open order (they can't be pulled right now). */
   reservedFor: (supplierId, productId) =>

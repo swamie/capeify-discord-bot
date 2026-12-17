@@ -93,11 +93,32 @@ test('a supplier can undercut their own price, even when they are already the ch
   const add = press('sup:addmodal:me', A, { fields: { getTextInputValue: (k) => (k === 'price' ? '20' : 'AAAAA-00009-11111-22222-33333'), getStringSelectValues: () => [String(pid)] } });
   await sup.handle(add.i);
   assert.match(text(add.out.replies[0]), /Check your listing/);
-  await sup.handle(press(`sup:list:cancel:${A}`, A).i);
+  await sup.handle(press(JSON.parse(text(add.out.replies[0])).flatMap((c) => c.components).flatMap((c) => c.components || []).find((b) => /sup:list:cancel/.test(b.custom_id)).custom_id, A).i);
   // the only seller can lower too
   db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ?`).run(B);
   assert.match(await setPrice(A, 10), /Updated/);
   assert.match(await setPrice(A, 32), /Updated/);
+});
+
+test('an older check card cannot list the newer listing, and a removed supplier cannot list from an open card', async () => {
+  const mk = (price) => ({ getTextInputValue: (k) => (k === 'price' ? price : 'AAAAA-N0001-11111-22222-33333'), getStringSelectValues: () => [String(pid)] });
+  const first = press('sup:addmodal:me', A, { fields: mk('5') });
+  await sup.handle(first.i);
+  const oldGo = JSON.parse(text(first.out.replies[0])).flatMap((c) => c.components).flatMap((c) => c.components || []).find((b) => /sup:list:go/.test(b.custom_id)).custom_id;
+  const second = press('sup:addmodal:me', A, { fields: mk('3') });
+  await sup.handle(second.i);
+  const old = press(oldGo, A);
+  await sup.handle(old.i);
+  assert.match(text(old.out.updates[0]), /older check/);
+  assert.equal(codes.find('AAAAA-N0001-11111-22222-33333'), undefined);
+  // the newest card works, unless the supplier was removed meanwhile
+  const newGo = JSON.parse(text(second.out.replies[0])).flatMap((c) => c.components).flatMap((c) => c.components || []).find((b) => /sup:list:go/.test(b.custom_id)).custom_id;
+  suppliers.setStatus(A, 'removed');
+  const go = press(newGo, A);
+  await sup.handle(go.i);
+  assert.match(text(go.out.updates[0]), /supplier|Apply/i);
+  assert.equal(codes.find('AAAAA-N0001-11111-22222-33333'), undefined, 'nothing listed');
+  suppliers.setStatus(A, 'approved');
 });
 
 test('listing check: Change opens the form filled in, Cancel lists nothing, someone else can\'t press it', async () => {
@@ -107,16 +128,18 @@ test('listing check: Change opens the form filled in, Cancel lists nothing, some
   const check = text(add.out.replies[0]);
   assert.match(check, /Supplier cape price: \*\*\$45\.00\*\*.*Capeify fee.*\*\*\$3\.38\*\*.*Final price on market: \*\*\$48\.38\*\*.*You get per sale: \*\*\$40\.50\*\*/s);
   assert.match(check, /Nobody else is selling this cape right now/); // B's codes were pulled in the test above
-  const other = press(`sup:list:go:${A}`, B);
+  const ids = JSON.parse(check).flatMap((c) => c.components).flatMap((c) => c.components || []).map((b) => b.custom_id).filter(Boolean);
+  const idOf = (a) => ids.find((x) => x.startsWith(`sup:list:${a}:`));
+  const other = press(idOf('go'), B);
   await sup.handle(other.i);
   assert.match(text(other.out.replies[0]), /isn't for you|not yours/i);
   let modal;
-  const edit = press(`sup:list:edit:${A}`, A);
+  const edit = press(idOf('edit'), A);
   edit.i.showModal = async (m) => { modal = m.toJSON(); };
   await sup.handle(edit.i);
   assert.match(JSON.stringify(modal), /"value":"45\.00"/);
   assert.match(JSON.stringify(modal), /AAAAA-L0001/);
-  const cancel = press(`sup:list:cancel:${A}`, A);
+  const cancel = press(idOf('cancel'), A);
   await sup.handle(cancel.i);
   assert.match(text(cancel.out.updates[0]), /Nothing was listed/);
   assert.equal(codes.find('AAAAA-L0001-11111-22222-33333'), undefined);
