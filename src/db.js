@@ -440,8 +440,13 @@ const suppliers = {
   recentSales: (id, n = 10) => db.prepare(`SELECT l.order_id, l.amount_cents, l.state, l.release_at, c.product_id, c.price_cents, c.sold_at
     FROM ledger l JOIN codes c ON c.id = l.code_id WHERE l.supplier_id = ? ORDER BY l.id DESC LIMIT ?`).all(id, n),
   /** { available, review } counts of a supplier's unsold codes. */
-  liveCounts: (id) => db.prepare(`SELECT COALESCE(SUM(status = 'available'),0) available, COALESCE(SUM(status = 'review'),0) review
-    FROM codes WHERE supplier_id = ? AND status IN ('available', 'review')`).get(id),
+  liveCounts: (id) => db.prepare(`SELECT COALESCE(SUM(status = 'available'),0) available, COALESCE(SUM(status = 'review'),0) review,
+      COALESCE(SUM(status = 'reserved'),0) reserved
+    FROM codes WHERE supplier_id = ? AND status IN ('available', 'review', 'reserved')`).get(id),
+  /** A fingerprint of everything a supplier's desk shows that changes without them doing anything (orders, sales). */
+  deskSignatures: () => db.prepare(`SELECT s.user_id, s.balance_cents || ':' || COALESCE(SUM(c.status = 'available'),0) || ':' || COALESCE(SUM(c.status = 'review'),0)
+      || ':' || COALESCE(SUM(c.status = 'reserved'),0) || ':' || COALESCE(SUM(c.status = 'sold'),0) || ':' || COALESCE(MIN(CASE WHEN c.status = 'available' THEN c.price_cents END),0) sig
+    FROM suppliers s LEFT JOIN codes c ON c.supplier_id = s.user_id WHERE s.status = 'approved' GROUP BY s.user_id`).all(),
   /** Other suppliers whose cheapest listing of a cape is now above `cents` (they just got undercut). */
   undercut: (productId, cents, byId) => db.prepare(`SELECT supplier_id, MIN(price_cents) price FROM codes
     WHERE product_id = ? AND status = 'available' AND supplier_id NOT IN (?, 'house') GROUP BY supplier_id HAVING MIN(price_cents) > ?`).all(productId, byId, cents),

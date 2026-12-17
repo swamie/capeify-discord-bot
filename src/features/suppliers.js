@@ -290,7 +290,7 @@ function panelCard(uid) {
   const c = new Card()
     .text(t('desk.title', { mention: `<@${uid}>` }))
     .text(t('desk.money', { ready: usd(s.balance_cents), held: usd(suppliers.pendingCents(uid)), sold: sold.n, gross: usd(sold.gross), earned: usd(sold.earned), cut: SHOP.houseCutPercent }))
-    .text(t('desk.live', { listed: live.available, review: live.review }))
+    .text(t('desk.live', { listed: live.available, review: live.review }) + (live.reserved ? `\n${t('desk.live_reserved', { count: live.reserved })}` : ''))
     .divider()
     .text(t('desk.listings_title'))
     .text(listings.length ? listings.map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, price: usd(r.price_cents), count: r.count })).join('\n') : t('desk.listings_empty'))
@@ -299,7 +299,7 @@ function panelCard(uid) {
     .text(wallets.length ? wallets.map((w) => `${coinById(w.coin)?.label || w.coin} · \`${w.address}\``).join('\n') : t('desk.wallets_empty'));
   const b = (action, key, style = ButtonStyle.Secondary, disabled = false) => button(`sup:p:${action}:${uid}`, t(key), style).setDisabled(disabled);
   const on = pingsOn(uid);
-  c.row(b('add', 'desk.btn_add', ButtonStyle.Success), b('price', 'desk.btn_price', ButtonStyle.Secondary, !listings.length), b('pull', 'desk.btn_pull', ButtonStyle.Secondary, !listings.length))
+  c.row(b('add', 'desk.btn_add', ButtonStyle.Success), b('price', 'desk.btn_price', ButtonStyle.Secondary, !listings.length), b('pull', 'desk.btn_pull', ButtonStyle.Secondary, !listings.length && !live.reserved))
     .row(b('wallets', 'desk.btn_wallets', ButtonStyle.Primary), b('cashout', 'desk.btn_cashout', ButtonStyle.Secondary, !wallets.length || s.balance_cents < min), b('sales', 'desk.btn_sales'))
     .row(b('market', 'desk.btn_market'), b('guide', 'desk.btn_guide'), b('pings', on ? 'desk.btn_pings_on' : 'desk.btn_pings_off', on ? ButtonStyle.Success : ButtonStyle.Secondary))
     .text(t('desk.footer', { ...vars(), updated: `<t:${Math.floor(Date.now() / 1000)}:R>` }));
@@ -322,6 +322,19 @@ async function refreshPanel(client, uid) {
     if (msg) await msg.edit({ ...asEdit(panelCard(uid).payload()), attachments: [] });
   } catch (e) {
     console.error('supplier panel', e.message);
+  }
+}
+
+/**
+ * Redraws every desk whose numbers changed since it was last drawn: codes taken by or back from a buyer's order,
+ * sold, reviewed, balance released. Runs with every shop refresh (and at startup), so desks never show stale stock.
+ */
+const deskSeen = new Map(); // supplier id -> signature last drawn
+async function refreshChangedPanels(client) {
+  for (const { user_id: uid, sig } of suppliers.deskSignatures()) {
+    if (deskSeen.get(uid) === sig) continue;
+    deskSeen.set(uid, sig);
+    await refreshPanel(client, uid); // the first run after a restart redraws every desk once
   }
 }
 
@@ -600,6 +613,9 @@ async function handleDesk(interaction) {
   if (action === 'add') return interaction.showModal(addModal(false));
   if (action === 'pull') {
     const capes = [...new Set(codes.listingsFor(uid).map((r) => r.product_id))];
+    // Nothing on the shelf, but codes held in a buyer's open order: say why they can't be pulled yet.
+    const held = suppliers.liveCounts(uid).reserved;
+    if (!capes.length && held) return interaction.reply(note(t('supply.pull_only_reserved', { count: held })));
     if (!capes.length) return interaction.reply(note(t('supply.list_empty')));
     if (capes.length === 1) return interaction.showModal(pullModal(uid, capes[0]));
     return interaction.reply(new Card().text(t('desk.pull_pick_cape')).row(capeSelect(uid, `sup:pullcape:${uid}`)).payload({ ephemeral: true }));
@@ -985,4 +1001,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { refreshChangedPanels, supplierPanel, command, houseCommand, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };

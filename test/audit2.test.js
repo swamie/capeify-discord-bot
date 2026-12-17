@@ -303,6 +303,42 @@ test('a buyer whose last order is waiting on staff is told so, not "setting up"'
   assert.ok(open?.held);
 });
 
+test('a desk redraws when a buyer\'s order takes or returns its codes, and Pull explains codes held in an order', async () => {
+  clear();
+  setting.set('suppanel.802', 'desk802:panel802');
+  const edits = [];
+  const deskClient = { ...client, channels: { fetch: async (id) => ({ id, send: async () => ({}), messages: { fetch: async (mid) => ({ id: mid, edit: async (p) => edits.push(text(p)) }) } }) } };
+  codes.add(pid, '802', 700, ['BBBBB-Q0001-11111-22222-33333']);
+  await sup.refreshChangedPanels(deskClient); // first run: draws every desk once
+  const before = edits.length;
+  await sup.refreshChangedPanels(deskClient);
+  assert.equal(edits.length, before, 'nothing changed, nothing redrawn');
+  const o = orders.reserve('buyerQ', pid, 1, 'ltc', 30);
+  await sup.refreshChangedPanels(deskClient);
+  assert.equal(edits.length, before + 1);
+  assert.match(edits.at(-1), /On the shelf\*\* 0 codes.*In a buyer's open order\*\* 1/s);
+  assert.doesNotMatch(edits.at(-1), /"custom_id":"sup:p:pull:802","disabled":true/, 'Pull stays usable to explain');
+  const pull = press('sup:p:pull:802', '802');
+  await sup.handle(pull.i);
+  assert.match(text(pull.out.replies[0]), /in a buyer's open order right now/);
+  orders.release(o.id, 'expired');
+  await sup.refreshChangedPanels(deskClient);
+  assert.match(edits.at(-1), /On the shelf\*\* 1 codes/, 'back on the shelf: the desk says so');
+});
+
+test('the payment connection pool rebuilds itself after a host stops answering three times', async () => {
+  const http = require('node:http');
+  const net = require('../src/net');
+  const server = http.createServer(() => {}); // accepts, never answers
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const before = net._test.resets();
+  for (let i = 0; i < 3; i++) await net.httpFetch(url, { signal: AbortSignal.timeout(100) }).catch(() => {});
+  assert.equal(net._test.resets(), before + 1);
+  server.closeAllConnections?.();
+  await new Promise((r) => server.close(r));
+});
+
 test('close', async () => {
   await new Promise((res) => setTimeout(res, 3500)); // let the debounced shop refresh finish before closing
   db.close();

@@ -15,7 +15,7 @@ const nowpayments = {
   async call(method, path, body) {
     const key = process.env.NOWPAYMENTS_API_KEY;
     if (!key) throw new Error('NOWPAYMENTS_API_KEY is missing from .env');
-    const res = await fetch(this.base() + path, {
+    const res = await require('../net').httpFetch(this.base() + path, {
       method,
       headers: { 'x-api-key': key, 'content-type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,

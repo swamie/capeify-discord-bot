@@ -20,7 +20,8 @@ const SAMPLE_FILE = path.join(DATA, 'ms-sample.json');
 // Measured 2026-12-17 on one token: 1 and 2 checks a second were fine, 4 a second got 429s after about 10.
 const SPACING = (MS.spacingSeconds ?? 0.75) * 1000;
 
-let fetchImpl = (...a) => fetch(...a);
+const { httpFetch, discard } = require('../net');
+let fetchImpl = (...a) => httpFetch(...a);
 const url = (code) => `https://purchase.mp.microsoft.com/v7.0/tokenDescriptions/${encodeURIComponent(code)}?market=${MS.market || 'US'}&language=${MS.language || 'en-US'}`;
 let pool = [];
 let manualStamp = -1;
@@ -187,7 +188,7 @@ async function catalogName(ids) {
   let name = null;
   try {
     const res = await fetchImpl(`https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=${encodeURIComponent(ids.productId)}&market=${MS.market || 'US'}&languages=${MS.language || 'en-US'}`, { signal: AbortSignal.timeout(15000) });
-    if (!res.ok) return null;
+    if (!res.ok) { await discard(res); return null; }
     const data = await res.json();
     const prod = data?.Products?.[0] || data?.Product;
     const sku = ids.skuId && prod?.DisplaySkuAvailabilities?.find((d) => d?.Sku?.SkuId === ids.skuId)?.Sku;
@@ -253,6 +254,7 @@ async function checkNow(code) {
       if (++down >= 2) return { state: 'unknown', reason: 'Microsoft is not answering' };
       continue;
     }
+    if (!res.ok) await discard(res); // the body of a refusal isn't needed; read it so the connection is freed
     if (res.status === 429) {
       // Only the first 429 counts towards a longer rest: requests already on their way get the same answer.
       if (Date.now() >= tok.restUntil) tok.hits++;
@@ -297,6 +299,7 @@ async function testOne(tok) {
   } catch {
     return { health: 'no answer' };
   }
+  await discard(res); // a test only needs the status
   if (res.status === 401 || res.status === 403) {
     markDead(tok, res.status);
     return { health: 'expired', http: res.status };

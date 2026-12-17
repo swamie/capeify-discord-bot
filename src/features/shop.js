@@ -43,6 +43,7 @@ function refreshShop(client) {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(async () => {
     await prices.check(client).catch((e) => console.error('price check', e.message));
+    await require('./suppliers').refreshChangedPanels(client).catch((e) => console.error('desk refresh', e.message));
     const loc = setting.get('panel.shop');
     if (!loc) return;
     const [chId, msgId] = loc.split(':');

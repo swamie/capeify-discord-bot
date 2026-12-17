@@ -27,14 +27,15 @@ const env = (k) => (process.env[k] || '').trim();
 db.exec(`CREATE TABLE IF NOT EXISTS wallet_seen (txid TEXT PRIMARY KEY, order_id INTEGER NOT NULL, seen_at INTEGER NOT NULL)`);
 
 // ---------- helpers ----------
-let fetchImpl = (...a) => fetch(...a);
+const { httpFetch, discard } = require('../net');
+let fetchImpl = (...a) => httpFetch(...a);
 const cache = new Map();
 async function getJson(url, opts = {}, ttlMs = 15000) {
   const key = url + (opts.body || '');
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttlMs) return hit.data;
   const res = await fetchImpl(url, { ...opts, signal: AbortSignal.timeout(15000) });
-  if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
+  if (!res.ok) { await discard(res); throw new Error(`${new URL(url).host} ${res.status}`); }
   const data = await res.json();
   cache.set(key, { at: Date.now(), data });
   return data;

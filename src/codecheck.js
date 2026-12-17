@@ -48,7 +48,7 @@ async function callUrl(code) {
   try {
     const headers = { 'content-type': 'application/json' };
     if (process.env.CODE_CHECK_TOKEN) headers.authorization = `Bearer ${process.env.CODE_CHECK_TOKEN}`;
-    const res = await fetch(CC.url, { method: 'POST', headers, body: JSON.stringify({ code }), signal: AbortSignal.timeout((CC.timeoutSeconds || 10) * 1000) });
+    const res = await require('./net').httpFetch(CC.url, { method: 'POST', headers, body: JSON.stringify({ code }), signal: AbortSignal.timeout((CC.timeoutSeconds || 10) * 1000) });
     if (!res.ok) return { state: 'unknown' };
     return parse(await res.json().catch(() => null));
   } catch {

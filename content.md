@@ -784,6 +784,9 @@ Nothing was pulled. Every code in the box is still on sale.
 ## supply.pull_typos
 ✏️ {count} line(s) looked like one of your codes with a typo, so that code was kept as it was: {codes}. Your codes are never changed from this box.
 
+## supply.pull_only_reserved
+Your **{count}** code(s) are in a buyer's open order right now, so they can't be pulled yet. If the buyer doesn't pay in time (30 minutes) they come back on your shelf and you can pull them then.
+
 ## supply.pull_reserved
 ⏳ {count} more of your codes for this cape are in a buyer's open order right now, so they couldn't be pulled. If the order doesn't go through, they come back to you here.
 
@@ -903,6 +906,9 @@ Your supplier desk is in {channel}.
 
 ## desk.live
 **On the shelf** {listed} codes · **Waiting for a staff check** {review}
+
+## desk.live_reserved
+**In a buyer's open order** {count}: they come back on the shelf if the order isn't paid in time
 
 ## desk.listings_title
 **Your listings**
