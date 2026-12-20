@@ -123,8 +123,9 @@ function claimAmount(order, coin, base) {
 }
 
 function pickTag(coin, base) {
+  // Delivered orders keep their amount for a day too, so a second payment for one can't complete the next order.
   const used = new Set(db.prepare(`SELECT payment_id FROM orders WHERE coin = ? AND provider = 'wallet' AND payment_id IS NOT NULL
-    AND (status = 'pending' OR (status IN ('expired', 'cancelled', 'paid_no_stock') AND created_at > ?))`).all(coin.id, Date.now() - 24 * 3600000)
+    AND (status = 'pending' OR (status IN ('expired', 'cancelled', 'paid_no_stock', 'delivered') AND created_at > ?))`).all(coin.id, Date.now() - 24 * 3600000)
     .map((r) => r.payment_id.split(':')[2]));
   for (let tag = 1; tag < 1000; tag++) if (!used.has(taggedUnits(base, coin, tag).toString())) return tag;
   throw new Error(`Too many open ${coin.label} orders`);
@@ -207,8 +208,10 @@ async function strays() {
   const recent = db.prepare(`SELECT * FROM orders WHERE provider = 'wallet' AND payment_id IS NOT NULL AND status != 'delivered' AND created_at > ?`).all(Date.now() - 86400000);
   for (const coin of config.coins.filter((c) => c.kind !== 'utxo')) {
     const mine = recent.filter((o) => o.coin === coin.id);
-    if (!mine.length) continue;
-    const minWant = mine.reduce((m, o) => { const w = BigInt(o.payment_id.split(':')[2]); return m === null || w < m ? w : m; }, null);
+    // With no open order of this coin from the last day, a late payment for an older one still has to reach staff.
+    const ref = mine.length ? mine : db.prepare(`SELECT payment_id FROM orders WHERE coin = ? AND provider = 'wallet' AND payment_id IS NOT NULL ORDER BY id DESC LIMIT 1`).all(coin.id);
+    if (!ref.length) continue;
+    const minWant = ref.reduce((m, o) => { const w = BigInt(o.payment_id.split(':')[2]); return m === null || w < m ? w : m; }, null);
     let incoming = [];
     if (coin.kind === 'sol') {
       const addr = env('SOL_ADDRESS');

@@ -315,6 +315,54 @@ test('settling one report keeps the other reported code frozen', async () => {
   assert.equal(states[c2.id], 'frozen');
 });
 
+// Found by verify/payments (RightOrder): a delivered order's amount was free again at once.
+test('a second payment for a just-delivered order does not complete the next order', async () => {
+  db.prepare(`UPDATE codes SET status = 'removed' WHERE status = 'available'`).run();
+  codes.add(pid, 'house', 500, ['VRFY1-00001-11111-22222-33333', 'VRFY1-00002-11111-22222-33333']);
+  const one = await openOrder('buyer21', 1);
+  pay(SHOP_ETH, one.want);
+  await shop.pollPayments(client);
+  assert.equal(orders.get(one.o.id).status, 'delivered');
+  const two = await openOrder('buyer22', 1);
+  assert.notEqual(two.want, one.want, 'the delivered order keeps its amount for a day');
+  pay(SHOP_ETH, one.want);
+  await shop.pollPayments(client);
+  assert.equal(orders.get(two.o.id).status, 'pending');
+  orders.release(two.o.id, 'cancelled');
+});
+
+// Found by verify/payments (LateNeverDropped): with no order of the coin from the last day, strays() never looked.
+test('a payment for an old order still reaches staff when no recent order of that coin is open', async () => {
+  db.prepare(`UPDATE orders SET created_at = created_at - 2 * 86400000 WHERE coin = 'usdt'`).run();
+  pay(SHOP_ETH, 123456789n);
+  const late = transfers[transfers.length - 1];
+  late.timeStamp = String(Math.floor(Date.now() / 1000) - 300);
+  wallet._test.setFetch(fakeChain);
+  assert.ok((await wallet._test.strays()).some((x) => x.tx === late.hash && x.coin.id === 'usdt'));
+});
+
+// Found by verify/restart (PaidGetsCodes): sold, but the DM and the ticket note never reached the buyer.
+test('/order deliver on a delivered order sends the same codes to the buyer again', async () => {
+  const commands = require('../src/commands');
+  db.prepare(`UPDATE codes SET status = 'removed' WHERE status = 'available'`).run();
+  codes.add(pid, 'house', 500, ['VRFY2-00001-11111-22222-33333']);
+  const o = orders.reserve('buyer23', pid, 1, 'usdt', 30);
+  orders.update(o.id, { channel_id: `ticket${o.id}` });
+  orders.fulfill(o.id);
+  const before = client.dmsTo('buyer23').length;
+  const opts = { getSubcommand: () => 'deliver', getInteger: (k) => (k === 'id' ? o.id : null), getBoolean: () => null, getUser: () => null };
+  const { i, out } = press('', '9', { member: admin, options: opts });
+  i.commandName = 'order';
+  await commands.run(i);
+  const dms = client.dmsTo('buyer23');
+  assert.equal(dms.length, before + 1);
+  assert.match(dms.at(-1), /VRFY2-00001/);
+  assert.ok(client.in(`ticket${o.id}`).some((m) => m.includes(`order:reveal:${o.id}`)), 'Reveal button in the ticket');
+  assert.doesNotMatch(JSON.stringify(out), /VRFY2-00001/, 'staff never see the code');
+  assert.equal(orders.get(o.id).status, 'delivered');
+  assert.equal(codes.forOrder(o.id).filter((c) => c.status === 'sold').length, 1, 'no second code sold');
+});
+
 test('reject is refused once the payout is already on its way', async () => {
   db.prepare('UPDATE suppliers SET balance_cents = 2000 WHERE user_id = ?').run(B);
   const pidOut = suppliers.requestPayout(B, 2000, 'usdt', '0x5up0000000000000000000000000000000000602');
