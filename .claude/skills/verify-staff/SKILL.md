@@ -7,11 +7,12 @@ description: Model-check who may act on Capeify orders and supplier payouts, and
 
 ## What it proves
 
-`verify/staff/Staff.tla` has four actors: the order's buyer, another member, two staff (one an admin). Discord's own command permissions can be loosened in Server Settings, so anyone may run any command or press any button: only the checks in the code stand in the way. Handlers take one step per stretch between awaits (Force and Mark paid await `deferUpdate`, `/order deliver` awaits its reply, `deliver()` awaits the code check, the payout buttons await the chain check and the quote). The supplier payout is paid by a person outside the bot, so `CoinsSent` (someone sends the coins) and `ChainShows` (the API starts showing them) can happen at any moment. Seven rules:
+`verify/staff/Staff.tla` has four actors: the order's buyer, another member, two staff: `mod1` is one of the two payout owners in `guild.js` `PAYERS`, and `mod2` is an admin who is not one. Discord's own command permissions can be loosened in Server Settings, so anyone may run any command or press any button: only the checks in the code stand in the way. Handlers take one step per stretch between awaits (Force and Mark paid await `deferUpdate`, `/order deliver` awaits its reply, `deliver()` awaits the code check, the payout buttons await the chain check and the quote). The supplier payout is paid by a person outside the bot, so `CoinsSent` (someone sends the coins) and `ChainShows` (the API starts showing them) can happen at any moment. Eight rules:
 
 | Rule | Plain words | Harm if broken |
 |---|---|---|
 | `StaffOnly` | only staff deliver by hand, use `/funds`, `/vet`, report buttons, or approve, pay or reject a payout | a member delivers free codes or moves money |
+| `PayersOnly` | only the two payout owners (`guild.canPay`) approve, pay or reject a payout, or press Refund or Replace on a report, even if other staff are admins | other staff move payout or refund money |
 | `AdminOnly` | only admins manage the checker tokens | a member reads or replaces Microsoft tokens |
 | `OwnOrderOnly` | a member can never cancel someone else's order | griefing open orders |
 | `CodesBuyerOnly` | codes are shown to the buyer only, never to staff or others | codes leak |
@@ -19,9 +20,9 @@ description: Model-check who may act on Capeify orders and supplier payouts, and
 | `PayoutEndsOnce` | two staff on one payout: paid or rejected once, never both | the payout's money counted twice |
 | `NeverPaidAndRefunded` | a supplier is never both sent the payout coins and refunded to their balance | the supplier is paid twice |
 
-**Known finding: `NeverPaidAndRefunded` fails on the current code** (reported 2026-12-20, not fixed, waiting for the owner's decision). Path: staff A presses Approve & pay; someone sends the coins; before the chain API shows them (Etherscan lists only mined transactions, and `getJson` caches answers for 15 seconds), staff B presses Reject; its chain check sees nothing, so `resolvePayout(pid, false)` puts the amount back in the supplier's balance, which they can cash out again. New quote followed by Reject has the same gap. `G_REJECT_CHECKS` narrows the window but can't close it, because the bot can't see the coins until the chain does. If that is the only failure and its trace is this path, your change did not cause it. Do not weaken the rule; if the owner picks a fix, model it and this rule should pass.
+**Known finding: `NeverPaidAndRefunded` fails on the current code** (reported 2026-12-20). On 2026-12-20 the owner limited payouts and refunds to two user IDs (`PAYERS`), which shuts other staff out but does not close the race, because one payout owner is enough. Path: a payout owner presses Approve & pay; the coins are sent; before the chain API shows them (Etherscan lists only mined transactions, and `getJson` caches answers for 15 seconds), a payout owner (the same one or the other) presses Reject; its chain check sees nothing, so `resolvePayout(pid, false)` puts the amount back in the supplier's balance, which they can cash out again. New quote followed by Reject has the same gap. `G_REJECT_CHECKS` narrows the window but can't close it, because the bot can't see the coins until the chain does. If that is the only failure and its trace is this path, your change did not cause it. Do not weaken the rule; if the owner picks a fix, model it and this rule should pass.
 
-Scope: 1 order (pending, possibly held for staff), 1 payout, up to 2 quotes. About 111,000 states; about 30 seconds while the known finding fails (each rule is re-checked alone), about 6 seconds with `VERIFY_RULES` set to the six that pass.
+Scope: 1 order (pending, possibly held for staff), 1 payout, up to 2 quotes, and one of the two payout owners (the race needs only one). About 56,000 states; under 5 seconds with `VERIFY_RULES` set to the seven that pass; longer while the known finding fails (each rule is re-checked alone).
 
 Not covered: which Discord channel a button is in, other members' own orders, the supplier desk buttons (`sup:p:`, owner checks in `handleDesk`), report submission by buyers (`rep:modal`), and what the money tools do (only who may use them).
 
@@ -31,7 +32,7 @@ Not covered: which Discord channel a button is in, other members' own orders, th
 npm run verify:staff
 ```
 
-To check only the rules that pass today: `VERIFY_RULES=StaffOnly,AdminOnly,OwnOrderOnly,CodesBuyerOnly,OneOrderResult,PayoutEndsOnce npm run verify:staff`.
+To check only the rules that pass today: `VERIFY_RULES=StaffOnly,PayersOnly,AdminOnly,OwnOrderOnly,CodesBuyerOnly,OneOrderResult,PayoutEndsOnce npm run verify:staff`.
 
 Needs Java 11+ and `~/.cache/capeify-tla/tla2tools-1.7.4.jar` (as the `capeify` user, set `TLA2TOOLS`); the script prints the download command if the jar is missing. Exit 0: all rules hold. 1: a rule breaks (each broken rule with its shortest path). 2: the model no longer matches the code, or Java/TLC can't run.
 
@@ -52,7 +53,8 @@ Options (environment): `VERIFY_DROP=G_X,G_Y`, `VERIFY_RULES=A,B`, `VERIFY_FIRST=
 | `G_ORDER_STAFF` | commands `run`: `/order` | `StaffOnly` |
 | `G_FUNDS_STAFF`, `G_TRUST_STAFF` | funds.js, trust.js `command` and `handle` | `StaffOnly` |
 | `G_TOKENS_ADMIN` | tokens.js `command` and `handle` | `AdminOnly` |
-| `G_PAYOUT_STAFF` | suppliers `handle`: payout buttons | `StaffOnly` |
+| `G_PAYOUT_PAYERS` | `guild.canPay`, and suppliers `handle`: payout buttons | `PayersOnly` |
+| `G_REFUND_PAYERS` | `guild.canPay`, and trust `handle`: `rep:refund`, `rep:replace` before `decideReport` | `PayersOnly` |
 | `G_DELIVER_ONCE` | shop `deliver` pre-check, db `fulfill` | nothing alone; with `G_TOPUP_PENDING` too: `OneOrderResult` |
 | `G_TOPUP_PENDING` | db `topUp` | nothing alone; with `G_DELIVER_ONCE` too: `OneOrderResult` |
 | `G_APPROVE_OPEN` | db `approvePayout` | `PayoutEndsOnce` |
@@ -77,10 +79,10 @@ Options (environment): `VERIFY_DROP=G_X,G_Y`, `VERIFY_RULES=A,B`, `VERIFY_FIRST=
 
 Last confirmed that the model describes the code at commit `eb58207` (branch `verify-more-flows`). Move this forward only after re-reading the functions below at the new commit and confirming the model still matches them.
 
-- `src/guild.js`: `isStaff`
+- `src/guild.js`: `isStaff`, `PAYERS`, `canPay`
 - `src/features/shop.js`: `handle` (order:cancel, reveal, force, paid), `deliver`
 - `src/commands.js`: `run` (`/order deliver`, `/order cancel`)
-- `src/features/funds.js`, `src/features/trust.js`, `src/features/tokens.js`: `command`, `handle` (the permission check only)
+- `src/features/funds.js`, `src/features/trust.js`, `src/features/tokens.js`: `command`, `handle` (the permission checks only, including the payout-owner check on `rep:refund` and `rep:replace`)
 - `src/features/suppliers.js`: `handle` (`sup:payok`, `sup:paid`, `sup:reject`), `watchPayouts`
 - `src/db.js`: `fulfill`, `topUp`, `approvePayout`, `resolvePayout`
 

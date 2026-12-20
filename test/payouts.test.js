@@ -13,6 +13,7 @@ const { suppliers, db } = require('../src/db');
 const wallet = require('../src/payments/wallet');
 const payouts = require('../src/payments/payouts');
 const sup = require('../src/features/suppliers');
+require('../src/guild').PAYERS.add('1'); // the test payer
 
 const S = '900';
 const SOL_ADDR = 'SupWa11et1111111111111111111111111111111111';
@@ -46,7 +47,7 @@ const nobody = { permissions: { has: () => false }, roles: { cache: new Map() } 
 function press(customId, member = admin) {
   const out = { replies: [], edits: [], follow: [] };
   const i = {
-    customId, user: { id: '1' }, member, channelId: 'chan', message: { id: 'msg' },
+    customId, user: { id: member === admin ? '1' : '2' }, member, channelId: 'chan', message: { id: 'msg' },
     isButton: () => true, isModalSubmit: () => false, isStringSelectMenu: () => false,
     client: { channels: { fetch: async () => null }, users: { fetch: async () => null } },
     reply: async (p) => out.replies.push(p), update: async (p) => out.edits.push(p), deferUpdate: async () => {},
@@ -73,7 +74,7 @@ test('new payout card offers Approve & pay, Mark paid and Reject', () => {
   suppliers.resolvePayout(pid, false);
 });
 
-test('only staff can approve, and approving quotes the coin amount with a pay link and QR', async () => {
+test('only a payer can approve, and approving quotes the coin amount with a pay link and QR', async () => {
   const pid = newPayout('sol', SOL_ADDR);
   let r = press(`sup:payok:${pid}`, nobody);
   await sup.handle(r.i);

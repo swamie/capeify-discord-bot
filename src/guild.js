@@ -7,6 +7,11 @@ const get = (k) => setting.get(`guild.${k}`);
 const set = (k, v) => setting.set(`guild.${k}`, v);
 const ready = () => get('tickets') && get('staffRole');
 
+// Only these two people can approve, mark paid or reject supplier payouts, and refund or replace a reported code.
+// With two staff free to press Approve and Reject on one payout, the supplier could be paid and refunded.
+const PAYERS = new Set(['192385710026784768', '1225822912959742099']);
+const canPay = (user) => Boolean(user && PAYERS.has(user.id));
+
 function isStaff(member) {
   if (!member) return false;
   if (member.permissions?.has(PermissionFlagsBits.Administrator)) return true;
@@ -52,4 +57,4 @@ async function log(client, payload, kind) {
   return ch ? ch.send(out).catch(() => null) : null;
 }
 
-module.exports = { KEYS, get, set, ready, isStaff, openTicket, log };
+module.exports = { KEYS, get, set, ready, isStaff, PAYERS, canPay, openTicket, log };

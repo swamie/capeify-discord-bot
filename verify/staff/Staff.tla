@@ -4,7 +4,8 @@
 (* two staff press buttons on the same one at once.                         *)
 (*                                                                         *)
 (* Actors: the order's buyer, another member, two staff (isStaff: the      *)
-(* staff role or Administrator), one of them an admin. Discord's own       *)
+(* staff role or Administrator). mod1 is one of the two payout owners      *)
+(* (guild.js PAYERS); mod2 is an admin who is not one. Discord's own       *)
 (* command permissions can be loosened in Server Settings, so the model    *)
 (* lets anyone run any command or press any button: only the checks in     *)
 (* the code stand in the way.                                              *)
@@ -34,7 +35,8 @@ CONSTANTS
   G_FUNDS_STAFF,      \* funds.js command + handle: staff only
   G_TRUST_STAFF,      \* trust.js command + handle (listing reviews, reports): staff only
   G_TOKENS_ADMIN,     \* tokens.js command + handle: admins only
-  G_PAYOUT_STAFF,     \* suppliers.js handle: Approve & pay / New quote / Mark paid / Reject are staff only
+  G_PAYOUT_PAYERS,    \* suppliers.js handle: Approve & pay / New quote / Mark paid / Reject are for the payout owners only
+  G_REFUND_PAYERS,    \* trust.js handle: a report's Refund and Replace buttons are for the payout owners only
   G_DELIVER_ONCE,     \* shop.js deliver: gives up if the order is already delivered; db.js fulfill does nothing to a delivered order
   G_TOPUP_PENDING,    \* db.js topUp: refuses an order that is not 'pending', so deliver() stops there
   G_APPROVE_OPEN,     \* db.js approvePayout: only a payout still requested or approved
@@ -44,7 +46,9 @@ CONSTANTS
 
 Actors == {"buyer", "other", "mod1", "mod2"}
 Staff == IF G_ISSTAFF THEN {"mod1", "mod2"} ELSE Actors   \* who guild.isStaff() says yes to
-Admins == {"mod1"}
+Admins == {"mod2"}
+\* One of the two payout owners is enough: the Approve-then-Reject race needs only one person.
+Payers == {"mod1"}
 MaxQuote == 2
 
 VARIABLES
@@ -55,7 +59,7 @@ VARIABLES
   sent, vis,        \* coins sent to the supplier for quote number `sent` (0: not sent); the chain API shows them
   refunded, resolved,  \* Reject put the amount back in their balance; how many times resolvePayout ended the payout
   wq,               \* watchPayouts: quote it is checking (0: idle)
-  bad,              \* history: which rule an effect broke (someone bad what they may not)
+  bad,              \* history: which rule an effect broke (someone did what they may not)
   last
 
 vars == <<st, held, seen, dels, pc, ps, q, sent, vis, refunded, resolved, wq, bad, last>>
@@ -64,7 +68,7 @@ Init ==
   /\ st = "pending" /\ held \in BOOLEAN /\ seen = held
   /\ dels = 0 /\ pc = [a \in Actors |-> "idle"]
   /\ ps = "requested" /\ q = 0 /\ sent = 0 /\ vis = FALSE /\ refunded = FALSE /\ resolved = 0 /\ wq = 0
-  /\ bad = [staff |-> FALSE, admin |-> FALSE, cancel |-> FALSE, reveal |-> FALSE] /\ last = <<"Start", "">>
+  /\ bad = [staff |-> FALSE, payer |-> FALSE, admin |-> FALSE, cancel |-> FALSE, reveal |-> FALSE] /\ last = <<"Start", "">>
 
 Owner(a) == a = "buyer"
 OrderVars == <<st, held, seen, dels>>
@@ -73,8 +77,9 @@ Idle(a) == pc[a] = "idle"
 Go(a, at) == pc' = [pc EXCEPT ![a] = at]
 \* Records an effect: kind k done by actor a ("bot" for the bot's own watcher)
 Did(a, k) == bad' = [bad EXCEPT
-  !.staff = @ \/ (k \in {"deliver", "payout", "funds", "trust"} /\ a \notin {"mod1", "mod2", "bot"}),
-  !.admin = @ \/ (k = "tokens" /\ a # "mod1"),
+  !.staff = @ \/ (k \in {"deliver", "payout", "funds", "trust", "refund"} /\ a \notin {"mod1", "mod2", "bot"}),
+  !.payer = @ \/ (k \in {"payout", "refund"} /\ a \notin Payers \cup {"bot"}),
+  !.admin = @ \/ (k = "tokens" /\ a \notin Admins),
   !.cancel = @ \/ (k = "cancel" /\ a \notin {"buyer", "mod1", "mod2"}),
   !.reveal = @ \/ (k = "reveal" /\ a # "buyer")]
 
@@ -152,11 +157,12 @@ OrderCancel(a) ==
   /\ st' = "cancelled" /\ Did(a, "cancel")
   /\ UNCHANGED <<held, seen, dels, pc, PayVars>>
 
-\* /funds, funds: buttons; /vet, vet: and rep: buttons; /tokens, tokens: buttons
+\* /funds, funds: buttons; /vet, vet: and rep: buttons (refund: a report's Refund or Replace); /tokens, tokens: buttons
 StaffTool(a, k) ==
   /\ Idle(a)
   /\ CASE k = "funds" -> (G_FUNDS_STAFF => a \in Staff)
        [] k = "trust" -> (G_TRUST_STAFF => a \in Staff)
+       [] k = "refund" -> (G_TRUST_STAFF => a \in Staff) /\ (G_REFUND_PAYERS => a \in Payers)
        [] k = "tokens" -> (G_TOKENS_ADMIN => a \in Admins)
   /\ Did(a, k)
   /\ UNCHANGED <<OrderVars, pc, PayVars>>
@@ -164,9 +170,9 @@ StaffTool(a, k) ==
 ------------------------------------------------------------------------
 (* Supplier payout card (suppliers.js handle) and its watcher *)
 
-\* sup:payok (Approve & pay, or New quote once approved): staff, still open; await deferUpdate (+ chain check if approved)
+\* sup:payok (Approve & pay, or New quote once approved): a payout owner, still open; await deferUpdate (+ chain check if approved)
 PressApprove(a) ==
-  /\ Idle(a) /\ (G_PAYOUT_STAFF => a \in Staff) /\ ps \in {"requested", "approved"}
+  /\ Idle(a) /\ (G_PAYOUT_PAYERS => a \in Payers) /\ ps \in {"requested", "approved"}
   /\ Go(a, IF ps = "approved" THEN "approve_check" ELSE "approve_quote")
   /\ UNCHANGED <<OrderVars, PayVars, bad>>
 
@@ -192,9 +198,9 @@ Resolve(a, paid) ==
        /\ resolved' = resolved + 1
        /\ Did(a, "payout")
 
-\* sup:paid / sup:reject: staff; an approved payout awaits deferUpdate and the chain check, else it resolves now
+\* sup:paid / sup:reject: a payout owner; an approved payout awaits deferUpdate and the chain check, else it resolves now
 PressResolve(a, paid) ==
-  /\ Idle(a) /\ (G_PAYOUT_STAFF => a \in Staff)
+  /\ Idle(a) /\ (G_PAYOUT_PAYERS => a \in Payers)
   /\ IF ps = "approved"
      THEN Go(a, IF paid THEN "paid_check" ELSE "reject_check") /\ UNCHANGED <<ps, refunded, resolved, bad>>
      ELSE UNCHANGED pc /\ Resolve(a, paid)
@@ -251,7 +257,7 @@ Next ==
        \/ (OrderDeliver(a) /\ Step("OrderDeliver", a))
        \/ (OrderDeliverRuns(a) /\ Step("OrderDeliverRuns", a))
        \/ (OrderCancel(a) /\ Step("OrderCancel", a))
-       \/ (\E k \in {"funds", "trust", "tokens"} : StaffTool(a, k) /\ Step("StaffTool", a))
+       \/ (\E k \in {"funds", "trust", "refund", "tokens"} : StaffTool(a, k) /\ Step("StaffTool", a))
        \/ (PressApprove(a) /\ Step("PressApprove", a))
        \/ (ApproveChecked(a) /\ Step("ApproveChecked", a))
        \/ (ApproveQuoted(a) /\ Step("ApproveQuoted", a))
@@ -266,6 +272,8 @@ Spec == Init /\ [][Next]_vars
 
 \* Only staff deliver an order by hand, run order or money tools, or approve, pay or reject a payout (the bot's own watcher aside).
 StaffOnly == ~bad.staff
+\* Only the two payout owners approve, pay or reject a payout, or refund or replace a reported code.
+PayersOnly == ~bad.payer
 \* Only admins manage the checker's Microsoft tokens.
 AdminOnly == ~bad.admin
 \* A member can never cancel someone else's order (only its buyer or staff can).

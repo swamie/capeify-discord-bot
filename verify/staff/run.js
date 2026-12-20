@@ -12,9 +12,10 @@ run({
   dir: __dirname,
   module: 'Staff',
   scope: 'CONSTANTS',
-  scopeWords: 'buyer, another member, 2 staff (1 admin), 1 order, 1 payout, up to 2 quotes',
+  scopeWords: 'buyer, another member, 2 staff (1 payout owner, 1 admin who is not), 1 order, 1 payout, up to 2 quotes',
   FN: {
     isStaff: ['src/guild.js', /^function isStaff\(/],
+    canPay: ['src/guild.js', /^const canPay = /, 1],
     shopHandle: ['src/features/shop.js', /^async function handle\(/],
     deliver: ['src/features/shop.js', /^async function deliver\(/],
     fulfill: ['src/db.js', /^\s+fulfill\(id\) \{/],
@@ -41,9 +42,14 @@ run({
     G_FUNDS_STAFF: [['fundsCommand', STAFF_ONLY], ['fundsHandle', STAFF_ONLY]],
     G_TRUST_STAFF: [['trustCommand', STAFF_ONLY], ['trustHandle', STAFF_ONLY]],
     G_TOKENS_ADMIN: [['tokensCommand', "if (!isAdmin(interaction.member)) return interaction.reply(note('Admins only.'));"], ['tokensHandle', "if (!isAdmin(interaction.member)) return interaction.reply(note('Admins only.'));"]],
-    G_PAYOUT_STAFF: [
-      ['supHandle', "if (id.startsWith('sup:payok:')) {\n    if (!guild.isStaff(interaction.member)) return"],
-      ['supHandle', "if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {\n    if (!guild.isStaff(interaction.member)) return"],
+    G_PAYOUT_PAYERS: [
+      ['canPay', "const canPay = (user) => Boolean(user && PAYERS.has(user.id));"],
+      ['supHandle', "if (id.startsWith('sup:payok:')) {\n    if (!guild.canPay(interaction.user)) return"],
+      ['supHandle', "if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {\n    if (!guild.canPay(interaction.user)) return"],
+    ],
+    G_REFUND_PAYERS: [
+      ['canPay', "const canPay = (user) => Boolean(user && PAYERS.has(user.id));"],
+      ['trustHandle', "if (scope === 'rep' && (action === 'refund' || action === 'replace') && !guild.canPay(interaction.user)) return", "if (scope === 'rep') return decideReport("],
     ],
     G_DELIVER_ONCE: [['deliver', "if (!pre || pre.status === 'delivered') return 'done';"], ['fulfill', "if (!o || o.status === 'delivered') return null;"]],
     G_TOPUP_PENDING: [['topUp', "if (!o || o.status !== 'pending') return false;"]],
@@ -57,6 +63,7 @@ run({
   },
   RULES: {
     StaffOnly: 'only staff deliver by hand, use order or money tools, or approve, pay or reject a payout',
+    PayersOnly: 'only the two payout owners approve, pay or reject a payout, or refund or replace a reported code',
     AdminOnly: 'only admins manage the checker tokens',
     OwnOrderOnly: "a member can never cancel someone else's order",
     CodesBuyerOnly: 'codes are shown to the buyer only, never to staff or other members',
@@ -76,7 +83,7 @@ run({
     OrderDeliver: 'x runs /order deliver',
     OrderDeliverRuns: "x's /order deliver calls deliver()",
     OrderCancel: 'x runs /order cancel',
-    StaffTool: 'x uses /funds, /vet, a report button or /tokens',
+    StaffTool: 'x uses /funds, /vet, a report button (Refund / Replace included) or /tokens',
     PressApprove: 'x presses Approve & pay (or New quote)',
     ApproveChecked: "the chain check for x's New quote answers",
     ApproveQuoted: "x's quote is ready: approvePayout",
@@ -85,7 +92,7 @@ run({
     ResolveChecked: "the chain check for x's Mark paid / Reject answers, then resolvePayout",
     WatchReads: 'watchPayouts reads the approved payout and checks the chain',
     WatchAnswers: 'watchPayouts gets its answer (finishes the payout if the coins show)',
-    CoinsSent: 'a staff member sends the supplier the coins on the card, from their own wallet',
+    CoinsSent: 'a payout owner sends the supplier the coins on the card, from their own wallet',
     ChainShows: 'the chain API starts showing those coins',
   },
   describe(v) {

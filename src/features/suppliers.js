@@ -820,7 +820,7 @@ async function handle(interaction) {
     }
   }
   if (id.startsWith('sup:payok:')) {
-    if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+    if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
     const pid = Number(id.split(':')[2]);
     const req = suppliers.payout(pid);
     if (!req || !['requested', 'approved'].includes(req.status)) return interaction.reply(note('Already handled.'));
@@ -853,7 +853,7 @@ async function handle(interaction) {
     return interaction.editReply({ ...asEdit(payoutCard(p, { warn }).payload()), attachments: [] });
   }
   if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {
-    if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+    if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
     const pid = Number(id.split(':')[2]);
     const paid = id.startsWith('sup:paid:');
     const req = suppliers.payout(pid);

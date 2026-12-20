@@ -82,6 +82,7 @@ function fakeClient() {
   };
 }
 const client = fakeClient();
+require('../src/guild').PAYERS.add('9'); // the test payer
 const admin = { permissions: { has: () => true }, roles: { cache: new Map() } };
 const member = { permissions: { has: () => false }, roles: { cache: new Map() } };
 function press(customId, user, opts = {}) {
@@ -361,6 +362,26 @@ test('/order deliver on a delivered order sends the same codes to the buyer agai
   assert.doesNotMatch(JSON.stringify(out), /VRFY2-00001/, 'staff never see the code');
   assert.equal(orders.get(o.id).status, 'delivered');
   assert.equal(codes.forOrder(o.id).filter((c) => c.status === 'sold').length, 1, 'no second code sold');
+});
+
+test('only the two payers can approve, mark paid, reject or refund, even as an admin', async () => {
+  db.prepare('UPDATE suppliers SET balance_cents = 1500 WHERE user_id = ?').run(B);
+  const pid = suppliers.requestPayout(B, 1500, 'usdt', '0x5up0000000000000000000000000000000000603');
+  for (const act of ['payok', 'paid', 'reject']) {
+    const r = press(`sup:${act}:${pid}`, '8', { member: admin });
+    await sup.handle(r.i);
+    assert.match(text(r.out.replies[0]), /payout owners/, `${act} refused`);
+  }
+  assert.equal(suppliers.payout(pid).status, 'requested');
+  assert.equal(suppliers.get(B).balance_cents, 0, 'still held for the payout');
+  for (const act of ['refund', 'replace']) {
+    const r = press(`rep:${act}:1`, '8', { member: admin });
+    await vet.handle(r.i);
+    assert.match(text(r.out.replies[0]), /payout owners/, `${act} refused`);
+  }
+  const ok = press(`sup:reject:${pid}`, '9', { member: admin });
+  await sup.handle(ok.i);
+  assert.equal(suppliers.payout(pid).status, 'rejected');
 });
 
 test('reject is refused once the payout is already on its way', async () => {
