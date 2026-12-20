@@ -8,7 +8,12 @@
     "banners": "node scripts/make-banners.js",
     "preview": "node scripts/preview.js",
     "test": "node --test test/*.test.js",
+    "verify": "node verify/all.js",
     "verify:orders": "node verify/orders/run.js",
+    "verify:stock": "node verify/stock/run.js",
+    "verify:payments": "node verify/payments/run.js",
+    "verify:staff": "node verify/staff/run.js",
+    "verify:restart": "node verify/restart/run.js",
     "store:preview": "node scripts/store-preview.js"
   },
   "dependencies": {

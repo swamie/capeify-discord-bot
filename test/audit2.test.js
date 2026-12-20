@@ -22,6 +22,7 @@ const USDT = config.coins.find((c) => c.id === 'usdt');
 const [pid] = products.all().map((p) => p.id);
 const text = (payload) => JSON.stringify((payload.components || []).map((c) => (c.toJSON ? c.toJSON() : c)));
 const json = (x) => new Response(JSON.stringify(x), { status: 200 });
+require('../src/guild').PAYERS.add('9'); // the test payer
 const admin = { permissions: { has: () => true }, roles: { cache: new Map() } };
 const member = { permissions: { has: () => false }, roles: { cache: new Map() } };
 const client = {

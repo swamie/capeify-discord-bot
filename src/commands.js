@@ -368,7 +368,12 @@ async function run(interaction) {
       ].filter(Boolean).join('\n')));
     }
     if (sub === 'deliver') {
-      if (o.status === 'delivered') return interaction.reply(note('Already delivered.'));
+      if (o.status === 'delivered') {
+        if (o.source === 'web') return interaction.reply(note("Already delivered. Website orders show their codes on the buyer's order page."));
+        // The bot can stop, or Discord can refuse the DM and the ticket note, after the codes are sold: send the same codes again, to the buyer only.
+        await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.dm_intro', { id: o.id }), dmLines: shop.codeLines(o.id) });
+        return interaction.reply(note(`Already delivered. Sent the same codes to <@${o.user_id}> again (DM and a Reveal button in the ticket). Staff can't see them.`));
+      }
       if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order at the price they paid.'));
       await interaction.reply(note('Delivering.'));
       const r = await shop.deliver(interaction.client, id, { force: interaction.options.getBoolean('force') ?? false });

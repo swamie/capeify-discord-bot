@@ -1523,6 +1523,9 @@ Nobody entered.
 ## common.no_permission
 Only staff can do that.
 
+## common.payers_only
+Only the two payout owners can approve, mark paid, reject or refund.
+
 ## common.not_setup
 The bot isn't set up yet. Staff need to run `/setup channels` first.
 

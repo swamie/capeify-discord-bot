@@ -383,6 +383,7 @@ async function handle(interaction) {
   const [scope, action, raw] = interaction.customId.split(':');
   if (scope === 'rep' && action === 'modal') return submitReport(interaction, Number(raw));
   if (!guild.isStaff(interaction.member)) return interaction.reply(note('Staff only.'));
+  if (scope === 'rep' && (action === 'refund' || action === 'replace') && !guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
   if (scope === 'rep') return decideReport(interaction, action, Number(raw));
   if (scope === 'vet' && (action === 'ok' || action === 'no')) {
     const r = trust.decideReview(Number(raw), action === 'ok');
