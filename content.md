@@ -19,7 +19,7 @@
 Capeify
 
 ## brand.footer
--# Capeify · Minecraft cape codes. Staff only talk to you inside tickets.
+-# Capeify · Staff only talk to you in tickets.
 
 # Shop (cape codes)
 
@@ -39,17 +39,17 @@ Lowest price first · 7 coins
 ## Buy Your Cape
 
 ## shop.body
-Pick a cape below, choose how many and pay with crypto. Your code drops in a private ticket the moment the payment confirms.
+Pick a cape, pay with crypto and get your code in a private ticket.
 
 ## shop.howitworks
-`1` Pick a cape from the menu.
-`2` Choose your coin and how many.
+`1` Pick a cape.
+`2` Pick a coin and how many.
 `3` Pay the amount shown in your ticket.
-`4` Your code drops in automatically.
+`4` Your code arrives by itself.
 
 ## shop.stock_header
 **In stock right now**
--# Prices include our {fee}% service fee. What you see is what you pay.
+-# Prices include our {fee}% service fee.
 
 ## shop.stock_line
 {emoji} **{name}** from **{price}** · {stock} left
@@ -73,9 +73,9 @@ You can't buy your own cape. The only **{name}** codes in stock right now are yo
 ### {name}
 
 ## shop.choose_body
-Cheapest code right now is **{price}**. We always sell the cheapest code first.
-Pick a coin and how many you want.
--# Prices include our {fee}% service fee (at least {feemin} per order). The full breakdown shows below before you open the order.
+Cheapest code right now is **{price}**. The cheapest code always sells first.
+Pick a coin and how many.
+-# Prices include our {fee}% service fee (at least {feemin} per order). You see the total before you open the order.
 
 ## shop.summary
 ---
@@ -119,10 +119,10 @@ That amount doesn't work. Type a whole number from 1 to {max}.
 Open order
 
 ## shop.generating
-⏳ Generating your payment, please wait. This can take a few seconds while we check your codes.
+⏳ Setting up your payment. This takes a few seconds.
 
 ## shop.order_held
-Your order #{id} is waiting on staff: a payment for it came in, so it can't be cancelled from here. Staff have been told. Open a ticket if you need help.
+Order #{id} can't be cancelled here because a payment for it came in. Staff have been told. Open a ticket if you need help.
 
 ## shop.order_setting_up
 Your order is still being set up. Your ticket will show up in a moment.
@@ -186,7 +186,7 @@ Copy amount
 Or pay on the invoice page: {link}
 
 ## order.pay_note
--# Send the **exact** amount in one transaction, down to the last digit. That's how we match it to your order. Sending from an exchange? Check the amount that arrives is exact, as some take their fee out of it. If it doesn't match, hit **Get staff**. This order expires {expires}. Once we see your payment the timer stops.
+-# Send the **exact** amount in one transaction. That's how we match it to your order. Exchanges often take their fee out of the amount, so check what arrives. Wrong amount? Press **Get staff**. This order expires {expires}. The timer stops once we see your payment.
 
 ## order.manual_note
 -# Staff will confirm your payment by hand. Post your transaction ID here once you've sent it.
@@ -198,13 +198,13 @@ Or pay on the invoice page: {link}
 🔄 Payment seen, waiting for confirmations
 
 ## order.timer_stopped
--# ⏸️ We've seen your payment, so the timer is stopped. This ticket stays open until your codes are delivered.
+-# ⏸️ We've seen your payment, so the timer is stopped. This ticket stays open until you get your codes.
 
 ## order.cancel_after_payment
 A payment for this order is already on the way, so it can't be cancelled here. Press **Get staff** if something's wrong.
 
 ## order.payment_seen_msg
-💸 {user} we've spotted your **{coin}** payment for order #{id}. It's waiting for network confirmations now, and your code is sent automatically as soon as it confirms. You don't need to do anything.
+💸 {user} we've seen your **{coin}** payment for order #{id}. Your code is sent once the network confirms it. You don't need to do anything.
 
 ## order.payment_partial_msg
 ⚠️ {user} part of your **{coin}** payment for order #{id} arrived, but it's less than the amount shown. Send the rest to the same address, or press **Get staff**.
@@ -219,7 +219,7 @@ A payment for this order is already on the way, so it can't be cancelled here. P
 ⌛ This order expired and the codes went back on the shelf. Open a new one when you're ready.
 
 ## order.status_check_hold
-⏸️ Payment received. Your code is getting a final check before we send it. Staff have been pinged and will sort it out shortly.
+⏸️ Payment received. Staff are checking your code before it's sent.
 
 ## order.check_hold_staff
 {staff} Order #{id} is paid but on hold: {reason}. Check the code by hand, then hit the button to send it.
@@ -258,7 +258,7 @@ Mark paid (staff)
 {user} order #{id} is done. Thanks for buying with Capeify. Your {qty_word} ready.
 
 ## order.delivered_dm_ok
-🔒 Only you can see your codes. We've DMed them to you, and you can press **Reveal my codes** any time to see them again.
+🔒 Only you can see your codes. We've also DMed them to you. Press **Reveal my codes** to see them again.
 
 ## order.delivered_dm_closed
 🔒 Only you can see your codes. Your DMs are closed, so press **Reveal my codes** to see them.
@@ -325,7 +325,7 @@ What happened?
 Eg: got the Aurora cape, not Experience. Add a screenshot in the ticket.
 
 ## report.thanks
-Thanks. Staff have been pinged. Post a screenshot of the redeem page or your capes in this ticket to speed it up.
+Thanks. Staff have been pinged. A screenshot of the redeem page or your capes helps them check it faster.
 
 ## report.posted
 {staff} Report #{id} is in. Staff will check it shortly.
@@ -409,7 +409,7 @@ Numbered · Can't be edited
 ## Vouches
 
 ## vouches.body
-Every vouch below comes from a finished order. The bot posts it, staff can't edit it, and the number only goes up.
+Every vouch here comes from a finished order. The bot posts it and nobody can edit it.
 
 # Suppliers
 
@@ -429,28 +429,26 @@ List your cape codes and get paid when they sell.
 ## Become a supplier
 
 ## supplier.body
-Anyone can sell cape codes through Capeify. You set the price, we handle the buyers, payments and delivery.
+Sell your cape codes through Capeify. You set the price. We handle the buyers, payments and delivery.
 
 ## supplier.howitworks
-`1` Hit **Apply** and tell us about your stock. A private channel opens for you and staff.
-`2` Once you're accepted, read the supplier rules and agree to them.
-`3` Your supplier desk opens in that channel: add codes, set prices and cash out from there.
-`4` The lowest price always sells next, so price smart. Cash out once you have **{minpayout}** or more.
+`1` Press **Apply**. A private channel opens for you and staff.
+`2` Once you're accepted, agree to the supplier rules.
+`3` Your supplier desk opens in that channel. Add codes, set prices and cash out from there.
+`4` The cheapest code sells first. Cash out once you have **{minpayout}**.
 
 ## supplier.fees
 **Our cut**
-We keep **{cut}%** of each sale. Your code goes to the buyer straight away. Your money is held for {hold} hours after the sale, so a buyer has time to report a bad code, then it moves to your balance.
-
-**Minimum payout: {min}**
-You can only cash out once your balance is **{min} or more**. Anything under that stays safe in your balance until you sell more.
-
-**New suppliers**
-Until you've got {trusted} clean sales, staff check your listings, you can have {maxlive} codes live at once and your money is held for {newhold} hours.
+We keep **{cut}%** of each sale. Your share is held for {hold} hours so buyers can report a bad code, then it moves to your balance.
 
 **Cashing out**
-The minimum payout is **{minpayout}**. Anything under that stays safe in your balance until it gets there.
+You can cash out once your balance reaches **{minpayout}**.
 
-**Selling a fake?** If a buyer gets a different cape than you listed, they get a replacement or refund, your share is taken back and you get a strike. {strikes} strikes and you're banned.
+**New suppliers**
+Until you have {trusted} clean sales, staff check your listings, you can have {maxlive} codes live and your money is held for {newhold} hours.
+
+**Bad codes**
+If a buyer gets the wrong cape, they get a replacement or refund, your share is taken back and you get a strike. {strikes} strikes and you're banned.
 
 ## supplier.apply_button
 Apply
@@ -550,8 +548,8 @@ Change
 Cancel
 
 ## supply.checking
-Checking your **{count}** codes with Microsoft before they go on sale. This takes about **{time}**, so hold on: this message updates by itself when it's done.
--# No need to press anything again.
+Checking your **{count}** codes with Microsoft. This takes about **{time}**, so hold on.
+-# This message updates by itself when it's done. You don't need to press anything.
 
 ## supply.checking_progress
 Checked **{done}** of **{count}** codes, about **{time}** to go. Hold on, this message updates by itself.
@@ -609,7 +607,7 @@ Sold so far: **{sold}** codes
 House stock is gone. List your codes from your own supplier desk with **Add codes**, like every other supplier.
 
 ## supply.price_reserved
--# {count} more are in a buyer's open order: they keep the old price for that buyer, and switch to the new price if that order doesn't go through.
+-# {count} more are in a buyer's open order. They keep the old price unless that order falls through.
 
 ## supply.price_updated
 Updated {count} of your {product} codes to **{price}**.
@@ -672,7 +670,7 @@ Couldn't read the {coin} chain just now ({error}), so this wasn't done: the bot 
 A payment for this payout is already on its way, so it can't be rejected. If it's wrong, sort it out with the supplier first. [View the transaction]({link})
 
 ## supply.payout_low
-The minimum payout is **{min}** and you have **{available}** ready. Your balance stays put and keeps growing with each sale until it reaches {min}.
+The minimum payout is **{min}**. You have **{available}** ready. Your balance keeps growing with each sale.
 
 ## supply.payout_staff
 ### Payout request #{id}
@@ -785,7 +783,7 @@ Nothing was pulled. Every code in the box is still on sale.
 ✏️ {count} line(s) looked like one of your codes with a typo, so that code was kept as it was: {codes}. Your codes are never changed from this box.
 
 ## supply.pull_only_reserved
-Your **{count}** code(s) are in a buyer's open order right now, so they can't be pulled yet. If the buyer doesn't pay in time (30 minutes) they come back on your shelf and you can pull them then.
+These **{count}** code(s) are in a buyer's open order right now, so you can't pull them yet. If the buyer doesn't pay within 30 minutes, they come back and you can pull them.
 
 ## supply.pull_reserved
 ⏳ {count} more of your codes for this cape are in a buyer's open order right now, so they couldn't be pulled. If the order doesn't go through, they come back to you here.
@@ -814,7 +812,7 @@ Your application is in. Head to {channel}, staff will reply there.
 **Applied** {applied}
 
 ## apply.ticket_welcome
-Hey {mention}, thanks for applying. Only you and staff can see this channel. Someone from the team will look over your application and reply right here, so keep an eye on it.
+Hey {mention}, thanks for applying. Only you and staff can see this channel. Staff will reply here.
 
 ## apply.accept_button
 Accept
@@ -839,10 +837,10 @@ Decline application
 Reason (the applicant sees this)
 
 ## apply.accepted_ping
-🎉 {mention} you've been **accepted as a supplier**! Read the rules above and press the button to agree, then your supplier desk opens right here.
+🎉 {mention} you're accepted as a supplier. Read the rules above and press the button to agree. Your supplier desk then opens here.
 
 ## apply.accepted_dm
-🎉 You've been accepted as a Capeify supplier! Head to {channel}, read the rules and press the button to agree. Your supplier desk opens there.
+🎉 You've been accepted as a Capeify supplier. Go to {channel}, read the rules and press the button to agree. Your supplier desk opens there.
 
 ## apply.declined_dm
 Your supplier application wasn't accepted this time.
@@ -859,16 +857,16 @@ This channel closes in a minute. Staff keep a copy.
 Read these before you start. Your desk opens once you agree.
 
 ## apply.rules
-`1` Only list codes that are unused and that you own. Every code is checked when you add it and checked again before a buyer gets it.
-`2` List each code as the cape it really is. A wrong cape means a strike, and your share for that code is taken back.
-`3` You set your price. We keep **{cut}%** of each sale and the rest is yours.
-`4` The cheapest code on the shelf sells first. Same price? The one listed earlier goes first.
-`5` Your money from a sale is held for **{hold} hours** ({newhold} hours while you're new) so buyers can report a bad code. After that it moves to your balance.
-`6` **The minimum payout is {minpayout}.** You can't cash out less than that. Anything under {minpayout} stays in your balance until it gets there, so please don't open a ticket to cash out a smaller amount.
-`7` Payouts are sent in crypto to the wallet you save on your desk. Double check the address, we can't get back a payment sent to a wrong one.
-`8` New suppliers can have **{maxlive}** codes live at once and their listings are checked by staff. That stops after {trusted} clean sales.
+`1` Only list unused codes that you own. Every code is checked when you add it and again before a buyer gets it.
+`2` List each code as the cape it really is. A wrong cape is a strike, and your share for it is taken back.
+`3` You set the price. We keep **{cut}%** of each sale.
+`4` The cheapest code sells first. At the same price, the older listing sells first.
+`5` Your money from a sale is held for **{hold} hours** ({newhold} while you're new) so buyers can report a bad code. Then it moves to your balance.
+`6` **The minimum payout is {minpayout}.** Please don't open a ticket to cash out less.
+`7` Payouts go in crypto to the wallet saved on your desk. Check the address. A payment sent to a wrong address can't be recovered.
+`8` New suppliers can have **{maxlive}** codes live at once, and staff check their listings. This stops after {trusted} clean sales.
 `9` **{strikes} strikes** and you're out. Your codes come off sale and your money is frozen while staff review it.
-`10` Don't sell a code here and somewhere else at the same time. Take it back off your desk first.
+`10` Don't sell a code here and somewhere else at the same time. Pull it from your desk first.
 
 ## apply.rules_button
 I agree to the rules
@@ -886,8 +884,8 @@ You need to agree to the supplier rules first. Run `/supply panel` and press **I
 The supplier rules are waiting for you in {channel}. Press **I agree to the rules** and your desk opens.
 
 ## apply.desk_intro
-You're all set, {mention}. This is your supplier desk. Everything you need is on the buttons below, and it updates on its own as you sell.
--# Lost it? Run `/supply panel` to post a fresh one.
+You're all set, {mention}. This is your supplier desk. Use the buttons below. It updates by itself as you sell.
+-# Lost it? Run `/supply panel` to post a new one.
 
 # Supplier desk (the panel in each supplier's private channel)
 
@@ -902,13 +900,12 @@ Your supplier desk is in {channel}.
 ## {ready} ready to cash out
 -# {held} still on hold from recent sales
 **Sold** {sold} codes · {gross} in sales · {earned} yours after our {cut}% fee
--# Our fee on suppliers is {cut}% of each sale. The rest is yours.
 
 ## desk.live
 **On the shelf** {listed} codes · **Waiting for a staff check** {review}
 
 ## desk.live_reserved
-**In a buyer's open order** {count}: they come back on the shelf if the order isn't paid in time
+**In a buyer's open order** {count} · back on the shelf if not paid in time
 
 ## desk.listings_title
 **Your listings**
@@ -1050,21 +1047,21 @@ taken back (bad code)
  · yours: {count} from {price}
 
 ## desk.market_footer
--# The cheapest code sells next. Prices here are listed prices (what you set); buyers pay that plus our service fee. Price under the cheapest listed one to sell first.
+-# The cheapest code sells next. These are listed prices. Buyers pay this plus our fee. List under the cheapest to sell first.
 
 ## desk.guide
 ### How pricing works
-You pick the price per code. When a buyer orders, the shop hands out the **cheapest** codes first. If two suppliers ask the same price, the code listed earlier goes first.
+You set the price per code. The cheapest codes sell first. At the same price, the older listing sells first.
 
-We keep **{cut}%** of the price and you get the rest. Your share is held for {hold} hours ({newhold} hours while you're new), then it lands in your balance.
+We keep **{cut}%** and you get the rest. Your share is held for {hold} hours ({newhold} while you're new), then it moves to your balance.
 
 **Tips**
-- Check **Market** to see the cheapest price for each cape.
-- Turn on **Undercut alerts** to hear when someone lists under you.
-- Cash out once you have **{minpayout}** or more.
+- **Market** shows the cheapest price for each cape.
+- **Undercut alerts** tell you when someone lists under you.
+- Cash out once you have **{minpayout}**.
 
 ## desk.undercut
-🔔 {mention}, someone just listed **{product}** at **{price}** ({market} on the shop), under your **{yours}**. Their codes sell before yours now. Use **Set price** on your desk if you want to match or beat it.
+🔔 {mention}, someone listed **{product}** at **{price}** ({market} on the shop), under your **{yours}**. Their codes now sell first. Use **Set price** on your desk to match or beat it.
 
 # Middleman
 
@@ -1084,21 +1081,21 @@ Trading with someone? Let staff hold the money.
 ## Middleman deals
 
 ## middleman.body
-Buying or selling something with another member? Open a deal and staff hold the payment in the middle. Nobody gets paid until both of you say it's done.
+Trading with another member? Open a deal and staff hold the payment until you both say it's done.
 
 ## middleman.steps
-`1` Choose the coin you're trading in from the menu.
-`2` Tag the other person, say what's being traded and for how much.
+`1` Pick the coin you're trading in.
+`2` Tag the other person and say what's traded and for how much.
 `3` Staff join the ticket and post where to send the money.
-`4` Once the goods change hands, staff release the payment.
+`4` Staff release the payment once the goods change hands.
 
 ## middleman.fee
 **Fee**
-**2%** of the deal value, **$5 minimum**
--# Deals up to $250 pay $5. Above that it's 2%. Decide between you who covers it. Network fees aren't included.
+**2%** of the deal, **$5 minimum**
+-# Deals up to $250 pay $5. You decide who pays it. Network fees are extra.
 
 ## middleman.problem
--# Stuck? Hit **Get staff** in the ticket and someone will jump in.
+-# Stuck? Press **Get staff** in the ticket.
 
 ## middleman.select_placeholder
 Choose a coin to open a deal
@@ -1160,12 +1157,12 @@ Use a middleman · Stay safe
 ## Trading
 
 ## trading.body
-Post what you're buying, selling or swapping. Deals here are between members, not with Capeify.
+Post what you're buying, selling or swapping. These deals are between members, not with Capeify.
 
 ## trading.rules
-**Keep it safe**
-`1` Use {middleman} for anything you can't afford to lose. Staff hold the money until both sides are happy.
-`2` Staff will never DM you first. Anyone who does is a scammer.
+**Stay safe**
+`1` Use {middleman} for anything you can't afford to lose.
+`2` Staff never DM you first. Anyone who does is a scammer.
 `3` No ads for other servers or shops.
 `4` Keep deals in this channel or a middleman ticket so there's a record.
 
@@ -1187,13 +1184,13 @@ How buying works, plus the words you'll see around.
 ## New here?
 
 ## guide.body
-Capeify is a marketplace for Minecraft stuff. Check the vouches, browse the market and pay with crypto.
+Capeify is a marketplace for Minecraft items. You pay with crypto.
 
 ## guide.buying
 **How buying works**
-`1` Find something you want. Hit **Make an offer** or **Buy it now** on its post. Cape codes go through the shop menu.
+`1` Find something you want and press **Make an offer** or **Buy it now** on its post. For cape codes, use the shop menu.
 `2` A private ticket opens. Only you and staff can see it.
-`3` You pay us, then you get your product.
+`3` You pay us, then you get your item.
 `4` The seller gets paid once you confirm.
 
 ## guide.glossary
@@ -1367,7 +1364,7 @@ Lowest price per cape · Posted by the bot
 ## Price changes
 
 ## prices.body
-The bot posts here every time a cape's lowest price changes, when one sells out and when it comes back. Buy in {shop}.
+The bot posts here when a cape's lowest price changes, sells out or comes back. Buy in {shop}.
 
 ## prices.down
 📉 {cape} dropped to **{price}** ~~{old}~~ (-{pct}%) · listed at {listed}
@@ -1434,13 +1431,13 @@ Role · Bonus entries
 ## Pick your pings
 
 ## roles.body
-Choose which notifications you want. Press a button to add the role, press it again to remove it.
+Press a button to get that role. Press it again to remove it.
 
 ## roles.list
-• **Update Ping** · Get notified for upcoming giveaways and news posted by me
-• **Store Sales Pings** · Get notified for global store sales
-• **Giveaway Pings** · Get notified for giveaways
-• **Discount Drops** · Get notified when we drop a discount code
+**Update Ping** · giveaways and news
+**Store Sales Pings** · store sales
+**Giveaway Pings** · giveaways
+**Discount Drops** · new discount codes
 
 ## roles.buttons
 1536243435017867314 | Update Ping | 🔔
@@ -1461,9 +1458,9 @@ Couldn't change that role. Ask staff to check the bot's permissions.
 ## Tag perks
 
 ## tagperks.body
-Put the Capeify server tag on your profile and you get:
+Wear the Capeify server tag on your profile and you get:
 **·** A special role and colour
-**·** **+{bonus}** bonus entry in every giveaway, counted when the winners are drawn
+**·** **+{bonus}** giveaway entry, counted at the draw
 **·** First look at restocks
 
 ## banner.giveaways.headline
@@ -1482,7 +1479,7 @@ Hit Enter. The bot picks winners at random.
 ## Giveaways
 
 ## giveaways.body
-Giveaways get posted here. Press **Enter** on one to join. The bot picks the winners when the timer ends.
+Press **Enter** on a giveaway to join. The bot picks the winners when the timer ends.
 
 ## giveaway.title
 ### 🎁 {prize}
@@ -1497,7 +1494,7 @@ Enter
 
 ## giveaway.entered
 You're in. Good luck!
--# Wear the Capeify server tag before the draw and you get extra entries.
+-# Wear the Capeify server tag at the draw for extra entries.
 
 ## giveaway.entered_tag
 You're in with **{entries} entries** (+{bonus} for wearing the Capeify tag). Keep it on until the draw. Good luck!
@@ -1573,16 +1570,16 @@ Instant delivery · Crypto only
 ## Welcome to Capeify
 
 ## welcome.body
-Cape codes, delivered by the bot the second your payment lands. No waiting on staff, no DMs, no stress.
+The bot delivers your cape code as soon as your payment lands. No waiting on staff and no DMs.
 
 ## welcome.channels
 **Where to go**
 {shop} · buy cape codes
-{guide} · new here? start with this
-{payments} · coins we take and how paying works
-{vouches} · proof from real orders
-{support} · need a hand? open a ticket
-{general} · hang out and chat
+{guide} · start here if you're new
+{payments} · coins we take
+{vouches} · reviews from real orders
+{support} · open a ticket
+{general} · chat
 
 # Payments
 
@@ -1602,7 +1599,7 @@ LTC · BTC · ETH · SOL · USDT · USDC · DAI
 ## Paying with crypto
 
 ## payments.body
-Every order gets its own payment address and exact amount. The bot watches it and hands over your code once it confirms.
+Each order gets its own address and exact amount. The bot sends your code once the payment confirms.
 
 ## payments.coins
 **Coins we take**
@@ -1610,17 +1607,17 @@ Every order gets its own payment address and exact amount. The bot watches it an
 
 ## payments.how
 **How it goes**
-`1` Pick your coin when you open an order.
-`2` Send the **exact** amount shown to the address in your ticket.
-`3` Wait for the network to confirm. LTC and SOL are the quickest.
-`4` Your code drops in the ticket and your DMs.
+`1` Pick a coin when you open an order.
+`2` Send the **exact** amount to the address in your ticket.
+`3` Wait for the network to confirm. LTC and SOL are fastest.
+`4` Your code arrives in the ticket and your DMs.
 
 ## payments.notes
 **Good to know**
-Send it in one transaction. Network fees are on you.
-You have 30 minutes to send payment. If time runs out, just open a new one.
-USDT, USDC and DAI are on Ethereum (ERC-20) only. Don't send them on other chains.
--# Sent the wrong amount or the wrong coin? Hit **Get staff** in your ticket right away.
+Send it in one transaction. You pay the network fee.
+You have 30 minutes to pay. If time runs out, open a new order.
+USDT, USDC and DAI are Ethereum (ERC-20) only.
+-# Wrong amount or wrong coin? Press **Get staff** in your ticket right away.
 
 # Support
 
@@ -1643,11 +1640,11 @@ Private tickets · Fast replies
 Open a ticket and tell us what's up. Only you and staff can see it.
 
 ## support.topics
-**Good reasons to open one**
+**Open one if**
 A code didn't work
-Payment sent but no code
-Questions before you buy
-Supplier or partner stuff
+You paid but got no code
+You have a question before buying
+You want to supply or partner with us
 
 ## support.button
 Open a ticket
@@ -1692,25 +1689,25 @@ Read before opening a ticket
 
 ## faq.body
 **How fast do I get my code?**
-Right after your payment confirms. Usually a couple of minutes.
+A few minutes, once your payment confirms.
 
 **How do I redeem it?**
-Follow the full claim steps here: https://discord.com/channels/1472349516416942295/1580722043677179925
+Follow the steps here: https://discord.com/channels/1472349516416942295/1580722043677179925
 
-**Why is one listing cheaper than another?**
-Suppliers set their own prices. We always sell you the cheapest one first.
+**Why do prices differ?**
+Suppliers set their own prices. You always get the cheapest code first.
 
 **Do you check codes?**
-Twice. Once when your ticket opens and again right before we send it. If one fails, the bot swaps in the next one.
+Yes. Once when your ticket opens and again before delivery. If one fails, the bot sends another.
 
-**What if I get the wrong cape, or the code doesn't work?**
-Hit **Report a problem** in your order ticket within 24 hours. You get a replacement or a refund, and the supplier pays for it.
+**Wrong cape, or the code doesn't work?**
+Press **Report a problem** in your order ticket within 24 hours. You get a replacement or a refund.
 
 **Can I pay with card or PayPal?**
-Not right now. Crypto only.
+No. Crypto only.
 
-**Will staff ever DM me first?**
-Never. Anyone DMing you claiming to be staff is a scammer.
+**Will staff DM me first?**
+Never. Anyone who does is a scammer.
 
 ## banner.strip.support
 Support
@@ -1733,12 +1730,12 @@ New shop · New channels
 ### We're rebuilding
 
 ## maint.body
-Capeify is getting a fresh setup. The old channels are tucked away while we put the new shop together, so there's nothing to click just yet.
+Capeify is getting a new setup. The old channels are hidden while we build the new shop.
 
-Stay in the server. The new channels will show up for you on their own once we're done.
+Stay in the server. The new channels appear by themselves when we're done.
 
 ## maint.footer
--# Updates land here first. Staff only talk to you inside tickets, so ignore any DMs claiming otherwise.
+-# Staff only talk to you in tickets. Ignore DMs that say otherwise.
 
 ## maint.topic
 Capeify is being rebuilt. Back soon.
