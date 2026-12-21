@@ -113,7 +113,7 @@ addColumn('ALTER TABLE suppliers ADD COLUMN frozen INTEGER DEFAULT 0');
 // Added for fake listing protection.
 for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TABLE suppliers ADD COLUMN trusted INTEGER DEFAULT 0', 'ALTER TABLE suppliers ADD COLUMN strikes INTEGER DEFAULT 0', 'ALTER TABLE codes ADD COLUMN review_id INTEGER', 'ALTER TABLE orders ADD COLUMN pay_seen_at INTEGER',
   // Website store (src/store): where the order came from, a hash of the buyer's private link, a hash of their IP.
-  'ALTER TABLE orders ADD COLUMN fee_cents INTEGER DEFAULT 0', 'ALTER TABLE payouts ADD COLUMN coin_units TEXT', 'ALTER TABLE payouts ADD COLUMN approved_at INTEGER', 'ALTER TABLE payouts ADD COLUMN approved_by TEXT', 'ALTER TABLE payouts ADD COLUMN tx TEXT', 'ALTER TABLE payouts ADD COLUMN msg TEXT', 'ALTER TABLE payouts ADD COLUMN resolved_at INTEGER', "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT',
+  'ALTER TABLE orders ADD COLUMN fee_cents INTEGER DEFAULT 0', 'ALTER TABLE orders ADD COLUMN fee_discount INTEGER DEFAULT 0', 'ALTER TABLE payouts ADD COLUMN coin_units TEXT', 'ALTER TABLE payouts ADD COLUMN approved_at INTEGER', 'ALTER TABLE payouts ADD COLUMN approved_by TEXT', 'ALTER TABLE payouts ADD COLUMN tx TEXT', 'ALTER TABLE payouts ADD COLUMN msg TEXT', 'ALTER TABLE payouts ADD COLUMN resolved_at INTEGER', "ALTER TABLE orders ADD COLUMN source TEXT DEFAULT 'discord'", 'ALTER TABLE orders ADD COLUMN web_token_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_ip_hash TEXT', 'ALTER TABLE orders ADD COLUMN web_email TEXT', 'ALTER TABLE orders ADD COLUMN web_token_enc TEXT',
   'ALTER TABLE codes ADD COLUMN pull_on_release INTEGER DEFAULT 0',
   'ALTER TABLE codes ADD COLUMN pending_price_cents INTEGER']) {
   addColumn(sql);
@@ -246,19 +246,19 @@ const orders = {
     db.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
   },
   /** Reserves the cheapest N codes and creates the order. Returns order or null if not enough stock. */
-  /** extra: { source, webTokenHash, webIpHash, maxTotalCents } for website orders. maxTotalCents: null if the price went up. */
+  /** extra: { feeDiscount } for CAPE tag wearers, plus { source, webTokenHash, webIpHash, maxTotalCents } for website orders. maxTotalCents: null if the price went up. */
   reserve(userId, productId, qty, coin, holdMinutes, extra = {}) {
     return tx(() => {
       if (db.prepare(`SELECT 1 FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId)) return null;
       const picks = products.cheapest(productId, qty, userId);
       if (picks.length < qty) return null;
       const sub = picks.reduce((s, c) => s + c.price_cents, 0);
-      const fee = buyerFee(sub);
+      const fee = buyerFee(sub, extra.feeDiscount || 0);
       const total = sub + fee;
       if (extra.maxTotalCents != null && total > extra.maxTotalCents) return { priceChanged: true, total_cents: total };
       const t = now();
-      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, fee_cents, coin, created_at, expires_at, source, web_token_hash, web_ip_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(userId, productId, qty, total, fee, coin, t, t + holdMinutes * 60000,
+      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, fee_cents, fee_discount, coin, created_at, expires_at, source, web_token_hash, web_ip_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(userId, productId, qty, total, fee, extra.feeDiscount || 0, coin, t, t + holdMinutes * 60000,
         extra.source || 'discord', extra.webTokenHash || null, extra.webIpHash || null).lastInsertRowid;
       const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
       for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
@@ -308,7 +308,7 @@ const orders = {
       if (!db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`).run(id, next.id).changes) throw new Error('race');
       if (reprice) {
         const sub = db.prepare(`SELECT COALESCE(SUM(price_cents),0) s FROM codes WHERE order_id = ? AND status = 'reserved'`).get(id).s;
-        const fee = buyerFee(sub);
+        const fee = buyerFee(sub, o.fee_discount || 0);
         db.prepare('UPDATE orders SET total_cents = ?, fee_cents = ? WHERE id = ?').run(sub + fee, fee, id);
       }
       return next.id;
@@ -369,6 +369,7 @@ const suppliers = {
   setStatus: (id, status) =>
     db.prepare(`INSERT INTO suppliers (user_id, status, created_at) VALUES (?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET status = excluded.status`).run(id, status, now()),
+  openPayouts: (id) => db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) s FROM payouts WHERE supplier_id = ? AND status IN ('requested', 'approved')`).get(id),
   pendingCents: (id) => db.prepare(`SELECT COALESCE(SUM(amount_cents),0) s FROM ledger WHERE supplier_id = ? AND state IN ('held', 'frozen')`).get(id).s,
   releaseMatured() {
     return tx(() => {

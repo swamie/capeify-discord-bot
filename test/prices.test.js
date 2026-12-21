@@ -157,6 +157,23 @@ test('supplier-changes: who changed the price, from what to what, and who was ch
   assert.match(last, /still <#9002> at \$31/);
 });
 
+test('a cape price change pings that cape role in price-changes, and only that one', async () => {
+  setting.set('panelch.prices', 'pricech');
+  setting.set(`caperole.${pid}`, '777');
+  const client = fakeClient();
+  await prices.check(client);
+  assert.match(await setPrice(B, 29), /Updated/);
+  await prices.check(client);
+  const [post] = client.in('pricech');
+  assert.match(text(post.payload), /dropped to .*<@&777>/);
+  assert.deepEqual(post.payload.allowedMentions.roles, ['777']);
+  const panel = text(require('../src/features/panels').rolesPanel().payload());
+  assert.match(panel, /Cape price pings/);
+  assert.match(panel, new RegExp(`"custom_id":"rc:${pid}"`));
+  assert.doesNotMatch(panel, /Store Sales|Discount Drops/);
+  setting.set(`caperole.${pid}`, '');
+});
+
 test('every staff-actions post pings the staff ping role; other logs do not', async () => {
   guild.set('logActions', 'actions');
   guild.set('logOrders', 'orders');

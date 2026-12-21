@@ -16,6 +16,7 @@ const ROUTES = [
   ['tk:', panels.handle],
   ['gw:', panels.handle],
   ['rr:', panels.handle],
+  ['rc:', panels.handle],
   ['support:', panels.handle],
   ['funds:', funds.handle],
   ['rep:', trust.handle],

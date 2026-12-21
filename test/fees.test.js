@@ -63,6 +63,30 @@ test('shop panel and picker show the price buyers pay, fee included', () => {
   assert.match(pick, /1 for \$0\.70/);
 });
 
+test('CAPE tag wearers pay half the service fee, and keep it if a bad code is swapped', () => {
+  assert.equal(buyerFee(1000, 50), 38);
+  assert.equal(buyerFee(20, 50), 25, 'half the minimum too');
+  clearShelf();
+  const bad = list('sA', 1000);
+  list('sA', 1000);
+  const o = orders.reserve('buyer-tag', pid, 1, 'ltc', 30, { feeDiscount: 50 });
+  assert.equal(o.fee_cents, 38);
+  assert.equal(o.total_cents, 1038);
+  orders.swapBad(o.id, bad, true);
+  assert.equal(orders.get(o.id).fee_cents, 38, 'a swapped code keeps the discount');
+  const txt = JSON.stringify(shop.orderCard(orders.get(o.id)).payload().components.map((c) => c.toJSON()));
+  assert.match(txt, /Service fee \(3\.75%\): \*\*\$0\.38\*\*/);
+  orders.release(o.id, 'cancelled');
+  clearShelf();
+  list('sA', 1000);
+  const tagged = JSON.stringify(shop.chooser('buyer-tag2', pid, 50).components.map((c) => (c.toJSON ? c.toJSON() : c)));
+  assert.match(tagged, /1 for \$10\.38/);
+  assert.match(tagged, /you get 50% off the service fee/);
+  const plain = JSON.stringify(shop.chooser('buyer-tag3', pid).components.map((c) => (c.toJSON ? c.toJSON() : c)));
+  assert.match(plain, /1 for \$10\.75/);
+  assert.match(plain, /Wear the CAPE server tag/);
+});
+
 test('a supplier buying never gets their own codes', () => {
   clearShelf();
   list('sMe', 20);
