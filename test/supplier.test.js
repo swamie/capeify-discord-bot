@@ -116,6 +116,41 @@ test('undercut alerts toggle', async () => {
   assert.match(text(r.out.updates[0]), /Undercut alerts: off/);
 });
 
+test('staff close a supplier ticket only after a confirm that shows their stock and money', async () => {
+  const admin = { permissions: { has: () => true }, roles: { cache: new Map() } };
+  const S = '333';
+  suppliers.setStatus(S, 'approved');
+  setting.set(`supch.${S}`, 'desk-333');
+  const desk = JSON.stringify(sup._test.panelCard(S).payload().components.map((c) => c.toJSON()));
+  assert.match(desk, new RegExp(`sup:t:close:${S}`), 'the desk has the staff close button');
+
+  const asSupplier = fake(`sup:t:close:${S}`, S);
+  await sup.handle(asSupplier.i);
+  assert.match(text(asSupplier.out.replies[0]), /Only staff/);
+
+  const ask = fake(`sup:t:close:${S}`, '9', { member: admin });
+  await sup.handle(ask.i);
+  const confirm = text(ask.out.replies[0]);
+  assert.match(confirm, /Close <@333>'s supplier ticket\?/);
+  assert.match(confirm, /Ready to cash out \*\*\$0\*\*/);
+  assert.match(confirm, /codes stay on sale/);
+  assert.match(confirm, new RegExp(`sup:t:closeok:${S}`));
+
+  const elsewhere = fake(`sup:t:closeok:${S}`, '9', { member: admin, channel: { id: 'other' } });
+  await sup.handle(elsewhere.i);
+  assert.match(text(elsewhere.out.updates[0]), /supplier's own ticket channel/);
+  assert.equal(setting.get(`supch.${S}`), 'desk-333', 'nothing closed from the wrong channel');
+
+  const no = fake(`sup:t:closeno:${S}`, '9', { member: admin });
+  await sup.handle(no.i);
+  assert.match(text(no.out.updates[0]), /Not closed/);
+
+  suppliers.setStatus(S, 'pending');
+  const pending = fake(`sup:t:close:${S}`, '9', { member: admin });
+  await sup.handle(pending.i);
+  assert.match(text(pending.out.replies[0]), /Accept or decline it first/);
+});
+
 test('/vet remove takes a pending or approved supplier off the list, codes pulled, can apply again', async () => {
   const C = '333';
   const P = '444';

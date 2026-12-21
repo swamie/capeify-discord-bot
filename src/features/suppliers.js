@@ -190,10 +190,12 @@ function applicationCard(uid, a, status) {
     .row(button(`sup:t:accept:${uid}`, t('apply.accept_button'), ButtonStyle.Success, '✅'), button(`sup:t:decline:${uid}`, t('apply.decline_button'), ButtonStyle.Danger));
 }
 
+const closeButton = (uid) => button(`sup:t:close:${uid}`, t('desk.btn_close'), ButtonStyle.Secondary);
+
 function rulesCard(uid, readAt) {
   const c = new Card().text(t('apply.rules_title')).text(t('apply.rules', vars()));
   if (readAt) return c.divider().text(t('apply.rules_read', { mention: `<@${uid}>`, time: stamp(readAt) }));
-  return c.row(button(`sup:t:read:${uid}`, t('apply.rules_button'), ButtonStyle.Success, '📜'));
+  return c.row(button(`sup:t:read:${uid}`, t('apply.rules_button'), ButtonStyle.Success, '📜'), closeButton(uid));
 }
 
 async function applyToStaffLog(interaction, uid, a) {
@@ -278,6 +280,7 @@ function panelCard(uid) {
   c.row(b('add', 'desk.btn_add', ButtonStyle.Success), b('price', 'desk.btn_price', ButtonStyle.Secondary, !listings.length), b('pull', 'desk.btn_pull', ButtonStyle.Secondary, !listings.length && !live.reserved))
     .row(b('wallets', 'desk.btn_wallets', ButtonStyle.Primary), b('cashout', 'desk.btn_cashout', ButtonStyle.Secondary, !wallets.length || s.balance_cents < min), b('sales', 'desk.btn_sales'))
     .row(b('market', 'desk.btn_market'), b('guide', 'desk.btn_guide'), b('pings', on ? 'desk.btn_pings_on' : 'desk.btn_pings_off', on ? ButtonStyle.Success : ButtonStyle.Secondary))
+    .row(closeButton(uid))
     .text(t('desk.footer', { ...vars(), updated: `<t:${Math.floor(Date.now() / 1000)}:R>` }));
   return c;
 }
@@ -614,6 +617,36 @@ async function handleTicket(interaction) {
 
   if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
   const s = suppliers.get(target);
+
+  // Closing only deletes the channel. Codes, balance and payouts live in the database and keep working:
+  // supplier messages fall back to DMs, and /supply panel opens a new desk channel.
+  if (action === 'close') {
+    if (s?.status === 'pending') return interaction.reply(note(t('desk.close_pending')));
+    const live = suppliers.liveCounts(target);
+    const pay = suppliers.openPayouts(target);
+    const summary = t('desk.close_confirm', {
+      mention: `<@${target}>`, listed: live.available, review: live.review, reserved: live.reserved,
+      ready: usd(s?.balance_cents || 0), held: usd(suppliers.pendingCents(target)), payouts: pay.n, payout_total: usd(pay.s),
+    });
+    return interaction.reply({
+      ...new Card().text(summary)
+        .row(button(`sup:t:closeok:${target}`, t('desk.close_yes'), ButtonStyle.Danger), button(`sup:t:closeno:${target}`, t('desk.close_no'), ButtonStyle.Secondary))
+        .payload({ ephemeral: true }),
+    });
+  }
+  if (action === 'closeno') return interaction.update(asEdit(note(t('desk.close_cancelled'))));
+  if (action === 'closeok') {
+    if (s?.status === 'pending') return interaction.update(asEdit(note(t('desk.close_pending'))));
+    if (setting.get(deskKey(target)) !== interaction.channel.id) return interaction.update(asEdit(note(t('desk.close_wrong_channel'))));
+    await interaction.update(asEdit(note(t('desk.close_done'))));
+    const tk = tickets.byChannel(interaction.channel.id);
+    if (!(await require('./transcripts').closeTicket(interaction, target, 10000))) return;
+    if (tk) tickets.close(tk.id);
+    for (const k of [deskKey(target), panelKey(target), appKey(target)]) setting.set(k, null);
+    await notifySupplier(client, target, t('desk.closed_dm'));
+    await guild.log(client, new Card().text(t('desk.closed_log', { staff: `<@${uid}>`, mention: `<@${target}>` })).payload(), 'suppliers');
+    return;
+  }
 
   if (action === 'accept') {
     if (s?.status === 'approved') return interaction.reply(note(t('apply.already_decided')));

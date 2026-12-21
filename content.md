@@ -77,6 +77,12 @@ Cheapest code right now is **{price}**. The cheapest code always sells first.
 Pick a coin and how many.
 -# Prices include our {fee}% service fee (at least {feemin} per order). You see the total before you open the order.
 
+## shop.tag_discount_on
+-# You wear the CAPE server tag, so you get {pct}% off the service fee.
+
+## shop.tag_discount_off
+-# Wear the CAPE server tag on your profile to get {pct}% off the service fee.
+
 ## shop.summary
 ---
 **Your order**
@@ -414,7 +420,7 @@ Every vouch here comes from a finished order. The bot posts it and nobody can ed
 # Suppliers
 
 ## banner.supplier.headline
-Sell With Us
+Become A Supplier
 
 ## banner.supplier.pill
 Your price
@@ -952,6 +958,40 @@ Undercut alerts: on
 ## desk.btn_pings_off
 Undercut alerts: off
 
+## desk.btn_close
+Close ticket (staff)
+
+## desk.close_confirm
+### Close {mention}'s supplier ticket?
+On sale **{listed}** · waiting for a staff check **{review}** · in open orders **{reserved}**
+Ready to cash out **{ready}** · on hold **{held}** · open payouts **{payouts}** ({payout_total})
+
+Closing saves a transcript and deletes this channel. Nothing else changes. Their codes stay on sale, their money stays in their balance and open payouts still work. The bot DMs them from now on, and `/supply panel` opens a new desk.
+
+## desk.close_yes
+Close ticket
+
+## desk.close_no
+Keep it open
+
+## desk.close_cancelled
+Not closed.
+
+## desk.close_pending
+This application hasn't been decided yet. Accept or decline it first.
+
+## desk.close_wrong_channel
+Press this in the supplier's own ticket channel.
+
+## desk.close_done
+Closing this ticket in 10 seconds.
+
+## desk.closed_dm
+Staff closed your supplier ticket. Your codes and balance are unchanged. Run `/supply panel` to open your desk again.
+
+## desk.closed_log
+{staff} closed {mention}'s supplier ticket.
+
 ## desk.not_yours
 That button isn't for you.
 
@@ -1184,21 +1224,20 @@ How buying works, plus the words you'll see around.
 ## New here?
 
 ## guide.body
-Capeify is a marketplace for Minecraft items. You pay with crypto.
+Capeify sells Minecraft cape codes. You pay with crypto and the bot delivers your code.
 
 ## guide.buying
 **How buying works**
-`1` Find something you want and press **Make an offer** or **Buy it now** on its post. For cape codes, use the shop menu.
-`2` A private ticket opens. Only you and staff can see it.
-`3` You pay us, then you get your item.
-`4` The seller gets paid once you confirm.
+`1` Pick a cape from the shop menu.
+`2` Choose a coin and how many. A private ticket opens that only you and staff can see.
+`3` Send the exact amount shown in your ticket.
+`4` The bot sends your code once the payment confirms.
 
 ## guide.glossary
 **Words you'll see**
-**C/O** · Current offer. The highest offer so far.
-**BIN** · Buy it now. Pay this and it's yours.
-**MM** · Middleman. We hold the money until both sides are happy.
-**Vouch** · A review from a finished deal.
+**MM** · Middleman. Staff hold the money in a trade until both sides are happy.
+**Vouch** · A review from a finished order.
+**Service fee** · What we add on top of the cape price. CAPE tag wearers pay less.
 
 # Info panels
 
@@ -1434,16 +1473,26 @@ Role · Bonus entries
 Press a button to get that role. Press it again to remove it.
 
 ## roles.list
-**Update Ping** · giveaways and news
-**Store Sales Pings** · store sales
+**General pings**
+**Update Ping** · news and server updates
 **Giveaway Pings** · giveaways
-**Discount Drops** · new discount codes
 
 ## roles.buttons
 1536243435017867314 | Update Ping | 🔔
-1477731964986462279 | Store Sales Pings | 🛒
 1477732025833226320 | Giveaway Pings | 🎉
-1477805286726176920 | Discount Drops | 🏷️
+
+## roles.capes
+**Cape price pings**
+Pick a cape to get pinged in {prices} when its price changes, it sells out or it comes back.
+
+## roles.cape_role_name
+{cape} pings
+
+## roles.cape_added
+You'll get pinged when **{cape}** changes price. Press it again to stop.
+
+## roles.cape_removed
+You won't get pinged for **{cape}** any more.
 
 ## roles.added
 Added **{role}**. Press it again to remove it.
@@ -1458,10 +1507,10 @@ Couldn't change that role. Ask staff to check the bot's permissions.
 ## Tag perks
 
 ## tagperks.body
-Wear the Capeify server tag on your profile and you get:
-**·** A special role and colour
+Wear the CAPE server tag on your profile and you get:
+**·** **{discount}% off** the service fee on every cape order
 **·** **+{bonus}** giveaway entry, counted at the draw
-**·** First look at restocks
+**·** A special role and colour
 
 ## banner.giveaways.headline
 Giveaways

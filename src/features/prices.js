@@ -16,16 +16,19 @@ function current() {
 
 const pricesOf = (snap) => Object.fromEntries(Object.entries(snap).map(([id, v]) => [id, v.price]));
 
-function diff(before, now, labelOf) {
+// pingOf(id) returns a role mention to put after that cape's line, or ''.
+function diff(before, now, labelOf, pingOf = () => '') {
   const lines = [];
   for (const [id, price] of Object.entries(now)) {
     if (!(id in before)) continue;
     const old = before[id];
     if (old === price) continue;
     const vars = { cape: labelOf(Number(id)), old: old == null ? '' : usdExact(withFee(old)), price: price == null ? '' : usdExact(withFee(price)), listed: price == null ? '' : usdExact(price) };
-    if (old == null) lines.push(t('prices.restock', vars));
-    else if (price == null) lines.push(t('prices.soldout', vars));
-    else lines.push(t(price < old ? 'prices.down' : 'prices.up', { ...vars, pct: Math.round((Math.abs(withFee(price) - withFee(old)) / withFee(old)) * 100) }));
+    const ping = pingOf(Number(id));
+    const line = old == null ? t('prices.restock', vars)
+      : price == null ? t('prices.soldout', vars)
+        : t(price < old ? 'prices.down' : 'prices.up', { ...vars, pct: Math.round((Math.abs(withFee(price) - withFee(old)) / withFee(old)) * 100) });
+    lines.push(ping ? `${line} ${ping}` : line);
   }
   return lines;
 }
@@ -89,11 +92,18 @@ async function check(client) {
     const time = `<t:${Math.floor(Date.now() / 1000)}:R>`;
 
     const chId = setting.get('panelch.prices');
-    const lines = diff(pricesOf(before), pricesOf(now), labelOf);
+    const pinged = [];
+    const pingOf = (id) => {
+      const role = setting.get(`caperole.${id}`);
+      if (!role) return '';
+      pinged.push(role);
+      return `<@&${role}>`;
+    };
+    const lines = diff(pricesOf(before), pricesOf(now), labelOf, pingOf);
     if (chId && lines.length) {
       const ch = await client.channels.fetch(chId).catch(() => null);
       if (ch?.isTextBased?.()) {
-        await ch.send(new Card().text(lines.join('\n')).text(t('prices.footer', { time })).payload())
+        await ch.send(new Card().text(lines.join('\n')).text(t('prices.footer', { time })).payload({ allowedMentions: { roles: pinged } }))
           .catch((e) => console.error('price post', e.message));
       }
     }

@@ -1,9 +1,9 @@
 // Info panels, middleman, trading and giveaways.
-const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder } = require('discord.js');
+const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder, PermissionFlagsBits } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
 const transcripts = require('./transcripts');
-const { tickets, giveaways, setting } = require('../db');
+const { tickets, giveaways, setting, products } = require('../db');
 const tag = require('./tag');
 const guild = require('../guild');
 
@@ -25,7 +25,7 @@ function tosPanel() {
   return card;
 }
 const newsPanel = simple('news', 'body');
-const tagperksPanel = () => new Card().banner('tagperks').text(t('tagperks.title')).text(t('tagperks.body', { bonus: tag.bonusEntries() })).text(t('brand.footer'));
+const tagperksPanel = () => new Card().banner('tagperks').text(t('tagperks.title')).text(t('tagperks.body', { bonus: tag.bonusEntries(), discount: require('../fees').tagFeeDiscount() })).text(t('brand.footer'));
 const giveawaysPanel = simple('giveaways', 'body');
 const guidePanel = simple('guide', 'body', 'buying', 'glossary');
 const vouchesPanel = simple('vouches', 'body');
@@ -49,10 +49,29 @@ function pingRoles() {
     .map(([id, label, emoji]) => ({ id, label: label || 'Role', emoji: emoji || undefined }));
 }
 
+// One ping role per cape, made the first time someone asks for it and kept in setting caperole.<product id>.
+// The price-changes post mentions it whenever that cape's lowest price changes, sells out or comes back.
+const capeRole = (pid) => setting.get(`caperole.${pid}`);
+
+async function ensureCapeRole(g, p) {
+  const id = capeRole(p.id);
+  if (id && (g.roles.cache.get(id) || (await g.roles.fetch(id).catch(() => null)))) return id;
+  const canMentionAll = g.members.me?.permissions.has(PermissionFlagsBits.MentionEveryone);
+  const role = await g.roles.create({ name: t('roles.cape_role_name', { cape: p.name }).slice(0, 100), mentionable: !canMentionAll, reason: 'Cape price pings' });
+  setting.set(`caperole.${p.id}`, role.id);
+  return role.id;
+}
+
 function rolesPanel() {
   const c = new Card().banner('roles').text(t('roles.title')).text(t('roles.body')).divider().text(t('roles.list'));
   const btns = pingRoles().map((r) => button(`rr:${r.id}`, r.label, ButtonStyle.Secondary, r.emoji));
   for (let i = 0; i < btns.length; i += 5) c.row(...btns.slice(i, i + 5));
+  const capes = products.all().slice(0, 20);
+  if (capes.length) {
+    c.divider().text(t('roles.capes', { prices: chan('prices') }));
+    const cb = capes.map((p) => button(`rc:${p.id}`, p.name.slice(0, 80), ButtonStyle.Secondary, require('../capes').selectEmoji(p)));
+    for (let i = 0; i < cb.length; i += 5) c.row(...cb.slice(i, i + 5));
+  }
   return c;
 }
 
@@ -231,6 +250,22 @@ async function handle(interaction) {
     }
   }
 
+  if (id.startsWith('rc:')) {
+    const p = products.get(Number(id.slice(3)));
+    if (!p || !interaction.inGuild()) return interaction.reply(note(t('common.error')));
+    try {
+      const roleId = await ensureCapeRole(interaction.guild, p);
+      const member = await interaction.guild.members.fetch(uid);
+      const has = member.roles.cache.has(roleId);
+      if (has) await member.roles.remove(roleId, 'Cape price pings');
+      else await member.roles.add(roleId, 'Cape price pings');
+      return interaction.reply(note(t(has ? 'roles.cape_removed' : 'roles.cape_added', { cape: p.label })));
+    } catch (e) {
+      console.error('cape ping role', e.message);
+      return interaction.reply(note(t('roles.error')));
+    }
+  }
+
   if (id.startsWith('gw:enter:')) {
     const g = giveaways.get(Number(id.split(':')[2]));
     if (!g || g.ended) return interaction.reply(note(t('common.error')));
@@ -243,6 +278,6 @@ async function handle(interaction) {
 }
 
 module.exports = {
-  welcomePanel, rolesPanel, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel,
+  welcomePanel, rolesPanel, capeRole, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel,
   middlemanFee, startGiveaway, endGiveaways, handle, giveawayCard, ticketButtons,
 };
