@@ -48,18 +48,25 @@ function view(ch, id) {
 }
 const show = (ch, id, value) => ch.permissionOverwrites.edit(id, { ViewChannel: value }, { reason: REASON });
 const isCategory = (c) => c.type === ChannelType.GuildCategory;
+const label = (c) => (isCategory(c) ? `category ${c.name}` : `#${c.name}`);
 
+const canSee = (ch, role) => ch.permissionsFor(role).has(P.ViewChannel);
+
+/** The bot's own #verify, never a channel that only shares the name: this one is opened to everyone. */
 async function ensureChannel(guild) {
   const { entries } = maint._plan(guild);
   const e = entries.find((x) => x.def.gate);
+  const staff = guildCfg.get('staffRole');
   let ch = e.match;
   if (!ch) {
-    ch = await guild.channels.create({ name: e.def.name, type: ChannelType.GuildText, position: 0, permissionOverwrites: maint._channelOverwrites(guild, e.cat, e.def, guildCfg.get('staffRole')), reason: REASON });
-  } else await maint._applyManaged(guild, ch, e.cat, e.def, guildCfg.get('staffRole'));
-  setting.set('panelch.verify', ch.id);
+    ch = await guild.channels.create({ name: e.def.name, type: ChannelType.GuildText, position: 0, permissionOverwrites: maint._channelOverwrites(guild, e.cat, e.def, staff), reason: REASON });
+    setting.set('verify.channel', ch.id);
+  } else await maint._applyManaged(guild, ch, e.cat, e.def, staff);
   const recent = await ch.messages.fetch({ limit: 30 });
   if (!recent.some((m) => m.author.id === guild.client.user.id && JSON.stringify(m.components).includes('verify:go'))) await ch.send(panel().payload());
-  const open = entries.filter((x) => x.def.open && x.match).map((x) => x.match);
+  // A private channel with a name like the rules channel's stays private.
+  const open = entries.filter((x) => x.def.open && x.match).map((x) => x.match)
+    .filter((c) => canSee(c, guild.roles.everyone) || view(c, guildCfg.get('verifiedRole')) === true);
   return { ch, open };
 }
 
@@ -78,23 +85,24 @@ async function turnOn(guild, role) {
   const stay = new Set([way.ch.id, ...way.open.map((c) => c.id)]);
   const all = guild.roles.everyone;
   // Only what members can see today. A private channel must not open up to the verified role.
-  const list = [...guild.channels.cache.values()].filter((c) => !c.isThread?.() && !stay.has(c.id) && c.permissionsFor(all).has(P.ViewChannel))
-    .sort((a, b) => isCategory(b) - isCategory(a));
+  const seen = [...guild.channels.cache.values()].filter((c) => !c.isThread?.() && !stay.has(c.id) && canSee(c, all))
+    .sort((x, y) => isCategory(y) - isCategory(x));
+  const list = seen.filter((c) => !maint._blocksRole(c));
   const keep = saved();
-  for (const c of list) keep[c.id] ??= { all: view(c, all.id), role: view(c, role.id) };
+  for (const c of [...list, ...way.open]) keep[c.id] ??= { all: view(c, all.id), role: view(c, role.id) };
   setting.set('verify.saved', JSON.stringify(keep));
-  const r = { hidden: 0, failed: [], channel: way.ch, open: way.open };
+  const r = { hidden: 0, failed: [], channel: way.ch, open: way.open, skipped: seen.filter((c) => maint._blocksRole(c)).map(label) };
   for (const c of list) {
     try {
       await show(c, role.id, true); // first, so verified members never lose the channel
       await show(c, all.id, false);
       if (!isCategory(c)) r.hidden++;
     } catch (e) {
-      r.failed.push(`${isCategory(c) ? 'category ' : '#'}${c.name}: ${e.message}`);
+      r.failed.push(`${label(c)}: ${e.message}`);
     }
   }
   // A category's new permissions also reach channels that had the same ones, which could have hidden these.
-  for (const c of way.open) await show(c, all.id, true).catch((e) => r.failed.push(`#${c.name}: ${e.message}`));
+  for (const c of way.open) await show(c, all.id, true).catch((e) => r.failed.push(`${label(c)}: ${e.message}`));
   return r;
 }
 
@@ -102,38 +110,45 @@ async function turnOn(guild, role) {
 async function turnOff(guild) {
   await guild.channels.fetch();
   const role = guildCfg.get('verifiedRole');
+  const roleGone = !guild.roles.cache.has(role); // Discord drops its permissions with it, so locked and made private look the same
   const all = guild.roles.everyone.id;
   const keep = saved();
-  const r = { shown: 0, failed: [], left: [] };
-  const list = [...guild.channels.cache.values()].filter((c) => !c.isThread?.() && view(c, role) === true && view(c, all) === false)
-    .sort((a, b) => isCategory(b) - isCategory(a));
-  for (const c of list) {
+  const list = [...guild.channels.cache.values()].filter((c) => !c.isThread?.()).sort((a, b) => isCategory(b) - isCategory(a));
+  const r = { shown: 0, failed: [], roleGone, left: list.filter((c) => !keep[c.id] && view(c, role) === true && view(c, all) === false).map(label) };
+  // Decided before the first edit: a category's change can reach the channels in it.
+  const todo = list.filter((c) => keep[c.id] && (roleGone || view(c, all) !== false || view(c, role) === true));
+  for (const c of todo) {
     const was = keep[c.id];
-    if (!was) { r.left.push(c.name); continue; }
     try {
       await show(c, all, was.all);
-      await show(c, role, was.role);
+      if (!roleGone) await show(c, role, was.role);
       delete keep[c.id];
       if (!isCategory(c)) r.shown++;
     } catch (e) {
-      r.failed.push(`${isCategory(c) ? 'category ' : '#'}${c.name}: ${e.message}`);
+      r.failed.push(`${label(c)}: ${e.message}`);
     }
   }
-  if (r.failed.length) { setting.set('verify.saved', JSON.stringify(keep)); return r; }
-  const ch = guild.channels.cache.get(setting.get('panelch.verify'));
-  if (ch) await show(ch, all, false).catch((e) => r.failed.push(`#${ch.name}: ${e.message}`));
+  const ch = guild.channels.cache.get(setting.get('verify.channel'));
+  if (ch && !r.failed.length) await show(ch, all, false).catch((e) => r.failed.push(`${label(ch)}: ${e.message}`));
+  setting.set('verify.saved', JSON.stringify(keep));
+  if (r.failed.length) return r; // run again: only what's left is tried
   setting.set('verify.saved', null);
   guildCfg.set('verifiedRole', null);
   return r;
 }
 
-/** People (not bots) without the role, or null if the member list can't be read. */
+/** Who doesn't have the role: people, and bots that would need it to see the channels. Null if the member list can't be read. */
 async function without(guild, roleId) {
   try {
-    let n = 0;
+    const n = { people: 0, bots: [] };
+    const admin = (m) => m.roles.some((id) => guild.roles.cache.get(id)?.permissions.has(P.Administrator));
     for (let after = '0'; ;) {
       const page = await guild.client.rest.get(Routes.guildMembers(guild.id), { query: new URLSearchParams({ limit: '1000', after }) });
-      n += page.filter((m) => !m.user.bot && !m.roles.includes(roleId)).length;
+      for (const m of page) {
+        if (m.roles.includes(roleId) || m.user.id === guild.client.user.id) continue;
+        if (!m.user.bot) n.people++;
+        else if (!admin(m)) n.bots.push(m.user.username);
+      }
       if (page.length < 1000) return n;
       after = page[page.length - 1].user.id;
     }
@@ -147,7 +162,7 @@ async function command(interaction) {
   const role = interaction.options.getRole('role');
   const off = interaction.options.getBoolean('off') ?? false;
   const now = guildCfg.get('verifiedRole');
-  if (!role && !off) return interaction.reply(note(now ? `Verification is **on**. New members get <@&${now}> in <#${setting.get('panelch.verify')}>.` : 'Verification is **off**. Turn it on with `/setup verify role:`.'));
+  if (!role && !off) return interaction.reply(note(now ? `Verification is **on**. New members get <@&${now}> in <#${setting.get('verify.channel')}>.` : 'Verification is **off**. Turn it on with `/setup verify role:`.'));
   if (role && off) return interaction.reply(note('Pick one: a role to turn it on, or `off:True`.'));
   if (off && !now) return interaction.reply(note('Verification is already off.'));
   if (role && now && now !== role.id) return interaction.reply(note(`It already uses <@&${now}>. Run \`/setup verify off:True\` first, then pick the new role.`));
@@ -162,7 +177,7 @@ async function command(interaction) {
     const problems = (f) => (f.length ? `\n\n**Could not do ${f.length}:**\n${f.slice(0, 15).map((x) => `- ${x}`).join('\n')}\nRun the command again to finish.` : '');
     if (off) {
       const r = await turnOff(g);
-      return say(`### Verification is ${r.failed.length ? 'only partly off' : 'off'}\n**${r.shown}** channels are open to everyone again.${r.left.length ? `\nMade while it was on, so still only for <@&${now}>: ${r.left.slice(0, 20).join(', ')}` : ''}${problems(r.failed)}`);
+      return say(`### Verification is ${r.failed.length ? 'only partly off' : 'off'}\n**${r.shown}** channels are open to everyone again.${r.roleGone ? '\nThe verified role was deleted, so check any channel you made private since.' : ''}${r.left.length ? `\nMade while it was on, so still only for <@&${now}>: ${r.left.slice(0, 20).join(', ')}` : ''}${problems(r.failed)}`);
     }
     let r;
     try {
@@ -171,7 +186,7 @@ async function command(interaction) {
       return say(`Couldn't set up the verify channel, so nothing was hidden: ${e.message}`);
     }
     const n = await without(g, role.id);
-    return say(`### Verification is on\nMembers without <@&${role.id}> now only see ${[r.channel, ...r.open].join(' and ')}. **${r.hidden}** channels were hidden from them.${n ? `\n**${n}** people don't have the role yet. They need to press Verify.` : ''}${problems(r.failed)}`);
+    return say(`### Verification is on\nMembers without <@&${role.id}> now only see ${[r.channel, ...r.open].join(' and ')}. **${r.hidden}** channels were hidden from them.${n?.people ? `\n**${n.people}** people don't have the role yet. They need to press Verify.` : ''}${n?.bots.length ? `\nThese bots can't see the hidden channels until you give them the role: ${n.bots.slice(0, 15).join(', ')}` : ''}${r.skipped.length ? `\n**Not hidden**, because a role is blocked from seeing them and would get in: ${r.skipped.slice(0, 15).join(', ')}` : ''}${problems(r.failed)}`);
   } finally { busy = false; }
 }
 

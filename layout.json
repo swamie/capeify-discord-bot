@@ -23,10 +23,6 @@
         },
         {
           "name": "verify",
-          "aliases": [
-            "verification",
-            "get-verified"
-          ],
           "panel": "verify",
           "gate": true
         },

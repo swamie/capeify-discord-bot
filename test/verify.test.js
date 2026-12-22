@@ -99,7 +99,7 @@ function live() {
   w.boot();
   w.ids = ids;
   w.role = () => w.guild.roles.cache.get(MEMBER);
-  w.verifyCh = () => [...w.chans.values()].find((c) => c.name === 'verify')?.id;
+  w.verifyCh = () => setting.get('verify.channel');
   return w;
 }
 const PUBLIC = ['welcome', 'announcements', 'buy-your-cape', 'vouches', 'general', 'cape-showoff'];
@@ -150,7 +150,7 @@ test('if Discord fails partway, running it again finishes, and off still restore
   const w = live();
   const before = views(w);
   let n = 0;
-  w.fail = (method) => { if (method === 'PUT' && ++n % 5 === 0) throw new Error('Discord is down'); };
+  w.fail = (method) => { if (method === 'PUT' && ++n % 4 === 0) throw new Error('Discord is down'); };
   assert.ok((await verify.turnOn(w.guild, w.role())).failed.length);
   w.fail = () => {};
   assert.deepEqual((await verify.turnOn(w.guild, w.role())).failed, []);
@@ -158,6 +158,7 @@ test('if Discord fails partway, running it again finishes, and off still restore
   assert.equal([...w.chans.values()].filter((c) => c.name === 'verify').length, 1);
   await verify.turnOff(w.guild);
   assert.deepEqual(views(w), before);
+  for (const id of Object.values(w.ids)) assert.ok(!w.chans.get(id).permission_overwrites.some((o) => o.id === MEMBER && BigInt(o.allow || 0)), 'nothing left behind for the role');
   assert.deepEqual((await verify.turnOn(w.guild, w.role())).failed, [], 'on again');
   locked(w);
 });
@@ -202,4 +203,92 @@ test('the button gives the role once, and unsafe roles are refused', async () =>
   await press(); assert.match(said, /already verified/);
   assert.equal(verify.badRole(w.guild, w.role()), null);
   for (const id of [G, STAFF, BOTROLE, '100000000000000077']) assert.ok(verify.badRole(w.guild, w.guild.roles.cache.get(id)), id);
+});
+
+test('a maintenance off that fails partway shows verified members nothing either', async () => {
+  const w = live();
+  await verify.turnOn(w.guild, w.role());
+  await maint.enable(w.guild);
+  // each channel gets its old permissions first; stop right after that for one of them
+  w.fail = (method, r) => { if (method === 'PUT' && r.startsWith(`/channels/${w.ids['buy-your-cape']}/permissions/`)) throw new Error('Discord is down'); };
+  assert.equal((await maint.disable(w.guild)).done, false);
+  assert.ok(!w.sees(w.ids['buy-your-cape'], MEMBER));
+  w.fail = () => {};
+  assert.deepEqual((await maint.disable(w.guild)).failed, []);
+  assert.ok(w.sees(w.ids['buy-your-cape'], MEMBER) && !w.sees(w.ids['buy-your-cape']));
+});
+
+test('a locked panel channel with a name the layout does not know is still used, not replaced', async () => {
+  const w = live();
+  w.chans.get(w.ids['buy-your-cape']).name = 'the-cape-place';
+  setting.set('panelch.shop', w.ids['buy-your-cape']);
+  w.boot();
+  await verify.turnOn(w.guild, w.role());
+  assert.deepEqual((await maint.sync(w.guild, { postPanels: false })).failed, []);
+  assert.equal(setting.get('panelch.shop'), w.ids['buy-your-cape']);
+  assert.ok(![...w.chans.values()].some((c) => c.name === 'buy-your-cape'));
+});
+
+test('channels that only share a name are never opened or taken over', async () => {
+  const w = live();
+  const priv = [deny(G, P.ViewChannel), allow(STAFF, P.ViewChannel)];
+  const old = w.add('verify', { permission_overwrites: priv });
+  w.chans.get(w.ids.rules).name = 'info';
+  setting.set('panelch.rules', null);
+  const secret = w.add('staff-server-rules', { permission_overwrites: priv });
+  setting.set('panelch.verify', w.ids.general); // someone ran /panel verify in a public channel
+  w.boot();
+  await verify.turnOn(w.guild, w.role());
+  for (const id of [old, secret]) assert.ok(!w.sees(id) && !w.sees(id, MEMBER));
+  assert.ok(![old, w.ids.general].includes(w.verifyCh()));
+  assert.ok(w.sees(w.ids.general, MEMBER) && !w.sees(w.ids.general));
+  await verify.turnOff(w.guild);
+  assert.ok(w.sees(w.ids.general));
+});
+
+test('off still works after the verified role was deleted', async () => {
+  const w = live();
+  const before = views(w);
+  await verify.turnOn(w.guild, w.role());
+  for (const c of w.chans.values()) c.permission_overwrites = c.permission_overwrites.filter((o) => o.id !== MEMBER);
+  w.guild.roles.cache.delete(MEMBER);
+  assert.deepEqual((await verify.turnOff(w.guild)).failed, []);
+  assert.deepEqual(views(w), before);
+});
+
+test('a role that is blocked from a channel stays blocked', async () => {
+  const w = live();
+  const muted = '100000000000000088';
+  w.chans.get(w.ids.general).permission_overwrites = [deny(muted, P.ViewChannel)];
+  const r = await verify.turnOn(w.guild, w.role());
+  assert.deepEqual(r.skipped, ['#general']);
+  assert.ok(!w.sees(w.ids.general, MEMBER, muted) && w.sees(w.ids.general, MEMBER));
+  await maint.sync(w.guild, { postPanels: false });
+  assert.ok(!w.sees(w.ids.general, MEMBER, muted));
+});
+
+test('verified members never lose a channel, whichever call to Discord fails', async () => {
+  for (const run of ['turnOn', 'sync', 'turnOff']) {
+    for (let stop = 1; stop < 80; stop++) {
+      db.prepare('DELETE FROM settings').run();
+      const w = live();
+      const before = views(w);
+      if (run === 'turnOff') await verify.turnOn(w.guild, w.role());
+      if (run === 'sync') setting.set('guild.verifiedRole', MEMBER);
+      let n = 0;
+      let hit = false;
+      const check = () => { for (const p of PUBLIC) assert.ok(w.sees(w.ids[p], MEMBER), `${run}, call ${n}: #${p}`); for (const p of PRIVATE) assert.ok(!w.sees(w.ids[p], MEMBER), `${run}: #${p} opened`); };
+      w.fail = (method) => { check(); if (method !== 'GET' && ++n === stop) { hit = true; throw new Error('Discord is down'); } };
+      const go = () => (run === 'sync' ? maint.sync(w.guild, { postPanels: false }) : verify[run](w.guild, w.role()));
+      await go().catch(() => {});
+      check();
+      if (!hit) break;
+      w.fail = () => {};
+      if (run !== 'turnOff' || setting.get('guild.verifiedRole')) assert.deepEqual((await go()).failed, []);
+      if (run === 'turnOff') {
+        assert.deepEqual(views(w), before);
+        for (const id of Object.values(w.ids)) assert.ok(!w.chans.get(id).permission_overwrites.some((o) => o.id === MEMBER && BigInt(o.allow || 0)), 'nothing left for the role');
+      }
+    }
+  }
 });
