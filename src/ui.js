@@ -28,6 +28,19 @@ function capLines(lines, max = TEXT_LIMIT - 200, more = (n) => `-# …and ${n} m
   if (out.length < lines.length) out.push(more(lines.length - out.length));
   return out.join('\n');
 }
+/**
+ * Dollars someone typed, as cents, or null. "3,99" is 3.99 (a comma before one or two last digits is a decimal),
+ * "1,000" is a thousand. Anything unclear, like "3 99", is null so nobody ends up at 100 times their price.
+ */
+function parseUsd(raw) {
+  const s = String(raw).trim().replace(/^\$\s*|\s*\$$/g, '');
+  let n;
+  if (/^(\d+\.?\d*|\.\d+)$/.test(s)) n = s;
+  else if (/^\d*,\d{1,2}$/.test(s)) n = s.replace(',', '.');
+  else if (/^[1-9]\d{0,2}(,\d{3})+(\.\d{1,2})?$/.test(s)) n = s.replace(/,/g, '');
+  else return null;
+  return Math.round(Number(n) * 100);
+}
 const usdExact = (cents) => `$${(cents / 100).toFixed(2)}`;
 
 /** Returns a { file, item } for a banner png, or null if it hasn't been generated. */
@@ -131,4 +144,4 @@ const asEdit = (p) => ({ ...p, flags: V2 });
 
 const coinById = (id) => config.coins.find((c) => c.id === id);
 
-module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, note, banner, usd, usdExact, ACCENT, V2, ButtonStyle, coinById, t };
+module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, note, banner, usd, parseUsd, usdExact, ACCENT, V2, ButtonStyle, coinById, t };

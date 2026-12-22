@@ -1,6 +1,6 @@
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
-const { Card, button, note, usd, usdExact, ButtonStyle, t, asEdit, coinById, capLines, TEXT_LIMIT } = require('../ui');
+const { Card, button, note, usd, parseUsd, usdExact, ButtonStyle, t, asEdit, coinById, capLines, TEXT_LIMIT } = require('../ui');
 const { buyerFee, withFee, feePercent } = require('../fees');
 const { db, products, codes, suppliers, setting, funds, tickets, trust } = require('../db');
 const guild = require('../guild');
@@ -90,9 +90,8 @@ const agreedAt = (id) => Number(setting.get(agreedKey(id))) || null;
 const canSell = (id) => isApproved(id) && Boolean(agreedAt(id));
 
 function parsePrice(raw) {
-  const n = Number(String(raw).replace(/[$,\s]/g, ''));
-  if (!Number.isFinite(n) || n < SHOP.minPriceUsd || n > SHOP.maxPriceUsd) return null;
-  return Math.round(n * 100);
+  const cents = parseUsd(raw);
+  return cents === null || cents < Math.round(SHOP.minPriceUsd * 100) || cents > Math.round(SHOP.maxPriceUsd * 100) ? null : cents;
 }
 
 // ---------- slash command: /supply ----------
