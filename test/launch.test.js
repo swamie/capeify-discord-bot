@@ -501,3 +501,54 @@ test('/order replace warns about a payout that is already approved, but not one 
   await sup.warnOpenPayouts(client, '111');
   assert.equal(client.sent.length, before);
 });
+
+// ---------- who may say an order is paid ----------
+const OWNER = '1225822912959742099';
+test('only one person can deliver an order the bot saw no payment for, admins included', async () => {
+  assert.deepEqual([...guild.MARK_PAID], [OWNER]);
+  const client = fakeClient();
+  const open = (buyer, f = {}) => {
+    clearShelf();
+    codes.add(pid, 'house', 500, [code()]);
+    const o = orders.reserve(buyer, pid, 1, 'ltc', 30);
+    orders.update(o.id, { channel_id: `t${o.id}`, ...f });
+    return orders.get(o.id);
+  };
+  const ways = [
+    (o, who) => shop.handle(press(client, `order:paid:${o.id}`, who)),
+    (o, who) => shop.handle(press(client, `order:force:${o.id}`, who)),
+    (o, who) => commands.run(command(client, 'order', 'deliver', who, { id: o.id })),
+    (o, who) => commands.run(command(client, 'order', 'deliver', who, { id: o.id, force: true })),
+  ];
+  for (const [i, way] of ways.entries()) {
+    for (const who of [MOD, PAYER]) {
+      const o = open(`mp${i}${who}`);
+      await way(o, who);
+      assert.equal(orders.get(o.id).status, 'pending', `way ${i} by ${who}`);
+      orders.release(o.id, 'cancelled');
+      if (i > 1) { await way(o, who); assert.equal(orders.get(o.id).status, 'cancelled', `way ${i} on a cancelled order`); }
+    }
+    const o = open(`mpowner${i}`);
+    await way(o, OWNER);
+    assert.equal(orders.get(o.id).status, 'delivered', `way ${i} by the owner`);
+  }
+  // Part paid is not paid.
+  const part = open('mppart', { pay_seen_at: Date.now(), last_status: 'partial' });
+  await ways[2](part, MOD);
+  assert.equal(orders.get(part.id).status, 'pending');
+  // The bot saw the payment and only the code check is in the way: any staff can still send it.
+  const held = open('mpheld', { pay_seen_at: Date.now(), last_status: 'check_hold' });
+  await ways[1](held, MOD);
+  assert.equal(orders.get(held.id).status, 'delivered');
+});
+
+test('a slow address gets 2.5 seconds to connect, and a connect timeout counts as a network failure', async () => {
+  const net = require('node:net');
+  const { httpFetch, _test } = require('../src/net');
+  const real = net.connect;
+  let opts;
+  net.connect = (o) => { opts = o; throw new Error('stop here'); };
+  try { await httpFetch('http://127.0.0.1:45999/').catch(() => {}); } finally { net.connect = real; }
+  assert.equal(opts.autoSelectFamilyAttemptTimeout, 2500);
+  assert.ok(_test.isNetworkFailure(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ETIMEDOUT', message: '' } })));
+});

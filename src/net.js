@@ -1,7 +1,8 @@
 const { Agent, fetch } = require('undici');
 
 const make = () => new Agent({
-  connect: { timeout: 10000 },
+  // Node gives each address only 250 ms to connect by default, so a slightly slow one failed as ETIMEDOUT.
+  connect: { timeout: 10000, autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 2500 },
   headersTimeout: 20000,
   bodyTimeout: 20000,
   keepAliveTimeout: 4000,
@@ -20,7 +21,7 @@ function rebuildPool() {
   old.destroy().catch(() => {});
 }
 
-const isNetworkFailure = (e) => /timeout|aborted|socket|ECONNRESET|ECONNREFUSED|EAI_AGAIN|UND_ERR/i.test(`${e?.name} ${e?.message} ${e?.code} ${e?.cause?.code} ${e?.cause?.message}`);
+const isNetworkFailure = (e) => /timeout|ETIMEDOUT|aborted|socket|ECONNRESET|ECONNREFUSED|EAI_AGAIN|UND_ERR/i.test(`${e?.name} ${e?.message} ${e?.code} ${e?.cause?.code} ${e?.cause?.message}`);
 
 async function httpFetch(url, opts = {}) {
   const host = new URL(url).host;
@@ -44,4 +45,4 @@ async function httpFetch(url, opts = {}) {
 /** Reads and drops a response body we don't need, so its connection goes back to the pool. */
 const discard = (res) => res?.arrayBuffer?.().catch(() => {});
 
-module.exports = { httpFetch, discard, _test: { rebuilds: () => rebuilds } };
+module.exports = { httpFetch, discard, _test: { rebuilds: () => rebuilds, isNetworkFailure } };

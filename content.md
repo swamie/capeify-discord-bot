@@ -1588,6 +1588,9 @@ Congrats {winnerlist}! You won **{prize}**. Open a ticket to claim it.
 ## common.no_permission
 Only staff can do that.
 
+## common.mark_paid_only
+Only <@{user}> can mark an order as paid or deliver one the bot hasn't seen a payment for.
+
 ## common.payers_only
 Only the two payout owners can approve, mark paid, reject or refund.
 

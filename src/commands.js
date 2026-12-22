@@ -433,6 +433,7 @@ async function run(interaction) {
         await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.dm_intro', { id: o.id }), dmLines: shop.codeLines(o.id) });
         return interaction.reply(note(`Already delivered. Sent the same codes to <@${o.user_id}> again (DM and a Reveal button in the ticket). Staff can't see them.`));
       }
+      if (!guild.canHandDeliver(interaction.user, o)) return interaction.reply(note(t('common.mark_paid_only', { user: [...guild.MARK_PAID][0] })));
       if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order at the price they paid.'));
       await interaction.reply(note('Delivering.'));
       const r = await shop.deliver(interaction.client, id, { force: interaction.options.getBoolean('force') ?? false });

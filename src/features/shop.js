@@ -844,12 +844,14 @@ async function handle(interaction) {
     }
     if (action === 'paid') {
       if (!staff) return interaction.reply(note(t('common.no_permission')));
+      if (!guild.canMarkPaid(interaction.user)) return interaction.reply(note(t('common.mark_paid_only', { user: [...guild.MARK_PAID][0] })));
       await interaction.deferUpdate();
       return deliver(interaction.client, o.id);
     }
     if (action === 'force') {
       if (!staff) return interaction.reply(note(t('common.no_permission')));
       if (o.status === 'delivered') return interaction.reply(note(t('order.already_delivered')));
+      if (!guild.canHandDeliver(interaction.user, o)) return interaction.reply(note(t('common.mark_paid_only', { user: [...guild.MARK_PAID][0] })));
       await interaction.deferUpdate();
       const r = await deliver(interaction.client, o.id, { force: true });
       if (r === 'short') return interaction.followUp(note(t('order.force_short', { id: o.id })));
