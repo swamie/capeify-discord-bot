@@ -148,7 +148,8 @@ const defs = [
     .addSubcommand((s) => s.setName('start').setDescription('Start a giveaway here')
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
       .addStringOption((o) => o.setName('duration').setDescription('eg 30m, 12h, 3d').setRequired(true))
-      .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))),
+      .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))
+      .addBooleanOption((o) => o.setName('tag_only').setDescription('Only members wearing the server tag can enter and win'))),
   new SlashCommandBuilder().setName('codes').setDescription('Staff: look up or clear a cape code')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('lookup').setDescription('Where a code is: on sale, sold, flagged, who listed it')

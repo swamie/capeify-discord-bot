@@ -95,6 +95,7 @@ client.once(Events.ClientReady, async (c) => {
   }
 
   setInterval(safe(() => panels.endGiveaways(client)), 30 * 1000);
+  setInterval(safe(() => panels.checkTagEntries(client)), 5 * 60 * 1000);
   const tag = require('./features/tag');
   setTimeout(safe(() => tag.syncRole(client)), 60 * 1000);
   setInterval(safe(() => tag.syncRole(client)), Math.max(5, config.giveaways?.tagRoleSyncMinutes || 30) * 60 * 1000);

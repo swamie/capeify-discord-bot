@@ -1570,6 +1570,21 @@ You're in with **{entries} entries** (+{bonus} for wearing the Capeify tag). Kee
 ## giveaway.tag_note
 -# Wear the Capeify server tag when the timer ends and you get **+{bonus}** bonus entry.
 
+## giveaway.tag_only_note
+**Only for members wearing the Capeify server tag.** Keep it on until the draw. If you take it off, you lose your entry.
+
+## giveaway.need_tag
+This giveaway is only for members wearing the Capeify server tag. Put it on in your profile, then press **Enter** again.
+
+## giveaway.entered_tag_only
+You're in. Keep the Capeify tag on until the draw: if you take it off, you lose your entry and have to enter again. Good luck!
+
+## giveaway.no_tagged
+Nobody who entered was wearing the tag at the draw.
+
+## giveaway.closed
+This giveaway is over. The winners are being drawn.
+
 ## giveaway.left
 You've left the giveaway.
 

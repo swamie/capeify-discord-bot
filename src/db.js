@@ -126,6 +126,7 @@ for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TAB
 if (addColumn('ALTER TABLE orders ADD COLUMN told_at INTEGER')) db.exec(`UPDATE orders SET told_at = COALESCE(paid_at, created_at) WHERE status = 'delivered'`);
 addColumn('ALTER TABLE orders ADD COLUMN ticket_closed INTEGER DEFAULT 0');
 addColumn('ALTER TABLE orders ADD COLUMN ended_at INTEGER');
+addColumn('ALTER TABLE giveaways ADD COLUMN tag_only INTEGER DEFAULT 0');
 if (addColumn('ALTER TABLE payouts ADD COLUMN refunded INTEGER DEFAULT 0')) db.exec(`UPDATE payouts SET refunded = 1 WHERE status = 'rejected'`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS reviews (
@@ -697,11 +698,15 @@ const tickets = {
   close: (id) => db.prepare(`UPDATE tickets SET status = 'closed' WHERE id = ?`).run(id),
 };
 const giveaways = {
-  add: (prize, winners, hostId, endsAt) =>
-    db.prepare('INSERT INTO giveaways (prize, winners, host_id, ends_at) VALUES (?, ?, ?, ?)').run(prize, winners, hostId, endsAt).lastInsertRowid,
+  add: (prize, winners, hostId, endsAt, tagOnly = false) =>
+    db.prepare('INSERT INTO giveaways (prize, winners, host_id, ends_at, tag_only) VALUES (?, ?, ?, ?, ?)').run(prize, winners, hostId, endsAt, tagOnly ? 1 : 0).lastInsertRowid,
   setMessage: (id, ch, mid) => db.prepare('UPDATE giveaways SET channel_id = ?, message_id = ? WHERE id = ?').run(ch, mid, id),
   get: (id) => db.prepare('SELECT * FROM giveaways WHERE id = ?').get(id),
   due: () => db.prepare('SELECT * FROM giveaways WHERE ended = 0 AND ends_at <= ?').all(now()),
+  /** Tag-only giveaways still running: entries without the tag are taken out while they run. */
+  openTagOnly: () => db.prepare('SELECT * FROM giveaways WHERE ended = 0 AND tag_only = 1 AND message_id IS NOT NULL').all(),
+  entered: (id, userId) => Boolean(db.prepare('SELECT 1 FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?').get(id, userId)),
+  drop: (id, userId) => db.prepare('DELETE FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?').run(id, userId),
   toggle(id, userId) {
     const has = db.prepare('SELECT 1 FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?').get(id, userId);
     if (has) db.prepare('DELETE FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?').run(id, userId);
