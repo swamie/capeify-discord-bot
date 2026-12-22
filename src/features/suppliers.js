@@ -303,6 +303,32 @@ async function refreshPanel(client, uid) {
   }
 }
 
+/** Keeps a desk at the bottom of its ticket: if anything was sent after it, post it again and remove the old one. */
+async function bumpPanel(client, uid) {
+  const saved = setting.get(panelKey(uid));
+  if (!saved) return false;
+  const [chId, msgId] = saved.split(':');
+  const ch = await client.channels.fetch(chId);
+  const newest = (await ch.messages.fetch({ limit: 1 })).first();
+  if (newest?.id === msgId) return false;
+  const p = panelCard(uid).payload();
+  const msg = await ch.send({ ...p, flags: p.flags | MessageFlags.SuppressNotifications });
+  // The ticket was closed or a new desk was posted while this one was sending: keep that result.
+  if (setting.get(panelKey(uid)) !== saved) {
+    await msg.delete().catch(() => {});
+    return false;
+  }
+  setting.set(panelKey(uid), `${chId}:${msg.id}`);
+  await ch.messages.delete(msgId).catch((e) => { if (e.code !== 10008) console.error(`old supplier panel ${uid}:`, e.message); });
+  return true;
+}
+
+async function bumpPanels(client) {
+  for (const { user_id: uid } of suppliers.deskSignatures()) {
+    await bumpPanel(client, uid).catch((e) => { if (e.code !== 10003) console.error(`supplier panel bump ${uid}:`, e.message); });
+  }
+}
+
 const deskSeen = new Map();
 async function refreshChangedPanels(client) {
   for (const { user_id: uid, sig } of suppliers.deskSignatures()) {
@@ -935,4 +961,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { refreshChangedPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };

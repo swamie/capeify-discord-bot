@@ -317,6 +317,54 @@ test('a desk redraws when a buyer\'s order takes or returns its codes, and Pull 
   assert.match(edits.at(-1), /On the shelf\*\* 1 codes/, 'back on the shelf: the desk says so');
 });
 
+test('the hourly bump moves a desk to the bottom only when something was sent after it', async () => {
+  clear();
+  const { suppliers } = require('../src/db');
+  const log = [{ id: 'm1' }];
+  const sent = [];
+  let onSend = () => {};
+  let down = false;
+  const drop = (id) => { const at = log.findIndex((m) => m.id === id); if (at < 0) throw Object.assign(new Error('Unknown Message'), { code: 10008 }); log.splice(at, 1); };
+  const ch = {
+    send: async (p) => { const m = { id: `new${sent.length + 1}`, delete: async () => drop(m.id) }; sent.push(p); log.push(m); onSend(); return m; },
+    messages: { fetch: async () => { if (down) throw new Error('Discord is down'); return { first: () => log.at(-1) }; }, delete: async (id) => drop(id) },
+  };
+  const c = { ...client, channels: { fetch: async (id) => { if (id !== 'desk803') throw Object.assign(new Error('Unknown Channel'), { code: 10003 }); return ch; } } };
+  suppliers.setStatus('803', 'approved');
+  setting.set('suppanel.802', 'gone:gone'); // another supplier's deleted channel must not stop the run
+  setting.set('suppanel.803', 'desk803:m1');
+  const ids = () => log.map((m) => m.id);
+
+  await sup.bumpPanels(c);
+  assert.deepEqual([sent.length, ids()], [0, ['m1']], 'already the newest: left alone');
+
+  log.push({ id: 'chat' });
+  await sup.bumpPanels(c);
+  assert.deepEqual(ids(), ['chat', 'new1'], 'posted at the bottom, old one removed');
+  assert.equal(setting.get('suppanel.803'), 'desk803:new1');
+  assert.deepEqual(sent[0].allowedMentions, { parse: [] });
+  assert.ok(sent[0].flags & 4096, 'silent');
+  await sup.bumpPanels(c);
+  assert.equal(sent.length, 1, 'the new one counts as the newest');
+
+  log.push({ id: 'chat2' });
+  down = true;
+  await sup.bumpPanels(c);
+  assert.equal(sent.length, 1, 'could not read the channel: nothing posted');
+  down = false;
+
+  onSend = () => setting.set('suppanel.803', null);
+  await sup.bumpPanels(c);
+  assert.ok(!setting.get('suppanel.803'), 'a ticket closed mid-bump stays closed');
+  assert.ok(!ids().includes('new2'), 'and the late desk is taken back');
+  onSend = () => {};
+
+  log.splice(log.findIndex((m) => m.id === 'new1'), 1);
+  setting.set('suppanel.803', 'desk803:new1');
+  await sup.bumpPanels(c);
+  assert.equal(setting.get('suppanel.803'), 'desk803:new3', 'a desk someone deleted comes back');
+});
+
 test('the payment connection pool rebuilds itself after a host stops answering three times', async () => {
   const http = require('node:http');
   const net = require('../src/net');
