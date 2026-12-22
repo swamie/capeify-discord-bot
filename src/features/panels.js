@@ -338,6 +338,7 @@ async function handle(interaction) {
     const bonus = tag.bonusEntries();
     const key = !joined ? 'giveaway.left' : g.tag_only ? 'giveaway.entered_tag_only' : bonus && tag.wearsUser(interaction.user, interaction.guildId) ? 'giveaway.entered_tag' : 'giveaway.entered';
     await interaction.reply(note(t(key, { bonus, entries: 1 + bonus })));
+    if (giveaways.get(g.id).ended) return; // drawn meanwhile: don't put the running card back over the winners
     return interaction.message.edit({ ...asEdit(giveawayCard(g).payload()), attachments: [] }).catch(() => {});
   }
 }
