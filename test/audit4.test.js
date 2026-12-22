@@ -363,8 +363,8 @@ test('/new debug formatting toggles Discord ANSI colors on and off (off by defau
   await commands.run(on);
   assert.equal(ansi.enabled(), true);
   assert.match(on.said[0], /```ansi/);
-  assert.match(on.said[0], /\\u001b\[1;36mOK/);
-  assert.match(on.said[0], /\\u001b\[1;41;37m ERROR /);
+  assert.match(on.said[0], /\\u001b\[38;2;64;222;64mOK/);
+  assert.match(on.said[0], /\\u001b\[38;2;222;64;64mERROR/);
 
   const onCard = text(tokensFeat.statusCard([
     { n: 1, masked: '…1111', health: 'working', http: 404 },
@@ -372,10 +372,10 @@ test('/new debug formatting toggles Discord ANSI colors on and off (off by defau
     { n: null, label: 'acct1', health: 'rate limited', masked: '…3333' },
   ]));
   assert.match(onCard, /```ansi/);
-  assert.match(onCard, /\\u001b\[1;36mworking/);
-  assert.doesNotMatch(onCard, /\\u001b\[1;41;37m.*\(404\)/, 'normal 404 probe status stays uncolored');
-  assert.match(onCard, /\\u001b\[1;41;37m expired /);
-  assert.match(onCard, /\\u001b\[1;45;37m rate limited /);
+  assert.match(onCard, /\\u001b\[38;2;64;222;64mworking/);
+  assert.doesNotMatch(onCard, /\\u001b\[38;2;222;64;64m\(404\)/, 'normal 404 probe status stays uncolored');
+  assert.match(onCard, /\\u001b\[38;2;222;64;64mexpired/);
+  assert.match(onCard, /\\u001b\[38;2;245;208;64mrate limited/);
   assert.match(text(fundsFeat.statusCard()), /```ansi/);
 
   const backOff = toggleCmd(false);

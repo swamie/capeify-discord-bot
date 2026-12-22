@@ -14,10 +14,10 @@ const ansi = {
   setEnabled: (on) => setting.set('debug.ansi', on ? '1' : '0'),
   // True neon hex accents for Components V2 container borders.
   NEON: { green: '#00FF66', yellow: '#FFD600', red: '#FF1744', cyan: '#00E5FF' },
-  // Highest-contrast Discord ANSI combinations for dark themes.
-  green: (s) => wrap('1;36', s),          // brightest cool-green/cyan text Discord ANSI renders
-  red: (s) => wrap('1;41;37', ` ${s} `),  // bold white on bright orange-red badge
-  yellow: (s) => wrap('1;45;37', ` ${s} `), // bold white on bright indigo badge
+  // 24-bit truecolor ANSI codes (bright green/red/yellow).
+  green: (s) => wrap('38;2;64;222;64', s),
+  red: (s) => wrap('38;2;222;64;64', s),
+  yellow: (s) => wrap('38;2;245;208;64', s),
   blue: (s) => wrap('1;34', s),
   magenta: (s) => wrap('1;35', s),
   cyan: (s) => wrap('1;36', s),

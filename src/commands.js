@@ -206,13 +206,9 @@ async function run(interaction) {
           '### Debug ANSI formatting enabled',
           ansi.block([
             `${ansi.green('OK')}      working / delivered / running`,
-            `${ansi.yellow('WARN')}  stale / pending / rate limited`,
-            `${ansi.red('ERROR')} expired / failed / paused / banned`,
-            '',
-            `Palette: ${ansi.raw('1;32', '32:green')} ${ansi.raw('1;36', '36:cyan')} ${ansi.raw('1;34', '34:blue')} ${ansi.raw('1;35', '35:pink')} ${ansi.raw('1;33', '33:yellow')} ${ansi.raw('1;31', '31:red')}`,
-            `Pills:   ${ansi.raw('1;47;32', ' green/w ')} ${ansi.raw('1;41;37', ' white/red ')} ${ansi.raw('1;45;37', ' white/ind ')} ${ansi.raw('1;40;36', ' cyan/dark ')}`,
+            `${ansi.yellow('WARN')}    stale / pending / rate limited`,
+            `${ansi.red('ERROR')}   expired / failed / paused / banned`,
           ]),
-          '-# Discord ANSI only has 8 fixed Solarized colors (no custom neon hex inside code blocks), so status cards also use a true neon hex left border.',
           '-# Run `/new debug formatting enabled:False` to switch back (for Discord Phoenix).',
         ].join('\n')).payload({ ephemeral: true }));
       }
