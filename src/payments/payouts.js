@@ -31,7 +31,7 @@ async function quote(p, coin) {
 }
 
 const taken = (tx, pid) => Boolean(db.prepare('SELECT 1 FROM payouts WHERE tx = ? AND id != ?').get(tx, pid));
-const sameAddr = (a, b) => Boolean(a) && (a === b || a.toLowerCase() === b.toLowerCase());
+const sameAddr = (a, b, caseSensitive = false) => Boolean(a) && (a === b || (!caseSensitive && a.toLowerCase() === b.toLowerCase()));
 
 async function checkUtxo(p, coin, want, since) {
   const txs = await lib.getJson(`${lib.CHAINS[coin.chain].api}/address/${p.address}/txs`);
@@ -56,7 +56,13 @@ async function checkEvm(p, coin, want, since) {
   return { state: Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming', tx: hit.hash };
 }
 
+const SOL_GOT_MAX = 5000;
 const solGot = new Map();
+function remember(map, key, value, max) {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value);
+}
 async function checkSol(p, want, since) {
   const sigs = await lib.solRpc('getSignaturesForAddress', [p.address, { limit: 25, commitment: 'confirmed' }]);
   for (const s of sigs) {
@@ -67,7 +73,7 @@ async function checkSol(p, want, since) {
       if (!tx) continue;
       const keys = tx.transaction.message.accountKeys.map((k) => (typeof k === 'string' ? k : k.pubkey));
       const i = keys.indexOf(p.address);
-      solGot.set(key, i < 0 ? 0n : BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]));
+      remember(solGot, key, i < 0 ? 0n : BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]), SOL_GOT_MAX);
     }
     const got = solGot.get(key);
     if (got > 0n && enough(got, want) && !taken(s.signature, p.id)) {

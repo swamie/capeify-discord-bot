@@ -1304,13 +1304,13 @@ You must follow Discord's Terms of Service and Community Guidelines. You agree t
 
 ### 4. Buying
 **Placing an order.** Orders are subject to availability. We can refuse or cancel any order. If an order is cancelled before delivery, you get a full refund of what you paid.
-**Paying.** Payment is in crypto only. We accept LTC, BTC, ETH, SOL, USDT, USDC and DAI. Pay the exact invoice shown in your ticket, in the right coin and on the right network, within 30 minutes. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
+**Paying.** Payment is in crypto only. We accept LTC, BTC, ETH, SOL, USDT, USDC and DAI. Pay the exact invoice shown in your ticket, in the right coin and on the right network, within {reserve} minutes. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
 **Delivery.** Codes are normally delivered instantly through the ticket once payment is confirmed. Every code is checked twice: when the ticket opens and again right before delivery. Make sure your ticket and order details are right before you pay.
 **Which listing you get.** The bot fills each order from the cheapest listing first.
 
 ## tos.body2
 ### 5. Suppliers
-Suppliers can list codes at $1 to $5,000 each, and there is no minimum stock, so you can list a single code. By listing a code you promise that:
+Suppliers can list codes at {minprice} to {maxprice} each, and there is no minimum stock, so you can list a single code. By listing a code you promise that:
 - you have the right to sell it and it hasn't been redeemed, shared or sold to anyone else
 - it is valid and works at the time of delivery
 - it was obtained legitimately
@@ -1318,16 +1318,16 @@ Suppliers can list codes at $1 to $5,000 each, and there is no minimum stock, so
 Codes that fail either check are removed, and the listing may be removed with them. Listing a code you know is used or invalid can get you banned and your held funds withheld.
 
 ### 6. Fees and payouts
-**Shop cut.** Capeify keeps 10% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, but the supplier's money stays on hold for 24 hours (12 hours for trusted suppliers).
+**Shop cut.** Capeify keeps {cut}% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, but the supplier's money stays on hold for {newhold} hours ({hold} hours for trusted suppliers).
 
-**Service fee.** Buyers pay a 7.5% service fee on top of the cape price, at least $0.50 per order. Prices in the shop already include it, and the order shows the price, the fee and the total before you pay.
-**Payouts.** After the hold, the money is paid out to the wallet address you gave us, once your balance reaches the $10 minimum. Check that address carefully. A payout sent to a wrong address is your loss. Network fees come out of the payout.
+**Service fee.** Buyers pay a {feepct}% service fee on top of the cape price, at least {feemin} per order. Prices in the shop already include it, and the order shows the price, the fee and the total before you pay.
+**Payouts.** After the hold, the money is paid out to the wallet address you gave us, once your balance reaches the {minpayout} minimum. Check that address carefully. A payout sent to a wrong address is your loss. Network fees come out of the payout.
 **House stock.** If the code comes from our own stock, no supplier is paid.
 **Release is final.** Once a payout is sent, it can't be reversed.
 
 ### 7. Faulty codes, disputes and refunds
 **Faulty codes.** If a code we deliver is invalid, was already redeemed before delivery, is defective, or can't be redeemed through no fault of yours, we will replace it at no extra cost. If we can't give you a working replacement within a reasonable time, you get a full refund of the price you paid for that code, minus the network fee.
-**How to report it.** Press **Get staff** in your ticket within 24 hours of delivery, with proof such as a screenshot of the error. When you press it, the supplier's money for that order freezes. Staff can also freeze it themselves with `/funds hold`. It won't be paid out until staff release it.
+**How to report it.** Press **Get staff** in your ticket within {reportHours} hours of delivery, with proof such as a screenshot of the error. When you press it, the supplier's money for that order freezes. Staff can also freeze it themselves with `/funds hold`. It won't be paid out until staff release it.
 **Deciding disputes.** Staff decide from the ticket, the proof and the blockchain. Their decision is final. If a supplier delivered a bad code, the money goes back to the buyer. If the buyer's claim is false or the problem is their own doing, the money goes to the supplier.
 **Customer error.** Once a working code has been delivered, we are not responsible for mistakes on your side. That includes typing the code wrong, redeeming it on the wrong account, losing access to your Minecraft or Microsoft account, or not following the redemption steps.
 **Final sale.** Codes are digital, so every sale is final once a working code has been delivered. This does not take away your right to a replacement or refund for a faulty code under this section.

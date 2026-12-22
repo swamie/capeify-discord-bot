@@ -19,10 +19,27 @@ const simple = (name, ...keys) => () => {
 };
 const rulesPanel = simple('rules', 'body');
 // The ToS is longer than one Discord message (4000 characters), so it posts as one card plus follow-ups.
+function tosVars() {
+  const s = config.shop;
+  const tr = config.trust || {};
+  return {
+    reserve: s.reserveMinutes,
+    minprice: usd(Math.round(s.minPriceUsd * 100)),
+    maxprice: `$${Number(s.maxPriceUsd).toLocaleString('en-US')}`,
+    cut: s.houseCutPercent,
+    hold: s.supplierHoldHours,
+    newhold: Math.max(tr.newSupplierHoldHours || 0, s.supplierHoldHours),
+    feepct: s.buyerFeePercent,
+    feemin: `$${Number(s.buyerFeeMinUsd).toFixed(2)}`,
+    minpayout: usd(Math.round(s.minPayoutUsd * 100)),
+    reportHours: tr.reportWindowHours || 24,
+  };
+}
 function tosPanel() {
-  const card = new Card().banner('tos').text(t('tos.title')).text(t('tos.body'));
+  const v = tosVars();
+  const card = new Card().banner('tos').text(t('tos.title')).text(t('tos.body', v));
   // follow-ups keep the same edge colour as the first message
-  card.followUps = [new Card().tint('tos').text(t('tos.body2')), new Card().tint('tos').text(t('tos.body3')).text(t('brand.footer'))];
+  card.followUps = [new Card().tint('tos').text(t('tos.body2', v)), new Card().tint('tos').text(t('tos.body3', v)).text(t('brand.footer'))];
   return card;
 }
 const newsPanel = simple('news', 'body');

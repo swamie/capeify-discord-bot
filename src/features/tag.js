@@ -61,11 +61,18 @@ async function syncRole(client) {
   return r;
 }
 
-function drawWinners(pool, n, weightOf = () => 1, random = Math.random) {
+const cryptoRandom = () => require('node:crypto').randomInt(0, 1_000_000_000) / 1_000_000_000;
+
+function drawWinners(pool, n, weightOf = () => 1, random = cryptoRandom) {
   const left = [...new Set(pool)];
   const winners = [];
   while (left.length && winners.length < n) {
     const total = left.reduce((sum, id) => sum + weightOf(id), 0);
+    if (total <= 0) {
+      const i = Math.min(left.length - 1, Math.floor(random() * left.length));
+      winners.push(left.splice(i, 1)[0]);
+      continue;
+    }
     let ticket = random() * total;
     let i = 0;
     for (; i < left.length - 1; i++) {
