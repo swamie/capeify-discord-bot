@@ -13,7 +13,9 @@ const prices = require('./prices');
 
 const SHOP = config.shop;
 const TR = config.trust || {};
-const vars = () => ({ min: usd(SHOP.minPayoutUsd * 100), cut: SHOP.houseCutPercent, hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours, trusted: TR.trustedAfterSales, maxlive: TR.newSupplierMaxListed, strikes: TR.strikesToBan, minpayout: usd(SHOP.minPayoutUsd * 100) });
+const holdLine = () => (SHOP.supplierHoldHours || TR.newSupplierHoldHours
+  ? t('supplier.hold_on', { hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours }) : t('supplier.hold_off'));
+const vars = () => ({ min: usd(SHOP.minPayoutUsd * 100), cut: SHOP.houseCutPercent, holdline: holdLine(), trusted: TR.trustedAfterSales, maxlive: TR.newSupplierMaxListed, strikes: TR.strikesToBan, minpayout: usd(SHOP.minPayoutUsd * 100) });
 const stamp = (ms = Date.now()) => `<t:${Math.floor(ms / 1000)}:f>`;
 
 function supplierPanel() {
@@ -163,7 +165,7 @@ async function payout(client, uid, coin, address) {
   const amount = s.balance_cents;
   const pid = suppliers.requestPayout(uid, amount, coin.id, address);
   if (!pid) return t('common.error');
-  const msg = await guild.log(client, payoutCard(suppliers.payout(pid)).payload(), 'actions');
+  const msg = await guild.log(client, guild.pingPayers(payoutCard(suppliers.payout(pid)).payload()), 'actions');
   if (!msg) {
     suppliers.resolvePayout(pid, false);
     db.prepare(`UPDATE payouts SET status = 'failed' WHERE id = ?`).run(pid);

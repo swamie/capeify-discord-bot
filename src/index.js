@@ -69,7 +69,8 @@ client.once(Events.ClientReady, async (c) => {
     for (const id of suppliers.releaseMatured()) await supplierFeature.refreshPanel(client, id).catch(() => {});
     for (const id of trust.promote()) {
       await guild.log(client, new Card().text(`<@${id}> is now a trusted supplier (${config.trust.trustedAfterSales} clean sales, no strikes). Their listings skip review.`).payload(), 'suppliers');
-      await require('./features/notify').notifySupplier(client, id, t('supply.trusted_note', { hold: trust.holdHours(id) }));
+      const { notifySupplier, holdNote } = require('./features/notify');
+      await notifySupplier(client, id, t('supply.trusted_note', { holdnote: holdNote(trust.holdHours(id)) }));
     }
   }), 5 * 60 * 1000);
   try { await shop.clearHalfOpened(client); } catch (e) { console.error('clearHalfOpened', e); }

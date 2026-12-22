@@ -49,6 +49,16 @@ function withActionsPing(payload) {
   };
 }
 
+/** Puts a ping for both payout owners above a card. They don't need any role for it. */
+function pingPayers(payload) {
+  const users = [...PAYERS];
+  return {
+    ...payload,
+    components: [new TextDisplayBuilder().setContent(users.map((id) => `<@${id}>`).join(' ')), ...(payload.components || [])],
+    allowedMentions: { users },
+  };
+}
+
 async function log(client, payload, kind) {
   const id = (LOG_KEYS[kind] && get(LOG_KEYS[kind])) || get('staffLog');
   if (!id) return null;
@@ -57,4 +67,4 @@ async function log(client, payload, kind) {
   return ch ? ch.send(out).catch(() => null) : null;
 }
 
-module.exports = { KEYS, get, set, ready, isStaff, PAYERS, canPay, openTicket, log };
+module.exports = { KEYS, get, set, ready, isStaff, PAYERS, canPay, pingPayers, openTicket, log };
