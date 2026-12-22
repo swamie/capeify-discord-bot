@@ -219,14 +219,13 @@ test('read-only channels are never open to type in while the server comes back, 
   w.fail = (method, r) => {
     for (const n of readOnly) {
       const o = w.chans.get(ids[n]).permission_overwrites.find((x) => x.id === G);
-      if (w.sees(ids[n]) && o && !(BigInt(o.deny || 0) & P.SendMessages)) open.add(n);
+      if (w.sees(ids[n]) && !(BigInt(o?.deny || 0) & P.SendMessages)) open.add(n);
     }
     if (method === 'PUT' && r.startsWith(`/channels/${ids.terms}/permissions/`)) throw new Error('Discord is down');
   };
   assert.equal((await maint.disable(w.guild)).done, false);
   w.fail('GET', '');
-  // rules gets its old (empty) permissions back one call before it is made read-only again; the category must not open the rest
-  assert.ok(!open.has('faq') && !open.has('buy-your-cape'), [...open].join());
+  assert.deepEqual([...open], [], `read-only channels opened writable: ${[...open].join()}`);
 });
 
 test('desks and order tickets come back when their category was replaced or is full, but not to a removed supplier', async () => {

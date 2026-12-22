@@ -23,15 +23,19 @@ function statusCard(rows, { tested = true, top = '' } = {}) {
     `**Tokens:** ${rows.length ? `${working} of ${rows.length} working` : 'none loaded'}`,
   ].filter(Boolean).join('\n');
   const list = rows.length
-    ? rows.map((r) => `#${r.n} \`${r.masked}\` ${r.health}${r.http ? ` (${r.http})` : ''}${tested ? '' : `, checked ${ago(r.checkedAt)}`}`).join('\n')
+    ? rows.map((r) => `${r.n != null ? `#${r.n}` : `**${r.label || 'account'}**`} \`${r.masked}\` ${r.health}${r.http ? ` (${r.http})` : ''}${tested ? '' : `, checked ${ago(r.checkedAt)}`}`).join('\n')
     : 'None yet. Add checker accounts on the server (MS-TOKENS.md), or tokens by hand with `/tokens add`.';
   const accs = ms.accountSummary();
   const accList = accs.length
     ? accs.map((a) => `${a.state === 'ok' ? (a.fresh ? '[ok]' : '[stale]') : '[down]'} **${a.name}** ${a.state}, token ${a.hasToken ? ago(a.tokenAt) : 'none'}${a.state !== 'ok' && a.note ? `\n-# ${a.note}` : ''}`).join('\n')
     : '-# No checker accounts yet. Add them on the server: `sudo bash scripts/ms-accounts.sh add`';
-  const tip = rows.some((r) => r.health === 'expired')
-    ? '-# Swap the expired ones: `/tokens add` with fresh tokens, then `/tokens remove which:expired`.'
-    : '-# Account tokens renew on the server every 6 hours. Tokens added by hand last about a day. The staff log gets a post when one stops working.';
+  const expiredManual = rows.some((r) => r.health === 'expired' && r.n != null);
+  const expiredAcct = rows.some((r) => r.health === 'expired' && r.n == null);
+  const tip = expiredManual
+    ? '-# Swap the expired manual ones: `/tokens add` with fresh tokens, then `/tokens remove which:expired`.'
+    : expiredAcct
+      ? '-# An account token expired. Account tokens renew on the server every 6 hours, or run `sudo systemctl start capeify-ms-renew`.'
+      : '-# Account tokens renew on the server every 6 hours. Tokens added by hand last about a day. The staff log gets a post when one stops working.';
   return new Card().text('### Code checker tokens').text(head).divider().text(list).divider().text(`**Checker accounts** (renewed every 6 hours)\n${accList}`).text(tip)
     .row(button('tokens:test', 'Test all now', ButtonStyle.Secondary), button('tokens:add', 'Add tokens', ButtonStyle.Primary))
     .payload({ ephemeral: true });

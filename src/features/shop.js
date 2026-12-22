@@ -234,9 +234,10 @@ async function openOrderNow(interaction, pid) {
   if (!o) return interaction.editReply(asEdit(note(noStockText(pid, interaction.user.id))));
 
   // Check 1 of 2: make sure the codes are good before the buyer pays.
+  const quoted = o.total_cents;
   let first;
   try {
-    first = await screenOrder(interaction.client, o, true);
+    first = await screenOrder(interaction.client, o, true, { maxTotalCents: quoted });
   } catch (e) {
     console.error('openOrder check', e);
     first = { ok: false };
@@ -245,7 +246,10 @@ async function openOrderNow(interaction, pid) {
     orders.release(o.id, 'cancelled');
     picks.delete(interaction.user.id);
     refreshShop(interaction.client);
-    return interaction.editReply(asEdit(note(t('shop.out_of_stock'))));
+    const msg = first.priceChanged
+      ? `The cheapest code failed our check and the next one brings the total to **${usdExact(first.total_cents)}**. Open the picker again if you'd like to order at the new price.`
+      : t('shop.out_of_stock');
+    return interaction.editReply(asEdit(note(msg)));
   }
   o = orders.get(o.id);
 
@@ -263,8 +267,8 @@ async function openOrderNow(interaction, pid) {
     console.error('openOrder', e);
     orders.release(o.id, 'cancelled');
     if (channel) {
-      await channel.delete().catch(() => {});
-      orders.update(o.id, { ticket_closed: 1 });
+      const deleted = await channel.delete().then(() => true).catch(() => false);
+      if (deleted) orders.update(o.id, { ticket_closed: 1 });
     }
     if (Date.now() - lastOpenAlert > OPEN_ALERT_EVERY_MS) {
       lastOpenAlert = Date.now();
@@ -363,6 +367,7 @@ async function handOver(client, o) {
 /** Run at start: orders the bot was handing over when it stopped. Same codes, same buyer. */
 async function finishDeliveries(client, list = orders.untold()) {
   for (const o of list) {
+    if (orders.get(o.id)?.told_at) continue;
     const how = await handOver(client, o);
     if (how.reached) await guild.log(client, new Card().text(`The bot stopped while delivering order #${o.id}. It has now sent <@${o.user_id}> their codes.${whereIs(o)}`).payload(), 'orders');
   }
@@ -371,21 +376,23 @@ async function finishDeliveries(client, list = orders.untold()) {
 // ---------- code checks ----------
 /**
  * Checks an order's codes and swaps out any that fail for the next cheapest one.
- * reprice: true before payment. Returns { ok, unknown, short }.
+ * reprice: true before payment. Returns { ok, unknown, short, priceChanged, total_cents }.
  */
-async function screenOrder(client, o, reprice) {
+async function screenOrder(client, o, reprice, { maxTotalCents = null } = {}) {
   for (let round = 0; round < 5; round++) {
     const res = await codecheck.checkOrder(o.id);
     if (!res.bad.length) return { ok: true, unknown: res.unknown };
     for (const b of res.bad) {
-      const replacement = orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed');
+      const replacement = orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed', maxTotalCents);
       if (replacement?.stale) return { ok: false, stale: true, unknown: [] };
       const why = b.why === 'live' ? (b.detail || 'used or invalid') : 'record no longer valid';
-      await guild.log(client, new Card().text(`Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.'}`).payload(), 'orders');
+      const noteSwap = replacement?.priceChanged ? `Next code exceeds the confirmed total (${usdExact(replacement.total_cents)}).` : replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.';
+      await guild.log(client, new Card().text(`Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${noteSwap}`).payload(), 'orders');
       if (b.why === 'live') {
         await notifySupplier(client, b.row.supplier_id, t('supply.code_failed_check', { product: products.get(b.row.product_id)?.label || 'cape', why }));
         require('./suppliers').refreshPanel(client, b.row.supplier_id);
       }
+      if (replacement?.priceChanged) return { ok: false, priceChanged: true, total_cents: replacement.total_cents, unknown: [] };
       if (!replacement) return { ok: false, short: true, unknown: [] };
     }
   }
@@ -394,7 +401,7 @@ async function screenOrder(client, o, reprice) {
 
 /** Puts a paid order on hold for staff when the second check can't pass. Pings staff once. */
 async function holdForStaff(client, o, reason) {
-  if (o.last_status === 'check_hold') return;
+  if (!o || o.status !== 'pending' || o.last_status === 'check_hold') return;
   orders.update(o.id, { last_status: 'check_hold', pay_seen_at: o.pay_seen_at || Date.now() });
   await editOrderCard(client, orders.get(o.id), 'order.status_check_hold');
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
@@ -522,45 +529,49 @@ async function pollPayments(client) {
         await noteCoinDown(client, snap.coin);
         continue;
       }
-      let o = orders.get(snap.id);
-      if (!o || !['pending', 'expired', 'cancelled'].includes(o.status)) continue;
-      const ended = o.status !== 'pending';
-      const seen = status === 'confirming' || status === 'partial' || status === 'paid';
-      if (seen && !o.pay_seen_at) {
-        // Payment spotted: stop the 30 minute timer for good. The order only ends by delivery or staff.
-        if (o.status === 'cancelled') {
-          await guild.log(client, new Card().text(`Order #${o.id} was cancelled, but a payment for it just showed up. The bot will deliver it if there's stock at the price they paid. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
-        }
-        if (ended && status !== 'paid') {
-          if (!orders.rereserve(o.id)) {
-            const k = `latepay.${o.id}`;
-            if (!setting.get(k)) {
-              setting.set(k, '1');
-              await guild.log(client, new Card().text(`Order #${o.id} got a payment after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock to hold for it at the price they paid. Refund or deliver by hand when it confirms. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
+      try {
+        let o = orders.get(snap.id);
+        if (!o || !['pending', 'expired', 'cancelled'].includes(o.status)) continue;
+        const ended = o.status !== 'pending';
+        const seen = status === 'confirming' || status === 'partial' || status === 'paid';
+        if (seen && !o.pay_seen_at) {
+          // Payment spotted: stop the 30 minute timer for good. The order only ends by delivery or staff.
+          if (o.status === 'cancelled') {
+            await guild.log(client, new Card().text(`Order #${o.id} was cancelled, but a payment for it just showed up. The bot will deliver it if there's stock at the price they paid. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
+          }
+          if (ended && status !== 'paid') {
+            if (!orders.rereserve(o.id)) {
+              const k = `latepay.${o.id}`;
+              if (!setting.get(k)) {
+                setting.set(k, '1');
+                await guild.log(client, new Card().text(`Order #${o.id} got a payment after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock to hold for it at the price they paid. Refund or deliver by hand when it confirms. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
+              }
+              continue;
             }
+          }
+          orders.update(o.id, { pay_seen_at: Date.now() });
+          o = orders.get(o.id);
+        }
+        if (status === 'paid') {
+          if (o.status !== 'pending' && !orders.rereserve(o.id)) {
+            db.prepare(`UPDATE orders SET status = 'paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')`).run(o.id);
+            await guild.log(client, new Card().text(`Order #${o.id} was paid after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock left at the price they paid. Refund or deliver by hand. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
             continue;
           }
+          if (o.last_status === 'check_hold') {
+            if (Date.now() - (holdRetry.get(o.id) || 0) < HOLD_RETRY_MS) continue;
+            holdRetry.set(o.id, Date.now());
+          }
+          await deliver(client, o.id);
+        } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
+          await expire(client, o);
+        } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status] && o.last_status !== 'check_hold') {
+          orders.update(o.id, { last_status: status });
+          await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
+          if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
         }
-        orders.update(o.id, { pay_seen_at: Date.now() });
-        o = orders.get(o.id);
-      }
-      if (status === 'paid') {
-        if (o.status !== 'pending' && !orders.rereserve(o.id)) {
-          db.prepare(`UPDATE orders SET status = 'paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')`).run(o.id);
-          await guild.log(client, new Card().text(`Order #${o.id} was paid after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock left at the price they paid. Refund or deliver by hand. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
-          continue;
-        }
-        if (o.last_status === 'check_hold') {
-          if (Date.now() - (holdRetry.get(o.id) || 0) < HOLD_RETRY_MS) continue;
-          holdRetry.set(o.id, Date.now());
-        }
-        await deliver(client, o.id);
-      } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
-        await expire(client, o);
-      } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status] && o.last_status !== 'check_hold') {
-        orders.update(o.id, { last_status: status });
-        await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
-        if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
+      } catch (e) {
+        console.error(`poll #${snap.id}`, e);
       }
     }
     await reportStrays(client);
@@ -580,8 +591,8 @@ async function noteCoinDown(client, coinId) {
   d.last = Date.now();
   coinDown.set(coinId, d);
   if (d.told || Date.now() - d.since < DOWN_ALERT_MS) return;
-  d.told = true;
-  await guild.log(client, new Card().text(`The bot hasn't been able to check ${coinById(coinId)?.label || coinId} payments for ${Math.round((Date.now() - d.since) / 60000)} minutes. Open orders in that coin won't expire until it can, and paid ones deliver by themselves once it's back. The reason is in the bot's log.`).payload(), 'actions');
+  const posted = await guild.log(client, new Card().text(`The bot hasn't been able to check ${coinById(coinId)?.label || coinId} payments for ${Math.round((Date.now() - d.since) / 60000)} minutes. Open orders in that coin won't expire until it can, and paid ones deliver by themselves once it's back. The reason is in the bot's log.`).payload(), 'actions');
+  if (posted) d.told = true;
 }
 /** True if this order's payment was looked for after its time ran out, so ending it can't throw away a payment nobody saw. */
 function checkedSinceDue(o) {
@@ -624,28 +635,36 @@ async function expireOrders(client) {
 
 const TICKET_KEEP_MS = 60 * 60000;
 const TICKETS_WARN_AT = 40;
+let cleaningTickets = false;
 /** Deletes the tickets of orders that ended unpaid over an hour ago, unless someone wrote in them. Warns staff as the category fills up. */
 async function clearDeadTickets(client) {
-  for (const o of orders.deadTickets(Date.now() - TICKET_KEEP_MS)) {
-    if (setting.get(`keepticket.${o.id}`) || setting.get(`latepay.${o.id}`) || isDown(o.coin)) continue;
-    const ch = await client.channels.fetch(o.channel_id).catch((e) => (e?.code === 10003 ? 'gone' : null));
-    if (!ch) continue;
-    if (ch !== 'gone') {
-      const msgs = await ch.messages.fetch({ limit: 100 }).catch(() => null);
-      if (!msgs) continue;
-      if ([...msgs.values()].some((m) => !m.author?.bot)) { setting.set(`keepticket.${o.id}`, '1'); continue; } // a conversation: staff close it
-      if (orders.get(o.id).status === 'pending' || orders.get(o.id).pay_seen_at) continue; // a late payment came in meanwhile
-      if (!(await ch.delete().then(() => true).catch((e) => { console.error(`ticket #${o.id}`, e.message); return false; }))) continue;
+  if (cleaningTickets) return;
+  cleaningTickets = true;
+  try {
+    for (const o of orders.deadTickets(Date.now() - TICKET_KEEP_MS)) {
+      if (setting.get(`keepticket.${o.id}`) || setting.get(`latepay.${o.id}`) || isDown(o.coin)) continue;
+      const ch = await client.channels.fetch(o.channel_id).catch((e) => (e?.code === 10003 ? 'gone' : null));
+      if (!ch) continue;
+      if (ch !== 'gone') {
+        const msgs = await ch.messages.fetch({ limit: 100 }).catch(() => null);
+        if (!msgs) continue;
+        if ([...msgs.values()].some((m) => !m.author?.bot)) { setting.set(`keepticket.${o.id}`, '1'); continue; } // a conversation: staff close it
+        const cur = orders.get(o.id);
+        if (!cur || !['expired', 'cancelled'].includes(cur.status) || cur.pay_seen_at || setting.get(`keepticket.${o.id}`) || setting.get(`latepay.${o.id}`)) continue;
+        if (!(await ch.delete().then(() => true).catch((e) => { console.error(`ticket #${o.id}`, e.message); return false; }))) continue;
+      }
+      orders.update(o.id, { ticket_closed: 1 });
     }
-    orders.update(o.id, { ticket_closed: 1 });
+    const cat = guild.get('tickets');
+    const g = cat && (await client.channels.fetch(cat).catch(() => null))?.guild;
+    const n = g ? guild.categoryCount(g, cat) : 0;
+    if (n < TICKETS_WARN_AT) { if (n) setting.set('ticketsfull', null); return; }
+    if (setting.get('ticketsfull')) return;
+    const posted = await guild.log(client, new Card().text(`The tickets category has ${n} channels and Discord allows ${guild.CATEGORY_LIMIT}. Close finished tickets to make room. Once it's full, new tickets open outside the category.`).payload(), 'actions');
+    if (posted) setting.set('ticketsfull', '1');
+  } finally {
+    cleaningTickets = false;
   }
-  const cat = guild.get('tickets');
-  const g = cat && (await client.channels.fetch(cat).catch(() => null))?.guild;
-  const n = g ? guild.categoryCount(g, cat) : 0;
-  if (n < TICKETS_WARN_AT) { if (n) setting.set('ticketsfull', null); return; }
-  if (setting.get('ticketsfull')) return;
-  const posted = await guild.log(client, new Card().text(`The tickets category has ${n} channels and Discord allows ${guild.CATEGORY_LIMIT}. Close finished tickets to make room. Once it's full, new tickets open outside the category.`).payload(), 'actions');
-  if (posted) setting.set('ticketsfull', '1');
 }
 
 // ---------- vouch ----------

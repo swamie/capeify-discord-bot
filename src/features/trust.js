@@ -319,6 +319,7 @@ async function settleReport(interaction, action, id, r) {
   if (action === 'dismiss') {
     trust.finishReport(id, 'dismissed');
     funds.releaseAfterReport(o.id);
+    if (r.supplier_id && r.supplier_id !== 'house') await require('./suppliers').refreshOpenPayouts(interaction.client, r.supplier_id);
     await sendToBuyer(interaction.client, o, new Card().text(t('report.dismissed_buyer', { id: o.id })));
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_dismissed', { order: o.id }));
     return done('Not valid, money unfrozen');
@@ -359,6 +360,7 @@ async function settleReport(interaction, action, id, r) {
   funds.releaseAfterReport(o.id);
   let strikeTxt = '';
   if (r.supplier_id && r.supplier_id !== 'house') {
+    await require('./suppliers').warnOpenPayouts(interaction.client, r.supplier_id);
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_bad', {
       product: products.get(o.product_id)?.label || 'cape', order: o.id, fix: t(action === 'replace' ? 'supply.report_fix_replaced' : 'supply.report_fix_refunded'),
       back: badBack?.cents ? t('supply.report_taken_back', { amount: usd(badBack.cents), from: badBack.from === 'balance' ? 'balance' : 'money on hold' }) : '',

@@ -42,6 +42,7 @@ CONSTANTS
   G_APPROVE_OPEN,     \* db.js approvePayout: only a payout still requested or approved
   G_RESOLVE_OPEN,     \* db.js resolvePayout: only a payout still requested or approved
   G_REJECT_CHECKS,    \* suppliers.js: Reject (and New quote) refuse when the chain shows the payout was sent
+  G_MANUAL_REJECT_REFUND, \* suppliers.js + db.js: Reject on an approved payout does not auto-refund balance in default manual mode
   G_WATCH_REREAD      \* suppliers.js watchPayouts: re-reads the payout after the chain check, skips it if it changed
 
 Actors == {"buyer", "other", "mod1", "mod2"}
@@ -190,13 +191,20 @@ ApproveQuoted(a) ==
      ELSE UNCHANGED <<ps, q, bad>>
   /\ UNCHANGED <<OrderVars, sent, vis, refunded, resolved, wq>>
 
-\* resolvePayout(pid, paid)
+\* resolvePayout(pid, paid, txid, { refund })
 Resolve(a, paid) ==
   IF G_RESOLVE_OPEN /\ ps \notin {"requested", "approved"} THEN UNCHANGED <<ps, refunded, resolved, bad>>
   ELSE /\ ps' = IF paid THEN "paid" ELSE "rejected"
-       /\ refunded' = (refunded \/ ~paid)
+       /\ refunded' = (refunded \/ (~paid /\ (ps = "requested" \/ ~G_MANUAL_REJECT_REFUND)))
        /\ resolved' = resolved + 1
        /\ Did(a, "payout")
+
+\* sup:refund: after rejecting an approved payout in manual mode, a payout owner confirms no coins were sent and credits balance back
+PressManualRefund(a) ==
+  /\ Idle(a) /\ (G_PAYOUT_PAYERS => a \in Payers)
+  /\ ps = "rejected" /\ ~refunded /\ sent = 0
+  /\ refunded' = TRUE /\ Did(a, "payout")
+  /\ UNCHANGED <<OrderVars, pc, ps, q, sent, vis, resolved, wq>>
 
 \* sup:paid / sup:reject: a payout owner; an approved payout awaits deferUpdate and the chain check, else it resolves now
 PressResolve(a, paid) ==
@@ -264,6 +272,7 @@ Next ==
        \/ (PressResolve(a, TRUE) /\ Step("PressMarkPaid", a))
        \/ (PressResolve(a, FALSE) /\ Step("PressReject", a))
        \/ (ResolveChecked(a) /\ Step("ResolveChecked", a))
+       \/ (PressManualRefund(a) /\ Step("PressManualRefund", a))
 
 Spec == Init /\ [][Next]_vars
 

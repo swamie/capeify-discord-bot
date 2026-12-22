@@ -1,5 +1,7 @@
 // /stealemoji: copy custom emojis from anywhere into this server. Staff only.
 // Accepts pasted emojis (<:name:id> or <a:name:id>, several at once), a bare emoji ID, or an image URL.
+const dns = require('node:dns').promises;
+const net = require('node:net');
 const { PermissionFlagsBits, MessageFlags } = require('discord.js');
 const { note, Card, asEdit } = require('../ui');
 const guild = require('../guild');
@@ -9,6 +11,35 @@ const SLOTS = { 0: 50, 1: 100, 2: 150, 3: 250 }; // per type (static and animate
 const MAX_AT_ONCE = 10;
 
 let fetchImpl = (...a) => fetch(...a);
+let customFetch = false;
+
+function isPrivateIp(ip) {
+  if (!ip) return true;
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127)
+      || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  const low = ip.toLowerCase();
+  if (low.startsWith('::ffff:')) return isPrivateIp(low.slice(7));
+  return low === '::' || low === '::1' || low.startsWith('fc') || low.startsWith('fd') || /^fe[89ab]/.test(low);
+}
+
+async function assertPublicUrl(raw) {
+  const u = new URL(raw);
+  if (u.protocol !== 'https:') throw new Error('blocked protocol');
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) throw new Error('blocked host');
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) throw new Error('blocked ip');
+    return u.href;
+  }
+  if (!customFetch) {
+    const addrs = await dns.lookup(host, { all: true });
+    if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new Error('blocked ip');
+  }
+  return u.href;
+}
 
 /** Turns the input into a list of { id?, url?, name, animated? }. */
 function parse(input, wantedName) {
@@ -32,7 +63,16 @@ const cleanName = (n, fallback) => {
 };
 
 async function download(url) {
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(15000) });
+  let cur = await assertPublicUrl(url);
+  let res;
+  for (let hops = 0; hops < 4; hops++) {
+    res = await fetchImpl(cur, { signal: AbortSignal.timeout(15000), redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400 && res.headers?.get('location')) {
+      cur = await assertPublicUrl(new URL(res.headers.get('location'), cur).href);
+      continue;
+    }
+    break;
+  }
   if (!res.ok) return null;
   const type = res.headers.get('content-type') || '';
   if (!/^image\/(png|jpe?g|gif|webp)/.test(type)) return { error: "that link isn't an image" };
@@ -114,4 +154,4 @@ async function command(interaction) {
   return interaction.editReply(asEdit(new Card().text('### Emojis').text(lines.join('\n')).text(left).payload()));
 }
 
-module.exports = { command, parse, cleanName, getImage, _test: { setFetch: (f) => { fetchImpl = f; } } };
+module.exports = { command, parse, cleanName, getImage, _test: { setFetch: (f) => { fetchImpl = f; customFetch = true; }, isPrivateIp, assertPublicUrl } };

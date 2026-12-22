@@ -84,7 +84,7 @@ client.once(Events.ClientReady, async (c) => {
 
   try {
     require('./store/server').start({
-      screen: (o) => shop.screenOrder(client, o, true),
+      screen: (o) => shop.screenOrder(client, o, true, { maxTotalCents: o.total_cents }),
       provider: payments.active(),
       refresh: () => shop.refreshShop(client),
       log: (text) => guild.log(client, new Card().text(text).payload(), 'orders').catch(() => {}),

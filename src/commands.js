@@ -116,6 +116,9 @@ const defs = [
     .addSubcommand((s) => s.setName('pause').setDescription('Pause every supplier payout')
       .addStringOption((o) => o.setName('reason').setDescription('Why (shows in the staff log)')))
     .addSubcommand((s) => s.setName('resume').setDescription('Resume supplier payouts'))
+    .addSubcommand((s) => s.setName('refund').setDescription('Payout owners: set whether Reject on an approved payout refunds balance automatically')
+      .addStringOption((o) => o.setName('mode').setDescription('manual (confirm before crediting back) or auto').setRequired(true)
+        .addChoices({ name: 'manual', value: 'manual' }, { name: 'auto', value: 'auto' })))
     .addSubcommand((s) => s.setName('status').setDescription('What is held, frozen or paused')),
   new SlashCommandBuilder().setName('stats').setDescription('Staff: sales numbers').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('summary').setDescription('Money, orders, top capes, suppliers and buyers')
@@ -389,20 +392,26 @@ async function run(interaction) {
     }
     if (sub === 'replace') {
       if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const r = shop.replaceCode(id, interaction.options.getInteger('code'));
-      if (r.error && !r.bad) return interaction.editReply(asEdit(note(r.error)));
+      if (r.error && !r.bad) return interaction.reply(note(r.error));
       if (r.supplier !== 'house') await suppliers.warnOpenPayouts(interaction.client, r.supplier);
       if (r.error) {
         // Nothing to swap in: the code is flagged and the supplier's share is back, so the buyer is owed a refund.
         await vet.refundOwed(interaction.client, o, r.bad.price_cents);
-        return interaction.editReply(asEdit(note(`There's no other code at that price or less, so the buyer is owed a refund of ${usd(r.bad.price_cents)}. They've been told, and it's in staff-actions.${r.clawed ? " The supplier's share was taken back." : ''}`)));
+        return interaction.reply(note(`There's no other code at that price or less, so the buyer is owed a refund of ${usd(r.bad.price_cents)}. They've been told, and it's in staff-actions.${r.clawed ? " The supplier's share was taken back." : ''}`));
       }
       // The new code goes to the buyer only (DM + Reveal button). Staff never see it.
-      await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
+      let deliveryNote = '';
+      if (o.source === 'web') {
+        const mailed = await require('./store/email').sendCodes(o.id).catch(() => false);
+        deliveryNote = mailed ? ' Updated on their website order page and emailed.' : ' Updated on their website order page.';
+      } else {
+        const sent = await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
+        if (!sent) deliveryNote = ' Could not reach the buyer by DM or ticket: run `/order deliver` once their DMs are open.';
+      }
       shop.refreshShop(interaction.client);
       if (r.soldTo) await shop.tellSupplierSold(interaction.client, r.soldTo, products.get(o.product_id), o.id);
-      return interaction.editReply(asEdit(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}`)));
+      return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}${deliveryNote}`));
     }
   }
 

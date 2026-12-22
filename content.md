@@ -652,7 +652,7 @@ New suppliers can have up to **{max}** codes live at once. You've got {live}, so
 
 ## supply.added_review
 Got it. **{added}** codes at **{price}** are waiting for a quick staff check, then they go on sale. You'll get a DM. {skipped}
--# New suppliers' listings are checked and their money is held a bit longer. That stops once you're trusted.
+-# New suppliers' listings are checked{holdnote}. That stops once you're trusted.
 
 ## supply.review_ok_dm
 Staff approved your listing: **{count}x {product}** at **{price}** is on sale now.
@@ -1188,8 +1188,6 @@ Wait for staff before sending anything.
 Your deal ticket is open: {channel}
 
 # Tiers
-
-## Tiers
 
 ## tiers.mine
 You've spent **{spent}** over **{orders}** orders. Your tier: **{tier}**.{next}

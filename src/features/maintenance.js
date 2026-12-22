@@ -412,7 +412,7 @@ async function sync(guild, { postPanels = true, preview = false, hide = false } 
         }
         const target = ch;
         await open(`#${c.name}`, async () => {
-          if (back) await restoreSnapshot(target, Boolean(e.cat.private));
+          if (back) await restoreSnapshot(target, true);
           await applyManaged(guild, target, e.cat, c, staff);
           setWaiting(target.id, false);
           r.fixed++;

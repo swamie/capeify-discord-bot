@@ -65,7 +65,7 @@ async function build(channel, { ownerId, ownerName, closedBy }) {
     .replace(/```([\s\S]*?)```/g, '<pre>$1</pre>').replace(/`([^`\n]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/\|\|([^|\n]+)\|\|/g, '<span class="sp">$1</span>')
     .replace(/^-# (.*)$/gm, '<small>$1</small>').replace(/^#{1,3} (.*)$/gm, '<b>$1</b>').replace(/^&gt; (.*)$/gm, '<q>$1</q>')
-    .replace(/&lt;t:(\d+)(?::\w)?&gt;/g, (_, t) => stamp(new Date(Number(t) * 1000)))
+    .replace(/&lt;t:(\d+)(?::\w)?&gt;/g, (m, t) => { const d = new Date(Number(t) * 1000); return Number.isNaN(d.getTime()) ? m : stamp(d); })
     .replace(/\n/g, '<br>');
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${h(channel.name)} - Capeify transcript</title><style>

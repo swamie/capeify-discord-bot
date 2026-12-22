@@ -172,7 +172,7 @@ function viewOrder(o) {
     timerStopped: Boolean(o.pay_seen_at),
     canCancel: o.status === 'pending' && !o.pay_seen_at,
     email: o.web_email ? o.web_email.replace(/^(.)[^@]*(@.*)$/, '$1***$2') : null,
-    reason: o.status === 'cancelled' && ['out_of_stock', 'setup_failed'].includes(o.last_status) ? o.last_status : null,
+    reason: o.status === 'cancelled' && ['out_of_stock', 'setup_failed', 'price_changed'].includes(o.last_status) ? o.last_status : null,
   };
   if (o.status === 'pending' && o.payment_id && state !== 'held') {
     v.address = o.pay_address;
@@ -180,7 +180,7 @@ function viewOrder(o) {
   }
   if (o.status === 'delivered') {
     // Codes leave the database decrypted only here, only for the holder of the private link.
-    const rows = codes.forOrder(o.id).filter((c) => c.status === 'sold' || c.status === 'bad');
+    const rows = codes.forOrder(o.id).filter((c) => c.sold_at && (c.status === 'sold' || c.status === 'bad'));
     v.codes = rows.map((c) => (c.status === 'sold' ? { code: codes.reveal(c) } : { replaced: true }));
   }
   return v;
@@ -223,7 +223,7 @@ function createStore(hooks) {
     try {
       const first = await screen(o);
       if (!first.ok) {
-        if (orders.release(o.id, 'cancelled')) orders.update(o.id, { last_status: 'out_of_stock' });
+        if (orders.release(o.id, 'cancelled')) orders.update(o.id, { last_status: first.priceChanged ? 'price_changed' : 'out_of_stock' });
         refresh();
         return;
       }

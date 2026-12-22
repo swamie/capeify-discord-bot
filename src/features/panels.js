@@ -54,13 +54,20 @@ function pingRoles() {
 // The price-changes post mentions it whenever that cape's lowest price changes, sells out or comes back.
 const capeRole = (pid) => setting.get(`caperole.${pid}`);
 
+const creatingCapeRole = new Map();
 async function ensureCapeRole(g, p) {
   const id = capeRole(p.id);
   if (id && (g.roles.cache.get(id) || (await g.roles.fetch(id).catch(() => null)))) return id;
-  const canMentionAll = g.members.me?.permissions.has(PermissionFlagsBits.MentionEveryone);
-  const role = await g.roles.create({ name: t('roles.cape_role_name', { cape: p.name }).slice(0, 100), mentionable: !canMentionAll, reason: 'Cape price pings' });
-  setting.set(`caperole.${p.id}`, role.id);
-  return role.id;
+  if (creatingCapeRole.has(p.id)) return creatingCapeRole.get(p.id);
+  const job = (async () => {
+    const again = capeRole(p.id);
+    if (again && (g.roles.cache.get(again) || (await g.roles.fetch(again).catch(() => null)))) return again;
+    const role = await g.roles.create({ name: t('roles.cape_role_name', { cape: p.name }).slice(0, 100), mentionable: false, reason: 'Cape price pings' });
+    setting.set(`caperole.${p.id}`, role.id);
+    return role.id;
+  })();
+  creatingCapeRole.set(p.id, job);
+  try { return await job; } finally { creatingCapeRole.delete(p.id); }
 }
 
 function rolesPanel() {

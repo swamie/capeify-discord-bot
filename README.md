@@ -24,7 +24,7 @@ Back up `data/` and `.env`. They hold every stored code and the key that unlocks
 ## Setup
 
 1. Install [Node.js 22](https://nodejs.org) or newer.
-2. Create a bot at https://discord.com/developers/applications, copy its token, and invite it to your server with the `bot` and `applications.commands` scopes and these permissions: Manage Channels, Manage Roles, Send Messages, Attach Files, Embed Links, Read Message History.
+2. Create a bot at https://discord.com/developers/applications, enable the **Server Members Intent** under Bot (needed for giveaway tag bonus entries and `/setup tagrole`), copy its token, and invite it to your server with the `bot` and `applications.commands` scopes and these permissions: Manage Channels, Manage Roles, Send Messages, Attach Files, Embed Links, Read Message History, Mention Everyone.
 3. In this folder:
    ```
    npm install

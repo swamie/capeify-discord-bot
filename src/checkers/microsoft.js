@@ -257,6 +257,7 @@ async function checkNow(code) {
     }
     if (res.status === 401 || res.status === 403) {
       if (tok.health !== 'expired') markDead(tok, res.status);
+      else tok.restUntil = Date.now() + 10 * 60000;
       continue;
     }
     if (res.status >= 500) return { state: 'unknown', reason: `Microsoft ${res.status}` }; // says nothing about the token
@@ -406,6 +407,7 @@ module.exports = {
   setAlert: (fn) => { onAlert = fn; },
   _test: {
     setFetch: (f) => { fetchImpl = f; },
+    pool: () => loadTokens(),
     reset: () => { pool = []; manualStamp = -1; manual = []; accounts._test.reset(); try { fs.rmSync(ALERT_FILE, { force: true }); } catch {} sampled = false; catalog.clear(); reported.clear(); lastNoneAlert = 0; TEST_GAP = 0; },
   },
 };

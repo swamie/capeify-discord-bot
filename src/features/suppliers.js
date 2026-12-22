@@ -159,8 +159,8 @@ async function setPrice(interaction, uid, p, cents) {
 /** byStaff: a payout owner is paying out someone who is no longer a supplier, so the minimum doesn't apply. */
 async function payout(client, uid, coin, address, { byStaff = false } = {}) {
   if (!coin || !address) return t('common.error');
-  if (funds.blocked(uid)) return t('supply.payout_paused');
-  if (funds.payoutStop(uid) === 'report') return t('supply.payout_reported');
+  if (funds.blocked(uid)) return byStaff ? (funds.paused() ? 'Payouts are paused. Run `/funds resume` first.' : `<@${uid}>'s money is frozen. Run \`/funds unfreeze\` first.`) : t('supply.payout_paused');
+  if (funds.payoutStop(uid) === 'report') return byStaff ? `<@${uid}> has an open buyer report. Settle it before paying them out.` : t('supply.payout_reported');
   const s = suppliers.get(uid);
   const min = byStaff ? 1 : SHOP.minPayoutUsd * 100;
   if (s.balance_cents < min) return t('supply.payout_low', { min: usd(min), available: usd(s.balance_cents) });
@@ -488,6 +488,14 @@ async function warnOpenPayouts(client, uid) {
   }
 }
 
+/** Redraws a supplier's open payout cards with their current warning (clearing stale warnings once reports settle). */
+async function refreshOpenPayouts(client, uid) {
+  for (const p of db.prepare(`SELECT * FROM payouts WHERE supplier_id = ? AND status IN ('requested', 'approved')`).all(uid)) {
+    if (p.tx) continue;
+    await editPayoutCard(client, p, payoutCard(p, { warn: payoutStopText(p) }));
+  }
+}
+
 async function editPayoutCard(client, p, card) {
   const [ch, msg] = (p.msg || '').split(':');
   if (!ch || !msg) return;
@@ -504,6 +512,7 @@ async function finishPayout(client, p, coin, txid) {
   await notifySupplier(client, p.supplier_id, t('supply.payout_paid_dm_tx', vars));
 }
 
+const approvingPayouts = new Set();
 const payoutSeen = new Set();
 let watchingPayouts = false;
 async function watchPayouts(client) {
@@ -819,7 +828,9 @@ async function listCodes(interaction, uid, l) {
   const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: capLines(chk.bad.map((b) => `- ${b.why}`), 1500) })}` : '';
   const heldTxt = held ? `\n${t('supply.check_held', { count: held })}` : '';
   const alreadyTxt = already.length ? `\n${alreadyText(already)}` : '';
-  return say(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt }) + failedTxt + heldTxt + alreadyTxt);
+  const newHold = Math.max(TR.newSupplierHoldHours || 0, SHOP.supplierHoldHours || 0);
+  const holdnote = newHold > 0 ? ' and their money is held a bit longer' : '';
+  return say(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt, holdnote }) + failedTxt + heldTxt + alreadyTxt);
 }
 
 async function handle(interaction) {
@@ -903,8 +914,9 @@ async function handle(interaction) {
   if (id.startsWith('sup:payok:')) {
     if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
     const pid = Number(id.split(':')[2]);
+    if (approvingPayouts.has(pid)) return interaction.reply(note('Already quoting this payout. Hold on a moment.'));
     const req = suppliers.payout(pid);
-    if (!req || !['requested', 'approved'].includes(req.status)) return interaction.reply(note('Already handled.'));
+    if (!req || !['requested', 'approved'].includes(req.status) || req.tx) return interaction.reply(note('Already handled.'));
     if (funds.blocked(req.supplier_id)) {
       return interaction.reply(note(funds.paused() ? 'Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
     }
@@ -912,30 +924,55 @@ async function handle(interaction) {
     if (stop) return interaction.reply(note(stop));
     const coin = coinById(req.coin);
     if (!coin) return interaction.reply(note(t('common.error')));
+    approvingPayouts.add(pid);
+    try {
+      await interaction.deferUpdate();
+      if (req.status === 'approved' && req.coin_units) {
+        let sent = { state: 'waiting' };
+        try { sent = await payouts.check(req, coin); } catch (e) {
+          if (!badAddress(e)) return interaction.followUp(note(t('supply.payout_chain_down', { coin: coin.label, error: e.message })));
+        }
+        if (sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_requote_sent', { link: payouts.txLink(coin, sent.tx) })));
+      }
+      let q;
+      try { q = await payouts.quote(req, coin); } catch (e) {
+        return interaction.followUp(note(t('supply.payout_quote_failed', { coin: coin.label, error: e.message })));
+      }
+      const late = payoutStopText(req); // a report can come in while the price is being fetched
+      if (late) return interaction.followUp(note(late));
+      if (!suppliers.approvePayout(pid, q.units, uid)) return interaction.followUp(note('Already handled.'));
+      suppliers.setPayoutMsg(pid, `${interaction.channelId}:${interaction.message.id}`);
+      payoutSeen.delete(pid);
+      const p = suppliers.payout(pid);
+      if (req.status === 'requested') {
+        await notifySupplier(interaction.client, p.supplier_id, t('supply.payout_approved_note', { id: pid, amount: usd(p.amount_cents), coinAmount: `${q.amount} ${coin.label}`, coin: coin.label }));
+      }
+      let warn = '';
+      try { await payouts.check(p, coin); } catch (e) { warn = t('supply.payout_check_warn', { coin: coin.label, error: e.message }); }
+      return interaction.editReply({ ...asEdit(payoutCard(p, { warn }).payload()), attachments: [] });
+    } finally {
+      approvingPayouts.delete(pid);
+    }
+  }
+  if (id.startsWith('sup:refund:')) {
+    if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
+    const pid = Number(id.split(':')[2]);
+    const req = suppliers.payout(pid);
+    if (!req || req.status !== 'rejected' || req.refunded) return interaction.reply(note('Already handled.'));
     await interaction.deferUpdate();
-    if (req.status === 'approved' && req.coin_units) {
-      let sent = { state: 'waiting' };
+    const coin = coinById(req.coin);
+    if (req.coin_units && coin) {
+      let sent = null;
       try { sent = await payouts.check(req, coin); } catch (e) {
         if (!badAddress(e)) return interaction.followUp(note(t('supply.payout_chain_down', { coin: coin.label, error: e.message })));
       }
-      if (sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_requote_sent', { link: payouts.txLink(coin, sent.tx) })));
+      if (sent && sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_reject_sent', { link: payouts.txLink(coin, sent.tx) })));
     }
-    let q;
-    try { q = await payouts.quote(req, coin); } catch (e) {
-      return interaction.followUp(note(t('supply.payout_quote_failed', { coin: coin.label, error: e.message })));
-    }
-    const late = payoutStopText(req); // a report can come in while the price is being fetched
-    if (late) return interaction.followUp(note(late));
-    if (!suppliers.approvePayout(pid, q.units, uid)) return interaction.followUp(note('Already handled.'));
-    suppliers.setPayoutMsg(pid, `${interaction.channelId}:${interaction.message.id}`);
-    payoutSeen.delete(pid);
-    const p = suppliers.payout(pid);
-    if (req.status === 'requested') {
-      await notifySupplier(interaction.client, p.supplier_id, t('supply.payout_approved_note', { id: pid, amount: usd(p.amount_cents), coinAmount: `${q.amount} ${coin.label}`, coin: coin.label }));
-    }
-    let warn = '';
-    try { await payouts.check(p, coin); } catch (e) { warn = t('supply.payout_check_warn', { coin: coin.label, error: e.message }); }
-    return interaction.editReply({ ...asEdit(payoutCard(p, { warn }).payload()), attachments: [] });
+    const p = suppliers.refundRejectedPayout(pid);
+    if (!p) return interaction.followUp(note('Already handled.'));
+    await notifySupplier(interaction.client, p.supplier_id, t('supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) }));
+    refreshPanel(interaction.client, p.supplier_id);
+    return interaction.editReply({ ...asEdit(new Card().text(`Refunded ${usd(p.amount_cents)} back to <@${p.supplier_id}>'s balance for rejected payout #${pid} by <@${uid}>`).payload()), attachments: [] });
   }
   if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {
     if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
@@ -960,11 +997,18 @@ async function handle(interaction) {
       if (paid && sent && sent.state !== 'waiting') txid = sent.tx;
     }
     const answer = (p) => (interaction.deferred ? interaction.editReply(p) : interaction.update(p));
-    const p = suppliers.resolvePayout(pid, paid, txid);
+    const autoRefund = req?.status === 'requested' || funds.payoutRefundMode() === 'auto';
+    const p = suppliers.resolvePayout(pid, paid, txid, { refund: autoRefund });
     if (!p) return interaction.deferred ? interaction.followUp(note('Already handled.')) : interaction.reply(note('Already handled.'));
-    await notifySupplier(interaction.client, p.supplier_id, t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) }));
-    if (!paid) refreshPanel(interaction.client, p.supplier_id);
-    return answer({ ...asEdit(new Card().text(`${paid ? 'Paid' : 'Rejected'} payout #${pid}, ${usd(p.amount_cents)} to <@${p.supplier_id}> by <@${uid}>`).payload()), attachments: [] });
+    if (paid || p.refunded) {
+      await notifySupplier(interaction.client, p.supplier_id, t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) }));
+      if (!paid) refreshPanel(interaction.client, p.supplier_id);
+      return answer({ ...asEdit(new Card().text(`${paid ? 'Paid' : 'Rejected'} payout #${pid}, ${usd(p.amount_cents)} to <@${p.supplier_id}> by <@${uid}>`).payload()), attachments: [] });
+    }
+    const manualCard = new Card()
+      .text(`Rejected payout #${pid}, ${usd(p.amount_cents)} to <@${p.supplier_id}> by <@${uid}>.\nBalance was **not** refunded yet (manual refund mode). Confirm neither payout owner sent the coins, then press **Credit balance back**.`)
+      .row(button(`sup:refund:${pid}`, 'Credit balance back', ButtonStyle.Secondary));
+    return answer({ ...asEdit(manualCard.payload()), attachments: [] });
   }
 }
 
@@ -991,4 +1035,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, payout, warnOpenPayouts, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };

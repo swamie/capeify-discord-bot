@@ -61,7 +61,8 @@ function act(client, user, extra = {}) {
   const i = {
     user: { id: user, username: `u${user}` }, member: admin, client, channelId: 'c', message: { id: 'm' }, channel: { id: 'c', send: async () => ({}) }, said,
     reply: async (p) => said.push(text(p)), update: async (p) => said.push(text(p)), followUp: async (p) => said.push(text(p)), editReply: async (p) => said.push(text(p)),
-    deferUpdate: async () => { i.deferred = true; }, deferReply: async () => { i.deferred = true; }, ...extra,
+    deferUpdate: async () => { if (i.deferred || i.replied) throw new Error('InteractionAlreadyReplied'); i.deferred = true; },
+    deferReply: async () => { if (i.deferred || i.replied) throw new Error('InteractionAlreadyReplied'); i.deferred = true; }, ...extra,
   };
   return i;
 }

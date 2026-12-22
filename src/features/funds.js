@@ -34,6 +34,7 @@ function statusCard() {
   const s = funds.summary();
   const lines = [
     `**Payouts:** ${s.paused ? 'paused' : 'running'}`,
+    `**Approved payout reject refund:** ${funds.payoutRefundMode()}`,
     `**On hold:** ${usd(s.heldCents)}`,
     `**Payout requests waiting:** ${s.openPayouts.n} (${usd(s.openPayouts.s)})`,
   ];
@@ -52,6 +53,15 @@ async function command(interaction) {
   const client = interaction.client;
 
   if (sub === 'status') return interaction.reply(statusCard());
+  if (sub === 'refund') {
+    if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
+    const mode = interaction.options.getString('mode') === 'auto' ? 'auto' : 'manual';
+    funds.setPayoutRefundMode(mode);
+    await guild.log(client, new Card().text(`Approved payout reject refund mode set to **${mode}** by <@${by}>.`).payload(), 'suppliers');
+    return interaction.reply(note(mode === 'auto'
+      ? 'Set to **auto**. Rejecting an approved payout now credits the supplier balance back automatically if the chain check shows no transfer.'
+      : 'Set to **manual**. Rejecting an approved payout no longer credits the supplier balance back until a payout owner presses **Credit balance back**.'));
+  }
   if (sub === 'hold' || sub === 'release') {
     const id = interaction.options.getInteger('order');
     if (!orders.get(id)) return interaction.reply(note('No order with that number.'));

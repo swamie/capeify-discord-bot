@@ -130,14 +130,21 @@ test('/vet untrust sticks: the automatic promotion leaves them alone', () => {
 });
 
 test('a staff freeze on money already frozen for a report survives the report being settled', async () => {
-  clear();
-  codes.add(pid, '802', 500, ['BBBBB-D0001-11111-22222-33333']);
-  const o = orders.reserve('buyerD', pid, 1, 'ltc', 30);
-  orders.fulfill(o.id);
-  funds.holdOrder(o.id);
-  const msg = await require('../src/features/funds').holdOrder(client, o.id, '9', 'looking into it');
-  assert.match(msg, /stays frozen until staff release it/);
-  assert.equal(funds.releaseAfterReport(o.id), 0);
+  const config = require('../config.json');
+  const was = [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours];
+  [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = [12, 24];
+  try {
+    clear();
+    codes.add(pid, '802', 500, ['BBBBB-D0001-11111-22222-33333']);
+    const o = orders.reserve('buyerD', pid, 1, 'ltc', 30);
+    orders.fulfill(o.id);
+    funds.holdOrder(o.id);
+    const msg = await require('../src/features/funds').holdOrder(client, o.id, '9', 'looking into it');
+    assert.match(msg, /stays frozen until staff release it/);
+    assert.equal(funds.releaseAfterReport(o.id), 0);
+  } finally {
+    [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = was;
+  }
 });
 
 test('pulling every code and listing again lower goes straight to the listing check', async () => {
@@ -259,14 +266,16 @@ test('a text block over 4000 characters is cut instead of throwing', () => {
   assert.ok(text(p).length < 4200);
 });
 
-test('a payout to a wallet the chain says is invalid can still be rejected', async () => {
+test('a payout to a wallet the chain says is invalid can still be rejected and refunded', async () => {
   wallet._test.setFetch(async (url) => (url.includes('etherscan') ? json({ status: '0', message: 'NOTOK', result: 'Error! Invalid address format' }) : json({})));
   db.prepare(`UPDATE suppliers SET balance_cents = 1100 WHERE user_id = '802'`).run();
   const id = suppliers.requestPayout('802', 1100, 'usdt', '0xtypo');
   suppliers.approvePayout(id, '11000000', '9');
   await sup.handle(press(`sup:reject:${id}`, '9', { member: admin }).i);
   assert.equal(suppliers.payout(id).status, 'rejected');
-  assert.equal(suppliers.get('802').balance_cents, 1100, 'money back in their balance');
+  assert.equal(suppliers.get('802').balance_cents, 0, 'manual mode holds refund until confirmed');
+  await sup.handle(press(`sup:refund:${id}`, '9', { member: admin }).i);
+  assert.equal(suppliers.get('802').balance_cents, 1100, 'money back in their balance after manual refund');
 });
 
 test("Open order on another cape's picker shows that cape fresh, not stuck in a loop", async () => {
