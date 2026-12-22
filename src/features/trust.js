@@ -384,7 +384,7 @@ async function command(interaction) {
   }
   if (sub === 'payout') {
     if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
-    if (!['removed', 'banned'].includes(s.status)) return interaction.reply(note(`<@${user.id}> is still a supplier (status: ${s.status}). They ask for payouts from their own desk.`));
+    if (!['removed', 'banned', 'denied'].includes(s.status)) return interaction.reply(note(`<@${user.id}> is still a supplier (status: ${s.status}). They ask for payouts from their own desk.`));
     if (s.frozen) return interaction.reply(note(`<@${user.id}>'s money is frozen. Run \`/funds unfreeze\` first if you want to pay them.`));
     if (s.balance_cents <= 0) return interaction.reply(note(`<@${user.id}> has nothing to pay out (balance ${usd(s.balance_cents)}).`));
     const coin = config.coins.find((c) => c.id === interaction.options.getString('coin'));

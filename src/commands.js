@@ -392,6 +392,7 @@ async function run(interaction) {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const r = shop.replaceCode(id, interaction.options.getInteger('code'));
       if (r.error && !r.bad) return interaction.editReply(asEdit(note(r.error)));
+      if (r.supplier !== 'house') await suppliers.warnOpenPayouts(interaction.client, r.supplier);
       if (r.error) {
         // Nothing to swap in: the code is flagged and the supplier's share is back, so the buyer is owed a refund.
         await vet.refundOwed(interaction.client, o, r.bad.price_cents);

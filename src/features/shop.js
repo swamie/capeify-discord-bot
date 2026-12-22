@@ -571,10 +571,13 @@ async function pollPayments(client) {
 
 // Whether payments can be checked at all. In memory: after a restart nothing expires until it has been checked again.
 const checkedAt = new Map(); // order id -> last time its payment check answered
-const coinDown = new Map(); // coin id -> { since, told }
+const coinDown = new Map(); // coin id -> { since, last, told }
 const DOWN_ALERT_MS = 5 * 60000;
+/** Failing now, not once long ago with nothing to check since. */
+const isDown = (coinId) => Date.now() - (coinDown.get(coinId)?.last || 0) < DOWN_ALERT_MS;
 async function noteCoinDown(client, coinId) {
-  const d = coinDown.get(coinId) || { since: Date.now(), told: false };
+  const d = isDown(coinId) ? coinDown.get(coinId) : { since: Date.now(), told: false };
+  d.last = Date.now();
   coinDown.set(coinId, d);
   if (d.told || Date.now() - d.since < DOWN_ALERT_MS) return;
   d.told = true;
@@ -624,7 +627,7 @@ const TICKETS_WARN_AT = 40;
 /** Deletes the tickets of orders that ended unpaid over an hour ago, unless someone wrote in them. Warns staff as the category fills up. */
 async function clearDeadTickets(client) {
   for (const o of orders.deadTickets(Date.now() - TICKET_KEEP_MS)) {
-    if (setting.get(`keepticket.${o.id}`) || coinDown.has(o.coin)) continue;
+    if (setting.get(`keepticket.${o.id}`) || setting.get(`latepay.${o.id}`) || isDown(o.coin)) continue;
     const ch = await client.channels.fetch(o.channel_id).catch((e) => (e?.code === 10003 ? 'gone' : null));
     if (!ch) continue;
     if (ch !== 'gone') {
@@ -817,7 +820,10 @@ async function handle(interaction) {
       const role = guild.get('staffRole');
       await interaction.reply(note(t('order.problem_sent')));
       const ping = { content: t('order.problem_staff', { staff: role ? `<@&${role}>` : '', user: `<@${o.user_id}>`, id: o.id }), allowedMentions: { roles: role ? [role] : [], users: [o.user_id] } };
-      if (o.status !== 'delivered') return interaction.channel.send(ping);
+      if (o.status !== 'delivered') {
+        setting.set(`keepticket.${o.id}`, '1'); // they're waiting for an answer here
+        return interaction.channel.send(ping);
+      }
       // Deal may have gone wrong: freeze the supplier's money on this order until staff look at it.
       const frozeLine = await funds.holdOrder(interaction.client, o.id, 'bot', '', { quiet: true });
       await interaction.channel.send(ping);

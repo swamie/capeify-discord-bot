@@ -125,6 +125,7 @@ for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TAB
 // told_at: when the buyer got their codes (DM or Reveal button). Orders delivered before this column existed count as told.
 if (addColumn('ALTER TABLE orders ADD COLUMN told_at INTEGER')) db.exec(`UPDATE orders SET told_at = COALESCE(paid_at, created_at) WHERE status = 'delivered'`);
 addColumn('ALTER TABLE orders ADD COLUMN ticket_closed INTEGER DEFAULT 0');
+addColumn('ALTER TABLE orders ADD COLUMN ended_at INTEGER');
 db.exec(`
 CREATE TABLE IF NOT EXISTS reviews (
   id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, product_id INTEGER NOT NULL, price_cents INTEGER NOT NULL,
@@ -278,6 +279,7 @@ const orders = {
       const ended = db.prepare(`UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'
         ${unpaid ? "AND pay_seen_at IS NULL AND COALESCE(last_status, '') != 'check_hold'" : ''}`).run(status, id).changes;
       if (!ended) return false;
+      db.prepare('UPDATE orders SET ended_at = ? WHERE id = ?').run(now(), id);
       db.prepare(`UPDATE codes SET order_id = NULL, pull_on_release = 0, price_cents = COALESCE(pending_price_cents, price_cents), pending_price_cents = NULL, status = CASE
           WHEN pull_on_release = 1 THEN 'removed'
           WHEN (SELECT s.status FROM suppliers s WHERE s.user_id = codes.supplier_id) IN ('banned', 'removed') THEN 'removed'
@@ -371,7 +373,7 @@ const orders = {
   untold: () => db.prepare(`SELECT * FROM orders WHERE status = 'delivered' AND told_at IS NULL AND COALESCE(source, 'discord') = 'discord' ORDER BY id`).all(),
   /** Orders that ended with no payment seen, whose ticket is still there. */
   deadTickets: (before) => db.prepare(`SELECT * FROM orders WHERE status IN ('expired', 'cancelled') AND pay_seen_at IS NULL
-    AND channel_id IS NOT NULL AND COALESCE(ticket_closed, 0) = 0 AND expires_at < ? ORDER BY id`).all(before),
+    AND channel_id IS NOT NULL AND COALESCE(ticket_closed, 0) = 0 AND COALESCE(ended_at, expires_at) < ? ORDER BY id`).all(before),
   // Once a payment is seen (or a paid order is held for staff) the timer stops: those never expire on their own.
   expired: () => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND expires_at < ?
     AND pay_seen_at IS NULL AND COALESCE(last_status, '') != 'check_hold'`).all(now()),

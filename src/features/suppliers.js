@@ -482,6 +482,7 @@ async function warnOpenPayouts(client, uid) {
   for (const p of db.prepare(`SELECT * FROM payouts WHERE supplier_id = ? AND status IN ('requested', 'approved')`).all(uid)) {
     const warn = payoutStopText(p);
     if (!warn) continue;
+    if (p.tx) continue; // already sent and seen on the chain, there's nothing to stop
     await editPayoutCard(client, p, payoutCard(p, { warn }));
     await guild.log(client, guild.pingPayers(new Card().text(t('supply.payout_warn', { id: p.id, amount: usd(p.amount_cents), why: warn })).payload()), 'actions');
   }
@@ -981,6 +982,7 @@ async function removeSupplier(client, g, uid, byId) {
   const chId = setting.get(deskKey(uid));
   const ch = chId && (await client.channels.fetch(chId).catch(() => null));
   if (ch?.permissionOverwrites) await ch.permissionOverwrites.delete(uid).catch(() => {});
+  if (chId) require('./maintenance').forgetMember(chId, uid);
   const role = guild.get('supplierRole');
   if (role && g) await g.members.fetch(uid).then((m) => m.roles.remove(role)).catch(() => {});
   await guild.log(client, new Card().text(`<@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)} left as is.`).payload(), 'suppliers').catch(() => {});

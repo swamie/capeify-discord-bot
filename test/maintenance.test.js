@@ -59,17 +59,24 @@ function server() {
       const c = w.chans.get(m[1]);
       if (!c) throw Object.assign(new Error('Unknown Channel'), { code: 10003 });
       if (method === 'DELETE') { w.chans.delete(m[1]); w.deleted.push(c.name); }
-      if (method === 'PATCH') Object.assign(c, b);
+      if (method === 'PATCH') w.patch(c, b);
       return structuredClone(c);
     }
     if ((m = r.match(/^\/channels\/(\d+)\/permissions\/(\d+)$/))) {
       const c = w.chans.get(m[1]);
-      c.permission_overwrites = [...c.permission_overwrites.filter((o) => o.id !== m[2]), { id: m[2], ...b }];
+      w.patch(c, { permission_overwrites: [...c.permission_overwrites.filter((o) => o.id !== m[2]), { id: m[2], ...b }] });
       client.actions.ChannelUpdate.handle(structuredClone(c));
       return undefined;
     }
     if ((m = r.match(/^\/channels\/(\d+)\/messages$/))) return method === 'GET' ? structuredClone(w.msgs.get(m[1]) || []) : post(m[1], BOT, b.components);
     throw new Error(`unhandled ${method} ${r}`);
+  };
+  // Like Discord: a category's new permissions also reach the channels in it that had the same ones.
+  const key = (c) => JSON.stringify(c.permission_overwrites.map((o) => [o.id, String(o.allow || 0), String(o.deny || 0)]).sort());
+  w.patch = (c, b) => {
+    const synced = c.type === 4 && b.permission_overwrites ? [...w.chans.values()].filter((x) => x.parent_id === c.id && key(x) === key(c)) : [];
+    Object.assign(c, b);
+    for (const s of synced) { s.permission_overwrites = structuredClone(c.permission_overwrites); client.actions.ChannelUpdate.handle(structuredClone(s)); }
   };
   w.boot = () => {
     const role = (id, permissions) => ({ id, name: id, permissions: String(permissions), position: 1, color: 0, colors: { primary_color: 0 }, hoist: false, managed: false, mentionable: false, flags: 0 });
@@ -189,4 +196,51 @@ test('a second /maintenance on after a failed off keeps the saved permissions', 
   w.fail = () => {};
   await maint.enable(w.guild);
   assert.deepEqual(JSON.parse(setting.get('maint.snapshot'))[ids.general], before);
+});
+
+test('a panel once posted in a private or unrelated channel does not open it or take it over', async () => {
+  const { w, ids } = archivedServer();
+  setting.set('panelch.rules', ids['staff-chat']);
+  setting.set('panelch.faq', ids['supplier-joe']);
+  setting.set('panelch.news', ids['order-logs']);
+  setting.set('panelch.shop', ids.general);
+  const r = await maint.disable(w.guild);
+  assert.deepEqual(r.failed, []);
+  for (const n of ['staff-chat', 'supplier-joe', 'order-logs']) assert.ok(!w.sees(ids[n]), `#${n} stays private`);
+  assert.equal(setting.get('panelch.rules'), ids.rules);
+  assert.equal(setting.get('panelch.shop'), ids['buy-your-cape']);
+  assert.ok(publicNames.every((n) => w.sees(ids[n]) && w.named(n).length === 1));
+});
+
+test('read-only channels are never open to type in while the server comes back, even if a step fails', async () => {
+  const { w, ids } = archivedServer();
+  const readOnly = ['rules', 'terms', 'faq', 'buy-your-cape'];
+  const open = new Set();
+  w.fail = (method, r) => {
+    for (const n of readOnly) {
+      const o = w.chans.get(ids[n]).permission_overwrites.find((x) => x.id === G);
+      if (w.sees(ids[n]) && o && !(BigInt(o.deny || 0) & P.SendMessages)) open.add(n);
+    }
+    if (method === 'PUT' && r.startsWith(`/channels/${ids.terms}/permissions/`)) throw new Error('Discord is down');
+  };
+  assert.equal((await maint.disable(w.guild)).done, false);
+  w.fail('GET', '');
+  // rules gets its old (empty) permissions back one call before it is made read-only again; the category must not open the rest
+  assert.ok(!open.has('faq') && !open.has('buy-your-cape'), [...open].join());
+});
+
+test('desks and order tickets come back when their category was replaced or is full, but not to a removed supplier', async () => {
+  const { w, ids } = archivedServer();
+  setting.set(`supch.${USER}`, ids['supplier-joe']);
+  const full = w.add('new desks', { type: 4, permission_overwrites: PRIVATE });
+  for (let i = 0; i < 50; i++) w.add(`supplier-${i}`, { parent_id: full, permission_overwrites: PRIVATE });
+  setting.set('guild.supplierTickets', full);
+  maint.forgetMember(ids['supplier-joe'], USER);
+  w.boot();
+  const r = await maint.disable(w.guild);
+  assert.equal(r.done, true, r.failed.join());
+  const desk = w.chans.get(ids['supplier-joe']);
+  assert.ok(!desk.parent_id);
+  assert.ok(!w.sees(desk.id));
+  assert.ok(!desk.permission_overwrites.some((o) => o.id === USER));
 });

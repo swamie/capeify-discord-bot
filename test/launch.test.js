@@ -441,3 +441,62 @@ test('a full tickets category: the ticket opens outside it, and staff are warned
   await shop.clearDeadTickets(client);
   assert.equal(client.in('actlog').split('has 49 channels').length - 1, 1);
 });
+
+// ---------- found in review ----------
+test('a wrong amount is pinned on a buyer from today, not on an old order that happens to be closer', async () => {
+  db.prepare('DELETE FROM orders').run();
+  addOrder({ coin: 'usdt', payment_id: 'usdt:-:4980000:1', status: 'expired', created_at: Date.now() - 480 * HOUR });
+  const today = addOrder({ coin: 'usdt', payment_id: 'usdt:-:5000000:1' });
+  wallet._test.setFetch(async () => json({ status: '1', result: [{ hash: '0xodd', to: process.env.ETH_ADDRESS, value: '4985000', timeStamp: String(nowS() - 600), isError: '0', confirmations: '50' }] }));
+  assert.equal((await wallet.strays()).find((x) => x.tx === '0xodd').closest.id, today.id);
+});
+
+test('tickets waiting for staff are kept: a late payment with no stock, or Get staff pressed', async () => {
+  db.prepare('DELETE FROM orders').run();
+  const client = fakeClient();
+  const f = { coin: 'ltc', status: 'expired', expires_at: Date.now() - 2 * HOUR };
+  const late = addOrder({ ...f, channel_id: 'late' });
+  setting.set(`latepay.${late.id}`, '1');
+  const help = addOrder({ ...f, channel_id: 'help' });
+  await shop.handle(press(client, `order:problem:${help.id}`, help.user_id));
+  addOrder({ ...f, channel_id: 'justended', ended_at: Date.now() - 60000 });
+  await shop.clearDeadTickets(client);
+  assert.deepEqual(client.deleted, []);
+});
+
+test('SOL: a service that refuses every call is asked once, not once per transaction', async () => {
+  let calls = 0;
+  wallet._test.solSeen.clear();
+  wallet._test.setFetch(async (url, opts) => {
+    if (JSON.parse(opts.body).method === 'getSignaturesForAddress') return json({ result: Array.from({ length: 50 }, (_, i) => ({ signature: `r${i}`, blockTime: nowS() })) });
+    calls++;
+    return json({}, 429);
+  });
+  await assert.rejects(wallet.check(addOrder({ coin: 'sol', payment_id: 'sol:-:9000000:1' })));
+  assert.ok(calls <= 3, `${calls} calls`);
+});
+
+test('one failed payment check days ago is not an outage', async () => {
+  db.prepare('DELETE FROM orders').run();
+  const client = fakeClient();
+  shop._test.coinDown.set('sol', { since: Date.now() - 48 * HOUR, last: Date.now() - 48 * HOUR, told: false });
+  addOrder({ coin: 'sol', payment_id: 'sol:-:9000000:1' });
+  wallet._test.setFetch(async () => json({}, 500));
+  await shop.pollPayments(client);
+  assert.equal(client.in('actlog'), '');
+});
+
+test('/order replace warns about a payout that is already approved, but not one already on the chain', async () => {
+  supplier('111');
+  const client = fakeClient();
+  const { o } = soldBy('111', 'b20');
+  await sup.payout(client, '111', ltc, 'ltc1qx');
+  const p = db.prepare(`SELECT id FROM payouts WHERE supplier_id = '111'`).get();
+  suppliers.approvePayout(p.id, '1000', PAYER);
+  await commands.run(command(client, 'order', 'replace', PAYER, { id: o.id, code: 1 }));
+  assert.match(client.in('actlog'), /Payout #\d+ .*owes \$18/);
+  suppliers.setPayoutTx(p.id, 'seen');
+  const before = client.sent.length;
+  await sup.warnOpenPayouts(client, '111');
+  assert.equal(client.sent.length, before);
+});

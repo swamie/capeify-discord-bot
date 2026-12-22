@@ -65,7 +65,11 @@ async function checkSol(p, want, since) {
     const key = `${s.signature}:${p.address}`;
     if (!solGot.has(key)) {
       let gain;
-      try { gain = await lib.solGain(s.signature, p.address); } catch (e) { failed = e; continue; } // one bad lookup must not hide the rest
+      try { gain = await lib.solGain(s.signature, p.address); } catch (e) {
+        if (e.rpcCode === undefined) throw e; // the service is down, not this one transaction
+        failed = e;
+        continue;
+      }
       if (gain === null) continue;
       solGot.set(key, gain);
     }

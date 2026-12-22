@@ -232,7 +232,11 @@ async function checkSol(order, coin) {
   for (const s of sigs) {
     if (s.err || (s.blockTime && s.blockTime < since)) continue;
     let got;
-    try { got = await solReceived(s.signature, addr); } catch (e) { failed = e; continue; } // one bad lookup must not hide the rest
+    try { got = await solReceived(s.signature, addr); } catch (e) {
+      if (e.rpcCode === undefined) throw e; // the service is down or refusing: asking 50 more times won't help
+      failed = e; // only this transaction: it must not hide the rest
+      continue;
+    }
     if (typeof got === 'bigint' && matches(got, want, coin) && claim(s.signature, order.id)) {
       return s.confirmationStatus === 'finalized' ? 'paid' : 'confirming';
     }
@@ -268,6 +272,13 @@ async function incomingFor(coin, from, settled) {
   return list.filter((r) => r.time > from && r.time < settled);
 }
 
+/** Orders an odd amount could be for: the last day's undelivered ones, older ones only if there are none. */
+function likely(list) {
+  const open = list.filter((o) => o.status !== 'delivered');
+  const today = open.filter((o) => o.created_at > Date.now() - 86400000);
+  return today.length ? today : open;
+}
+
 const SOL_LOOKUPS_PER_RUN = 10;
 const wantOf = (o) => BigInt(o.payment_id.split(':')[2]);
 
@@ -293,7 +304,7 @@ async function strays() {
       const key = `stray.${x.tx}`;
       if (setting.get(key) || db.prepare('SELECT 1 FROM wallet_seen WHERE txid = ?').get(x.tx)) continue;
       const dist = (o) => { const d = wantOf(o) - x.units; return d < 0n ? -d : d; };
-      const closest = x.units === null ? null : mine.filter((o) => o.status !== 'delivered').reduce((b, o) => (!b || dist(o) < dist(b) ? o : b), null);
+      const closest = x.units === null ? null : likely(mine).reduce((b, o) => (!b || dist(o) < dist(b) ? o : b), null);
       out.push({ key, coin, tx: x.tx.split(':')[0], amount: x.units === null ? null : fmt(x.units, coin.decimals), closest, closestAmount: closest && fmt(wantOf(closest), coin.decimals) });
     }
   }
