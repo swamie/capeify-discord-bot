@@ -79,7 +79,7 @@ test('two staff pressing Refund and Replace on one report: one result, one strik
   const id = trust.addReport({ orderId: o.id, codeN: 1, codeId: c.id, supplierId: '901', userId: 'buyerR', reason: 'invalid', note: 'x' });
   const strikes = suppliers.get('901').strikes || 0;
   const replies = [];
-  const press = () => ({ user: { id: '9' }, client, deferUpdate: async () => {}, editReply: async () => {}, followUp: async () => {}, reply: async (p) => replies.push(p) });
+  const press = () => ({ user: { id: '9' }, client, deferUpdate: async () => {}, editReply: async () => {}, followUp: async (p) => replies.push(p), reply: async (p) => replies.push(p) });
   await Promise.all([vet.decideReport(press(), 'refund', id), vet.decideReport(press(), 'replace', id)]);
   assert.equal(replies.length, 1, 'the second click is told it was handled');
   assert.equal(trust.report(id).status, 'refunded');

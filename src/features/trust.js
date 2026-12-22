@@ -13,6 +13,7 @@ const {
 } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit } = require('../ui');
+const ansi = require('../ansi');
 const { db, trust, suppliers, orders, products, funds, codes } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
@@ -30,7 +31,7 @@ function reviewCard(r, added, extra = '') {
       `${r.supplier_id === 'house' ? 'Staff' : `<@${r.supplier_id}>`} wants to list **${added}x ${p?.label}** at **${usd(r.price_cents)}** each.`,
       r.supplier_id === 'house' ? 'House stock' : `Supplier: ${s?.strikes || 0} strikes, ${trust.cleanSales(r.supplier_id)} clean sales, ${trust.isTrusted(r.supplier_id) ? 'trusted' : 'not trusted yet'}`,
       `Cheapest ${p?.label} on the shelf now: ${lowest ? usd(lowest) : 'none'}`,
-      extra || ('-# A price far below the rest is a red flag. Approving puts the codes on sale. Their money is held for ' + `${trust.holdHours(r.supplier_id)} hours after each sale.`),
+      extra || (`-# A price far below the rest is a red flag. Approving puts the codes on sale.${trust.holdHours(r.supplier_id) > 0 ? ` Their money is held for ${trust.holdHours(r.supplier_id)} hours after each sale.` : ''}`),
     ].join('\n'))
     .row(button(`vet:ok:${r.id}`, 'Approve listing', ButtonStyle.Success), button(`vet:no:${r.id}`, 'Reject listing', ButtonStyle.Danger))
     .payload();
@@ -213,8 +214,9 @@ function reportCard(r) {
       `Supplier: ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>, ${s?.strikes || 0} strikes, ${s?.trusted ? 'trusted' : 'not trusted'}`}`,
       `Money: ${moneyTxt}`,
       `Reported ${hours}h after delivery, ticket <#${o.channel_id}>`,
+      r.supplier_id === 'house' ? null : `They can't cash out while this is open.${suppliers.openPayouts(r.supplier_id).n ? ` **They have a payout of ${usd(suppliers.openPayouts(r.supplier_id).s)} waiting, don't send it yet.**` : ''}`,
       '-# Ask for a screenshot of the redeem page or their capes. Replace and Refund both take the supplier\'s share back and give them a strike.',
-    ].join('\n'))
+    ].filter(Boolean).join('\n'))
     .row(
       button(`rep:replace:${r.id}`, 'Replace code + strike', ButtonStyle.Success),
       button(`rep:refund:${r.id}`, 'Refund buyer + strike', ButtonStyle.Primary),
@@ -251,6 +253,7 @@ async function submitReport(interaction, orderId) {
   funds.holdOrder(o.id); // freeze this order's supplier money while staff look
   await guild.log(interaction.client, reportCard(trust.report(id)), 'actions');
   await notifySupplier(interaction.client, code.supplier_id, t('supply.report_opened', { product: products.get(o.product_id)?.label || 'cape', order: o.id, reason: REASONS[reason] || reason }));
+  if (code.supplier_id !== 'house') await require('./suppliers').warnOpenPayouts(interaction.client, code.supplier_id);
   const role = guild.get('staffRole');
   await interaction.channel?.send({ content: t('report.posted', { staff: role ? `<@&${role}>` : '', id }), allowedMentions: { roles: role ? [role] : [] } }).catch(() => {});
   return interaction.editReply(asEdit(note(t('report.thanks'))));
@@ -263,25 +266,62 @@ async function sendToBuyer(client, o, card) {
   if (u) await u.send(card.payload()).catch(() => {});
 }
 
+/** Tells the buyer a refund is coming and puts it in staff-actions. */
+async function refundOwed(client, o, cents) {
+  await sendToBuyer(client, o, new Card().text(t('report.refund_buyer', { amount: usd(cents) })));
+  await guild.log(client, new Card().text(`Send <@${o.user_id}> a refund of **${usd(cents)}** for order #${o.id} from the wallet, in the coin they paid with (${o.coin.toUpperCase()}).`).payload(), 'actions');
+}
+
+/** A report whose button press never finished. Opens it again, or closes it if the code was already taken back. */
+async function recoverReport(client, r) {
+  const code = r.code_id && db.prepare('SELECT status FROM codes WHERE id = ?').get(r.code_id);
+  if (code?.status === 'bad') {
+    trust.finishReport(r.id, 'refunded');
+    funds.releaseAfterReport(r.order_id);
+    await guild.log(client, new Card().text(`Report #${r.id} on order #${r.order_id} stopped halfway. The code is marked bad and the supplier's share was taken back, but the buyer <@${r.user_id}> may not have been told and no strike was given. Run \`/order info id:${r.order_id}\`: if there's a replacement code, \`/order deliver id:${r.order_id}\` sends it again. If not, they're owed a refund.`).payload(), 'actions');
+  } else if (trust.reopenReport(r.id)) {
+    await guild.log(client, new Card().text(`Report #${r.id} on order #${r.order_id} stopped halfway and nothing was changed, so it's open again.`).payload(), 'actions');
+    await guild.log(client, reportCard(trust.report(r.id)), 'actions');
+  }
+}
+
+/** Run at start with the reports left at 'handling' by the last run: nothing is still working on them. */
+async function recoverReports(client, list = trust.halfReports()) {
+  for (const r of list) await recoverReport(client, r);
+}
+
 async function decideReport(interaction, action, id) {
+  await interaction.deferUpdate(); // first, so a Discord error here leaves the report open
   const r = trust.report(id);
-  if (!r || !trust.claimReport(id)) return interaction.reply(note('Already handled.'));
+  if (!r || !trust.claimReport(id)) return interaction.followUp(note('Already handled.'));
+  try {
+    return await settleReport(interaction, action, id, r);
+  } catch (e) {
+    console.error(`report #${id}`, e);
+    if (trust.report(id).status !== 'handling') throw e;
+    await recoverReport(interaction.client, r);
+    return interaction.followUp(note('Something went wrong partway. See staff-actions for where it stopped.')).catch(() => {});
+  }
+}
+
+async function settleReport(interaction, action, id, r) {
   const o = orders.get(r.order_id);
   const by = interaction.user.id;
   const shop = require('./shop');
-  await interaction.deferUpdate();
   const done = (txt) => interaction.editReply(asEdit(new Card().text(`${txt} (report #${r.id}, order #${o.id}) by <@${by}>`).payload()));
 
   const now = db.prepare('SELECT status FROM codes WHERE id = ?').get(r.code_id);
   if (r.code_id && now && now.status !== 'sold') {
     trust.finishReport(id, 'dismissed');
     funds.releaseAfterReport(o.id);
+    if (r.supplier_id && r.supplier_id !== 'house') await require('./suppliers').refreshOpenPayouts(interaction.client, r.supplier_id);
     return done(`Closed: that code was already ${now.status === 'bad' ? 'replaced or refunded' : now.status}, so nothing more is owed`);
   }
 
   if (action === 'dismiss') {
     trust.finishReport(id, 'dismissed');
     funds.releaseAfterReport(o.id);
+    if (r.supplier_id && r.supplier_id !== 'house') await require('./suppliers').refreshOpenPayouts(interaction.client, r.supplier_id);
     await sendToBuyer(interaction.client, o, new Card().text(t('report.dismissed_buyer', { id: o.id })));
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_dismissed', { order: o.id }));
     return done('Not valid, money unfrozen');
@@ -293,7 +333,7 @@ async function decideReport(interaction, action, id) {
   if (action === 'replace') {
     const res = shop.replaceById(o.id, r.code_id);
     if (res.error && !res.bad) {
-      db.prepare(`UPDATE reports SET status = 'open' WHERE id = ? AND status = 'handling'`).run(id);
+      trust.reopenReport(id);
       return interaction.followUp(note(res.error));
     }
     if (res.error) {
@@ -314,8 +354,7 @@ async function decideReport(interaction, action, id) {
       db.prepare(`UPDATE codes SET status = 'bad' WHERE id = ?`).run(code.id);
       back = trust.clawBack(code.id);
     }
-    await sendToBuyer(interaction.client, o, new Card().text(t('report.refund_buyer', { amount: usd(code.price_cents) })));
-    await guild.log(interaction.client, new Card().text(`Send <@${o.user_id}> a refund of **${usd(code.price_cents)}** for order #${o.id} from the wallet, in the coin they paid with (${o.coin.toUpperCase()}).`).payload(), 'actions');
+    await refundOwed(interaction.client, o, code.price_cents);
     line = `Refund owed: ${usd(code.price_cents)}${back.cents ? ` (${usd(back.cents)} taken back from the supplier's ${back.from})` : ''}`;
     badBack = back;
   }
@@ -323,6 +362,7 @@ async function decideReport(interaction, action, id) {
   funds.releaseAfterReport(o.id);
   let strikeTxt = '';
   if (r.supplier_id && r.supplier_id !== 'house') {
+    await require('./suppliers').warnOpenPayouts(interaction.client, r.supplier_id);
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_bad', {
       product: products.get(o.product_id)?.label || 'cape', order: o.id, fix: t(action === 'replace' ? 'supply.report_fix_replaced' : 'supply.report_fix_refunded'),
       back: badBack?.cents ? t('supply.report_taken_back', { amount: usd(badBack.cents), from: badBack.from === 'balance' ? 'balance' : 'money on hold' }) : '',
@@ -344,11 +384,35 @@ async function command(interaction) {
   if (sub === 'remove') {
     const r = await require('./suppliers').removeSupplier(interaction.client, interaction.guild, user.id, interaction.user.id);
     if (!r) return interaction.reply(note(`<@${user.id}> isn't a pending or current supplier (status: ${s.status}).`));
-    return interaction.reply(note(`<@${user.id}> is no longer a supplier (was ${r.was}). ${r.pulled} codes pulled from sale.${r.balance ? ` Their balance of ${usd(r.balance)} is left as is, pay it out by hand if they're owed it.` : ''}${r.channel ? ` They no longer see <#${r.channel}>.` : ''}`));
+    return interaction.reply(note(`<@${user.id}> is no longer a supplier (was ${r.was}). ${r.pulled} codes pulled from sale.${r.balance ? ` Their balance of ${usd(r.balance)} is left as is. Pay it out with \`/vet payout\`.` : ''}${r.channel ? ` They no longer see <#${r.channel}>.` : ''}`));
+  }
+  if (sub === 'payout') {
+    if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
+    if (!['removed', 'banned', 'denied'].includes(s.status)) return interaction.reply(note(`<@${user.id}> is still a supplier (status: ${s.status}). They ask for payouts from their own desk.`));
+    if (s.frozen) return interaction.reply(note(`<@${user.id}>'s money is frozen. Run \`/funds unfreeze\` first if you want to pay them.`));
+    if (s.balance_cents <= 0) return interaction.reply(note(`<@${user.id}> has nothing to pay out (balance ${usd(s.balance_cents)}).`));
+    const coin = config.coins.find((c) => c.id === interaction.options.getString('coin'));
+    const address = interaction.options.getString('address')?.trim() || suppliers.addresses(user.id).find((a) => a.coin === coin?.id)?.address;
+    if (!address) return interaction.reply(note(`<@${user.id}> has no saved ${coin?.label} wallet. Add the \`address\` option.`));
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    return interaction.editReply(asEdit(note(await require('./suppliers').payout(interaction.client, user.id, coin, address, { byStaff: true }))));
   }
   if (sub === 'info') {
     const live = trust.liveCount(user.id);
     const reports = db.prepare(`SELECT status, COUNT(*) n FROM reports WHERE supplier_id = ? GROUP BY status`).all(user.id).map((x) => `${x.status} ${x.n}`).join(', ') || 'none';
+    if (ansi.enabled()) {
+      const stColor = s.status === 'approved' ? ansi.green : s.status === 'pending' ? ansi.yellow : ansi.red;
+      const bal = s.balance_cents < 0 ? ansi.red(usd(s.balance_cents)) : s.balance_cents > 0 ? ansi.green(usd(s.balance_cents)) : usd(0);
+      const strikes = (s.strikes || 0) > 0 ? ansi.red(`${s.strikes} strikes`) : ansi.green('0 strikes');
+      const rows = [
+        `Status:   ${stColor(s.status)}${s.frozen ? ` ${ansi.red('frozen')}` : ''}`,
+        `Trust:    ${s.trusted ? ansi.green('Trusted') : ansi.yellow('Not trusted')}  ${strikes}  ${trust.cleanSales(user.id)} clean  ${s.sold_count} sold`,
+        `Stock:    ${live} live  hold ${usd(suppliers.pendingCents(user.id))}  balance ${bal}  (${trust.holdHours(user.id)}h)`,
+        `Reports:  ${reports === 'none' ? 'none' : ansi.yellow(reports)}`,
+      ];
+      const cardColor = s.status === 'banned' || s.frozen || s.balance_cents < 0 ? ansi.NEON.red : s.status === 'approved' && s.trusted ? ansi.NEON.green : ansi.NEON.yellow;
+      return interaction.reply(new Card().color(cardColor).text(`**<@${user.id}>**\n${ansi.block(rows)}`).payload({ ephemeral: true }));
+    }
     return interaction.reply(note([
       `**<@${user.id}>**, ${s.status}${s.frozen ? ', frozen' : ''}`,
       `${s.trusted ? 'Trusted' : 'Not trusted'}, ${s.strikes || 0} strikes, ${trust.cleanSales(user.id)} clean sales, ${s.sold_count} sold`,
@@ -360,8 +424,8 @@ async function command(interaction) {
     trust.setTrusted(user.id, sub === 'trust');
     trust.lockUntrusted(user.id, sub === 'untrust');
     await guild.log(interaction.client, new Card().text(`<@${user.id}> ${sub === 'trust' ? 'marked trusted' : 'no longer trusted'} by <@${interaction.user.id}>.`).payload(), 'suppliers');
-    await notifySupplier(interaction.client, user.id, t(sub === 'trust' ? 'supply.trusted_note' : 'supply.untrusted_note', { hold: trust.holdHours(user.id) }));
-    return interaction.reply(note(sub === 'trust' ? `<@${user.id}> is trusted. Their listings skip review and their money is held ${config.shop.supplierHoldHours}h.` : `<@${user.id}> is back to new supplier rules.`));
+    await notifySupplier(interaction.client, user.id, t(sub === 'trust' ? 'supply.trusted_note' : 'supply.untrusted_note', { holdnote: require('./notify').holdNote(trust.holdHours(user.id)) }));
+    return interaction.reply(note(sub === 'trust' ? `<@${user.id}> is trusted. Their listings skip review${config.shop.supplierHoldHours ? ` and their money is held ${config.shop.supplierHoldHours}h` : ''}.` : `<@${user.id}> is back to new supplier rules.`));
   }
   if (sub === 'strike') {
     const r = await giveStrike(interaction, user.id, interaction.options.getString('reason'));
@@ -374,7 +438,7 @@ async function command(interaction) {
     await guild.log(interaction.client, new Card().text(`<@${user.id}> banned as a supplier by <@${interaction.user.id}>. ${pulled} codes pulled, money frozen.`).payload(), 'suppliers');
     await notifySupplier(interaction.client, user.id, t('supply.banned_dm'));
     require('./shop').refreshShop(interaction.client);
-    return interaction.reply(note(`Banned. ${pulled} codes pulled from sale and their money is frozen. Use \`/funds unfreeze\` if you need to pay out what they're owed.`));
+    return interaction.reply(note(`Banned. ${pulled} codes pulled from sale and their money is frozen. To pay out what they're owed, run \`/funds unfreeze\`, then \`/vet payout\`.`));
   }
 }
 
@@ -404,4 +468,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { recheckHeld, gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };
+module.exports = { recoverReports, refundOwed, recheckHeld, gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };

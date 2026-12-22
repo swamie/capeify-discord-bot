@@ -3,6 +3,7 @@ const { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } = 
 const STAT_PERIODS = Object.entries(require('./features/stats').PERIODS).map(([value, p]) => ({ name: p.label, value }));
 const config = require('../config.json');
 const { Card, note, usd, usdExact, t, asEdit, capLines } = require('./ui');
+const ansi = require('./ansi');
 const content = require('./content');
 const { products, orders, codes, setting, db } = require('./db');
 const guild = require('./guild');
@@ -116,6 +117,9 @@ const defs = [
     .addSubcommand((s) => s.setName('pause').setDescription('Pause every supplier payout')
       .addStringOption((o) => o.setName('reason').setDescription('Why (shows in the staff log)')))
     .addSubcommand((s) => s.setName('resume').setDescription('Resume supplier payouts'))
+    .addSubcommand((s) => s.setName('refund').setDescription('Payout owners: set whether Reject on an approved payout refunds balance automatically')
+      .addStringOption((o) => o.setName('mode').setDescription('manual (confirm before crediting back) or auto').setRequired(true)
+        .addChoices({ name: 'manual', value: 'manual' }, { name: 'auto', value: 'auto' })))
     .addSubcommand((s) => s.setName('status').setDescription('What is held, frozen or paused')),
   new SlashCommandBuilder().setName('stats').setDescription('Staff: sales numbers').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('summary').setDescription('Money, orders, top capes, suppliers and buyers')
@@ -135,7 +139,11 @@ const defs = [
     .addSubcommand((s) => s.setName('ban').setDescription('Ban now: pull their codes and freeze their money')
       .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
     .addSubcommand((s) => s.setName('remove').setDescription('Remove a pending or current supplier (no ban, they can apply again)')
-      .addUserOption((o) => o.setName('supplier').setDescription('Supplier (pick them or paste their user ID)').setRequired(true))),
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier (pick them or paste their user ID)').setRequired(true)))
+    .addSubcommand((s) => s.setName('payout').setDescription('Payout owners: pay out the balance of a removed or banned supplier')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier (pick them or paste their user ID)').setRequired(true))
+      .addStringOption((o) => o.setName('coin').setDescription('Coin').setRequired(true).addChoices(...coinChoices))
+      .addStringOption((o) => o.setName('address').setDescription('Their wallet (leave empty to use the one they saved)'))),
   new SlashCommandBuilder().setName('giveaway').setDescription('Giveaways').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('start').setDescription('Start a giveaway here')
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
@@ -166,13 +174,17 @@ const defs = [
       .addStringOption((o) => o.setName('cape').setDescription('Which cape it is').setRequired(true).setAutocomplete(true))),
   maintenance.def,
   maintenance.layoutDef,
+  new SlashCommandBuilder().setName('new').setDescription('Admin: feature switches').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommandGroup((g) => g.setName('debug').setDescription('Debug switches')
+      .addSubcommand((s) => s.setName('formatting').setDescription('Toggle ANSI colored debug and status formatting (off by default for Discord Phoenix)')
+        .addBooleanOption((o) => o.setName('enabled').setDescription('True = ANSI colors, False = standard formatting').setRequired(true)))),
 ];
 
 // Admin commands check in code too, in case someone loosens the command permissions in Server Settings > Integrations.
-const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild };
+const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild, new: PermissionFlagsBits.Administrator };
 // Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
 const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust',
-  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'funds resume']);
+  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'funds resume', 'funds refund']);
 
 async function run(interaction) {
   const name = interaction.commandName;
@@ -184,9 +196,39 @@ async function run(interaction) {
     interaction.reply = (p) => interaction.editReply(asEdit(p));
   }
 
+  if (name === 'new') {
+    const group = interaction.options.getSubcommandGroup?.(false);
+    if (group === 'debug' && sub === 'formatting') {
+      const on = Boolean(interaction.options.getBoolean('enabled'));
+      ansi.setEnabled(on);
+      if (on) {
+        return interaction.reply(new Card().color(ansi.NEON.green).text([
+          '### Debug ANSI formatting enabled',
+          ansi.block([
+            `${ansi.green('OK')}      working / delivered / running`,
+            `${ansi.yellow('WARN')}    stale / pending / rate limited`,
+            `${ansi.red('ERROR')}   expired / failed / paused / banned`,
+          ]),
+          '-# Run `/new debug formatting enabled:False` to switch back (for Discord Phoenix).',
+        ].join('\n')).payload({ ephemeral: true }));
+      }
+      return interaction.reply(note('Debug ANSI formatting **disabled**. Status and debug views now use standard formatting.'));
+    }
+    return interaction.reply(note(t('common.error')));
+  }
+
   if (name === 'setup') {
     const DELIVERY = { both: 'DM + Reveal button in the ticket', ticket: 'Reveal button in the ticket only', dm: 'DMs only (Reveal button if DMs are closed)' };
     if (interaction.options.getSubcommand() === 'show') {
+      if (ansi.enabled()) {
+        const rows = guild.KEYS.map((k) => {
+          const val = guild.get(k);
+          return `${k.padEnd(18)} ${val ? `${ansi.green('set')} (${val})` : ansi.red('not set')}`;
+        });
+        rows.push(`${'delivery'.padEnd(18)} ${ansi.green(shop.deliveryMode())} (${DELIVERY[shop.deliveryMode()]})`);
+        rows.push(`${'debug.ansi'.padEnd(18)} ${ansi.green('on')}`);
+        return interaction.reply(note(`### Server setup\n${ansi.block(rows)}`));
+      }
       const lines = guild.KEYS.map((k) => `**${k}**: ${guild.get(k) ? (k.endsWith('Role') ? `<@&${guild.get(k)}>` : `<#${guild.get(k)}>`) : 'not set'}`);
       lines.push(`**delivery**: ${shop.deliveryMode()} (${DELIVERY[shop.deliveryMode()]})`);
       return interaction.reply(note(lines.join('\n')));
@@ -259,7 +301,7 @@ async function run(interaction) {
     const who = row.supplier_id === 'house' ? 'house stock' : `<@${row.supplier_id}>`;
     if (interaction.options.getSubcommand() === 'forget') {
       if (row.status === 'reserved') return interaction.reply(note(`\`${masked}\` is in open order #${row.order_id}. Close or expire that order first.`));
-      codes.forget(row.id);
+      if (!codes.forget(row.id)) return interaction.reply(note(`\`${masked}\` was sold on order #${row.order_id}, so its record stays. The buyer's Reveal button and any report need it.`));
       require('./features/shop').refreshShop(interaction.client);
       await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cleared code #${row.id} (\`${masked}\`, ${p?.label}, ${row.status}, from ${who}). It can be listed again.`).payload());
       return interaction.reply(note(`Cleared \`${masked}\` (was ${row.status}, ${p?.label}). It can be listed again.`));
@@ -358,13 +400,30 @@ async function run(interaction) {
     }
     if (sub === 'info') {
       const cs = codes.forOrder(id);
+      const sold = shop.orderCodes(id).map((c) => c.id); // the numbers the buyer sees, and the ones /order replace takes
+      if (ansi.enabled()) {
+        const stColor = o.status === 'delivered' ? ansi.green : o.status === 'pending' ? ansi.yellow : ansi.red;
+        const codeColor = (st) => (st === 'sold' || st === 'available' ? ansi.green(st) : st === 'reserved' ? ansi.yellow(st) : ansi.red(st));
+        const rows = [
+          `Order   #${o.id}  ${stColor(o.status)}`,
+          `Item    ${o.quantity}x ${products.get(o.product_id)?.name || 'cape'}  ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
+          `Payment ${o.provider || '-'} ${o.payment_id || ''}`.trimEnd(),
+          ...cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${codeColor(c.status)}  ${usd(c.price_cents)}  ${c.supplier_id === 'house' ? 'House' : `supplier ${c.supplier_id}`}`),
+        ];
+        const cardColor = o.status === 'delivered' ? ansi.NEON.green : o.status === 'pending' ? ansi.NEON.yellow : ansi.NEON.red;
+        return interaction.reply(new Card().color(cardColor).text([
+          `### Order #${o.id}`,
+          `Buyer: <@${o.user_id}>${o.channel_id ? ` · Ticket: <#${o.channel_id}>` : ''}`,
+          ansi.block(rows),
+        ].join('\n')).payload({ ephemeral: true }));
+      }
       return interaction.reply(note([
         `### Order #${o.id}`,
         `Buyer: <@${o.user_id}>, status: **${o.status}**`,
         `${o.quantity}x ${products.get(o.product_id)?.name}, ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
         `Payment: ${o.provider || '-'} ${o.payment_id || ''}`,
         o.channel_id ? `Ticket: <#${o.channel_id}>` : '',
-        cs.map((c, i) => `${i + 1}. ${c.status} · ${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
+        cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${c.status} · ${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
       ].filter(Boolean).join('\n')));
     }
     if (sub === 'deliver') {
@@ -374,6 +433,7 @@ async function run(interaction) {
         await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.dm_intro', { id: o.id }), dmLines: shop.codeLines(o.id) });
         return interaction.reply(note(`Already delivered. Sent the same codes to <@${o.user_id}> again (DM and a Reveal button in the ticket). Staff can't see them.`));
       }
+      if (!guild.canHandDeliver(interaction.user, o)) return interaction.reply(note(t('common.mark_paid_only', { user: [...guild.MARK_PAID][0] })));
       if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order at the price they paid.'));
       await interaction.reply(note('Delivering.'));
       const r = await shop.deliver(interaction.client, id, { force: interaction.options.getBoolean('force') ?? false });
@@ -383,12 +443,27 @@ async function run(interaction) {
       return interaction.editReply(asEdit(note(`Order #${id} was already delivered or changed while this ran. Check \`/order info id:${id}\`.`)));
     }
     if (sub === 'replace') {
+      if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
       const r = shop.replaceCode(id, interaction.options.getInteger('code'));
-      if (r.error) return interaction.reply(note(`${r.error}${r.clawed ? ' Supplier share was clawed back.' : ''}`));
+      if (r.error && !r.bad) return interaction.reply(note(r.error));
+      if (r.supplier !== 'house') await suppliers.warnOpenPayouts(interaction.client, r.supplier);
+      if (r.error) {
+        // Nothing to swap in: the code is flagged and the supplier's share is back, so the buyer is owed a refund.
+        await vet.refundOwed(interaction.client, o, r.bad.price_cents);
+        return interaction.reply(note(`There's no other code at that price or less, so the buyer is owed a refund of ${usd(r.bad.price_cents)}. They've been told, and it's in staff-actions.${r.clawed ? " The supplier's share was taken back." : ''}`));
+      }
       // The new code goes to the buyer only (DM + Reveal button). Staff never see it.
-      await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
+      let deliveryNote = '';
+      if (o.source === 'web') {
+        const mailed = await require('./store/email').sendCodes(o.id, { force: true }).catch(() => false);
+        deliveryNote = mailed ? ' Updated on their website order page and emailed.' : ' Updated on their website order page.';
+      } else {
+        const sent = await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
+        if (!sent) deliveryNote = ' Could not reach the buyer by DM or ticket: run `/order deliver` once their DMs are open.';
+      }
       shop.refreshShop(interaction.client);
-      return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}`));
+      if (r.soldTo) await shop.tellSupplierSold(interaction.client, r.soldTo, products.get(o.product_id), o.id);
+      return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}${deliveryNote}`));
     }
   }
 

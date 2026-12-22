@@ -53,6 +53,11 @@ class Card {
     if (this.accent && THEMES[name]) this.c.setAccentColor(hex(THEMES[name].bg[1]));
     return this;
   }
+  /** Sets the container's left accent bar to a specific hex color (eg '#00FF66'). */
+  color(c) {
+    if (this.accent && c != null) this.c.setAccentColor(typeof c === 'string' ? hex(c) : c);
+    return this;
+  }
   banner(name) {
     // container edge colour follows the banner's theme
     if (this.accent && THEMES[name]) this.c.setAccentColor(hex(THEMES[name].bg[1]));

@@ -31,6 +31,8 @@ run({
     watchPayouts: ['src/features/suppliers.js', /^async function watchPayouts\(/],
     approvePayout: ['src/db.js', /^\s+approvePayout\(pid, units, by\)/],
     resolvePayout: ['src/db.js', /^\s+resolvePayout\(pid, paid/],
+    fundsDb: ['src/db.js', /^const funds = \{/],
+    configShop: ['config.json', /^\s+"shop": \{/],
   },
   GUARDS: {
     G_ISSTAFF: [['isStaff', 'if (member.permissions?.has(PermissionFlagsBits.Administrator)) return true;'], ['isStaff', 'return role ? member.roles?.cache?.has(role) : false;']],
@@ -45,11 +47,14 @@ run({
     G_PAYOUT_PAYERS: [
       ['canPay', "const canPay = (user) => Boolean(user && PAYERS.has(user.id));"],
       ['supHandle', "if (id.startsWith('sup:payok:')) {\n    if (!guild.canPay(interaction.user)) return"],
+      ['supHandle', "if (id.startsWith('sup:refund:')) {\n    if (!guild.canPay(interaction.user)) return"],
       ['supHandle', "if (id.startsWith('sup:paid:') || id.startsWith('sup:reject:')) {\n    if (!guild.canPay(interaction.user)) return"],
     ],
     G_REFUND_PAYERS: [
       ['canPay', "const canPay = (user) => Boolean(user && PAYERS.has(user.id));"],
       ['trustHandle', "if (scope === 'rep' && (action === 'refund' || action === 'replace') && !guild.canPay(interaction.user)) return", "if (scope === 'rep') return decideReport("],
+      ['commandsRun', "if (sub === 'replace') {\n      if (!guild.canPay(interaction.user)) return", 'shop.replaceCode('],
+      ['trustCommand', "if (sub === 'payout') {\n    if (!guild.canPay(interaction.user)) return", ".payout(interaction.client"],
     ],
     G_DELIVER_ONCE: [['deliver', "if (!pre || pre.status === 'delivered') return 'done';"], ['fulfill', "if (!o || o.status === 'delivered') return null;"]],
     G_TOPUP_PENDING: [['topUp', "if (!o || o.status !== 'pending') return false;"]],
@@ -58,6 +63,12 @@ run({
     G_REJECT_CHECKS: [
       ['supHandle', "if (!paid && sent && sent.state !== 'waiting') return"],
       ['supHandle', "if (sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_requote_sent'"],
+    ],
+    G_MANUAL_REJECT_REFUND: [
+      ['configShop', '"payoutAutoRefund": false'],
+      ['fundsDb', "payoutRefundMode: () => setting.get('funds.payout_refund') || (config.shop.payoutAutoRefund ? 'auto' : 'manual')"],
+      ['supHandle', "const autoRefund = req?.status === 'requested' || funds.payoutRefundMode() === 'auto';", "suppliers.resolvePayout(pid, paid, txid, { refund: autoRefund })"],
+      ['resolvePayout', "const shouldRefund = !paid && (refund || p.status === 'requested');"],
     ],
     G_WATCH_REREAD: [['watchPayouts', "if (cur?.status !== 'approved' || cur.coin_units !== p.coin_units) continue;"]],
   },
@@ -90,6 +101,7 @@ run({
     PressMarkPaid: 'x presses Mark paid on the payout',
     PressReject: 'x presses Reject on the payout',
     ResolveChecked: "the chain check for x's Mark paid / Reject answers, then resolvePayout",
+    PressManualRefund: 'x confirms no coins were sent and presses Credit balance back',
     WatchReads: 'watchPayouts reads the approved payout and checks the chain',
     WatchAnswers: 'watchPayouts gets its answer (finishes the payout if the coins show)',
     CoinsSent: 'a payout owner sends the supplier the coins on the card, from their own wallet',

@@ -54,7 +54,7 @@ Options (environment): `VERIFY_DROP=G_X,G_Y`, `VERIFY_RULES=A,B`, `VERIFY_FIRST=
 | `G_FUNDS_STAFF`, `G_TRUST_STAFF` | funds.js, trust.js `command` and `handle` | `StaffOnly` |
 | `G_TOKENS_ADMIN` | tokens.js `command` and `handle` | `AdminOnly` |
 | `G_PAYOUT_PAYERS` | `guild.canPay`, and suppliers `handle`: payout buttons | `PayersOnly` |
-| `G_REFUND_PAYERS` | `guild.canPay`, and trust `handle`: `rep:refund`, `rep:replace` before `decideReport` | `PayersOnly` |
+| `G_REFUND_PAYERS` | `guild.canPay`, trust `handle`: `rep:refund`, `rep:replace` before `decideReport`, commands `run`: `/order replace`, and trust `command`: `/vet payout` | `PayersOnly` |
 | `G_DELIVER_ONCE` | shop `deliver` pre-check, db `fulfill` | nothing alone; with `G_TOPUP_PENDING` too: `OneOrderResult` |
 | `G_TOPUP_PENDING` | db `topUp` | nothing alone; with `G_DELIVER_ONCE` too: `OneOrderResult` |
 | `G_APPROVE_OPEN` | db `approvePayout` | `PayoutEndsOnce` |

@@ -443,15 +443,21 @@ Sell your cape codes through Capeify. You set the price. We handle the buyers, p
 `3` Your supplier desk opens in that channel. Add codes, set prices and cash out from there.
 `4` The cheapest code sells first. Cash out once you have **{minpayout}**.
 
+## supplier.hold_on
+Your share is held for {hold} hours ({newhold} while you're new) so buyers can report a bad code, then it moves to your balance.
+
+## supplier.hold_off
+Your share moves to your balance a few minutes after the sale. Staff approve every payout before it's sent.
+
 ## supplier.fees
 **Our cut**
-We keep **{cut}%** of each sale. Your share is held for {hold} hours so buyers can report a bad code, then it moves to your balance.
+We keep **{cut}%** of each sale. {holdline}
 
 **Cashing out**
 You can cash out once your balance reaches **{minpayout}**.
 
 **New suppliers**
-Until you have {trusted} clean sales, staff check your listings, you can have {maxlive} codes live and your money is held for {newhold} hours.
+Until you have {trusted} clean sales, staff check your listings and you can have {maxlive} codes live.
 
 **Bad codes**
 If a buyer gets the wrong cape, they get a replacement or refund, your share is taken back and you get a strike. {strikes} strikes and you're banned.
@@ -646,7 +652,7 @@ New suppliers can have up to **{max}** codes live at once. You've got {live}, so
 
 ## supply.added_review
 Got it. **{added}** codes at **{price}** are waiting for a quick staff check, then they go on sale. You'll get a DM. {skipped}
--# New suppliers' listings are checked and their money is held a bit longer. That stops once you're trusted.
+-# New suppliers' listings are checked{holdnote}. That stops once you're trusted.
 
 ## supply.review_ok_dm
 Staff approved your listing: **{count}x {product}** at **{price}** is on sale now.
@@ -662,6 +668,18 @@ You've been banned as a supplier. Your listings were pulled and your balance is 
 
 ## supply.payout_paused
 Payouts are on hold right now. Your balance is safe. Open a ticket in #support if you have questions.
+
+## supply.payout_reported
+A buyer reported one of your codes and staff are still checking it. You can cash out once they decide. Your balance is safe.
+
+## supply.payout_stop_report
+Don't send this yet. A buyer's report on {mention} is still open. Settle the report first, or press Reject to put the money back in their balance.
+
+## supply.payout_stop_owes
+Don't send this yet. {mention} owes {owes} for bad codes. Press Reject: the money goes back to their balance and covers it, and they can ask again for what's left.
+
+## supply.payout_warn
+Payout #{id} ({amount}): {why}
 
 ## supply.payout_not_posted
 Your payout request couldn't reach staff right now, so nothing was taken from your balance. Try again in a few minutes, or open a ticket.
@@ -738,10 +756,10 @@ One of your **{product}** codes just sold for **{price}** (order #{order}). Your
 Staff approved your payout #{id} for **{amount}**. **{coinAmount}** is being sent to your {coin} wallet. You'll get the transaction link here once it lands.
 
 ## supply.report_opened
-A buyer reported one of your **{product}** codes from order #{order} ({reason}). Staff are checking it. Your money from that order is frozen until they decide.
+A buyer reported one of your **{product}** codes from order #{order} ({reason}). Staff are checking it. You can't cash out until they decide.
 
 ## supply.report_dismissed
-The report on order #{order} wasn't valid. Your money from that order is unfrozen.
+The report on order #{order} wasn't valid, so nothing was taken from you.
 
 ## supply.report_bad
 Staff found your **{product}** code on order #{order} was bad, so the buyer was {fix}. {back}
@@ -765,10 +783,13 @@ Staff froze your supplier money. Nothing moves to your balance and you can't cas
 Staff unfroze your supplier money. Held money releases as normal again.{reason}
 
 ## supply.trusted_note
-You're now a **trusted supplier**. Your listings skip staff review and your money is held {hold}h after a sale.
+You're now a **trusted supplier**. Your listings skip staff review.{holdnote}
 
 ## supply.untrusted_note
-You're back on new supplier rules. Your listings need a staff check and your money is held {hold}h after a sale.
+You're back on new supplier rules. Your listings need a staff check.{holdnote}
+
+## supply.hold_note
+Your money is held {hold}h after a sale.
 
 ## supply.removed_dm
 You're no longer a supplier on Capeify. Your listings were taken off sale.{balance}
@@ -867,7 +888,7 @@ Read these before you start. Your desk opens once you agree.
 `2` List each code as the cape it really is. A wrong cape is a strike, and your share for it is taken back.
 `3` You set the price. We keep **{cut}%** of each sale.
 `4` The cheapest code sells first. At the same price, the older listing sells first.
-`5` Your money from a sale is held for **{hold} hours** ({newhold} while you're new) so buyers can report a bad code. Then it moves to your balance.
+`5` {holdline}
 `6` **The minimum payout is {minpayout}.** Please don't open a ticket to cash out less.
 `7` Payouts go in crypto to the wallet saved on your desk. Check the address. A payment sent to a wrong address can't be recovered.
 `8` New suppliers can have **{maxlive}** codes live at once, and staff check their listings. This stops after {trusted} clean sales.
@@ -1093,7 +1114,7 @@ taken back (bad code)
 ### How pricing works
 You set the price per code. The cheapest codes sell first. At the same price, the older listing sells first.
 
-We keep **{cut}%** and you get the rest. Your share is held for {hold} hours ({newhold} while you're new), then it moves to your balance.
+We keep **{cut}%** and you get the rest. {holdline}
 
 **Tips**
 - **Market** shows the cheapest price for each cape.
@@ -1167,8 +1188,6 @@ Wait for staff before sending anything.
 Your deal ticket is open: {channel}
 
 # Tiers
-
-## Tiers
 
 ## tiers.mine
 You've spent **{spent}** over **{orders}** orders. Your tier: **{tier}**.{next}
@@ -1280,7 +1299,7 @@ Buying from Capeify means you agree to these.
 ## Terms of Service
 
 ## tos.body
--# Last updated 10 Dec 2026
+-# Last updated 22 Dec 2026
 By joining the Capeify Discord server or placing an order, you agree to these Terms. If you don't agree, please leave the server and don't use the bot.
 
 ### 1. About Capeify
@@ -1310,7 +1329,7 @@ You must follow Discord's Terms of Service and Community Guidelines. You agree t
 
 ## tos.body2
 ### 5. Suppliers
-Suppliers can list codes at {minprice} to {maxprice} each, and there is no minimum stock, so you can list a single code. By listing a code you promise that:
+Suppliers can list codes at {minprice} to {maxprice} each, and there is no minimum stock, so you can list a single code. Buyers also pay a service fee of at least {feemin} per order on top of the listing price (see section 6). By listing a code you promise that:
 - you have the right to sell it and it hasn't been redeemed, shared or sold to anyone else
 - it is valid and works at the time of delivery
 - it was obtained legitimately
@@ -1318,16 +1337,16 @@ Suppliers can list codes at {minprice} to {maxprice} each, and there is no minim
 Codes that fail either check are removed, and the listing may be removed with them. Listing a code you know is used or invalid can get you banned and your held funds withheld.
 
 ### 6. Fees and payouts
-**Shop cut.** Capeify keeps {cut}% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, but the supplier's money stays on hold for {newhold} hours ({hold} hours for trusted suppliers).
+**Shop cut.** Capeify keeps {cut}% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, and the supplier's share goes to their balance after the sale. There is no hold period, but staff approve every payout before it is sent.
 
 **Service fee.** Buyers pay a {feepct}% service fee on top of the cape price, at least {feemin} per order. Prices in the shop already include it, and the order shows the price, the fee and the total before you pay.
-**Payouts.** After the hold, the money is paid out to the wallet address you gave us, once your balance reaches the {minpayout} minimum. Check that address carefully. A payout sent to a wrong address is your loss. Network fees come out of the payout.
+**Payouts.** You can request a payout once your balance reaches the {minpayout} minimum. After staff approve it, the money is sent to the wallet address you gave us. Check that address carefully. A payout sent to a wrong address is your loss. Network fees come out of the payout.
 **House stock.** If the code comes from our own stock, no supplier is paid.
 **Release is final.** Once a payout is sent, it can't be reversed.
 
 ### 7. Faulty codes, disputes and refunds
 **Faulty codes.** If a code we deliver is invalid, was already redeemed before delivery, is defective, or can't be redeemed through no fault of yours, we will replace it at no extra cost. If we can't give you a working replacement within a reasonable time, you get a full refund of the price you paid for that code, minus the network fee.
-**How to report it.** Press **Get staff** in your ticket within {reportHours} hours of delivery, with proof such as a screenshot of the error. When you press it, the supplier's money for that order freezes. Staff can also freeze it themselves with `/funds hold`. It won't be paid out until staff release it.
+**How to report it.** Press **Get staff** in your ticket within {reportHours} hours of delivery, with proof such as a screenshot of the error. If the supplier's money for that order hasn't reached their balance yet, it freezes. If it has, staff can freeze the supplier's balance. Frozen money isn't paid out until staff release it.
 **Deciding disputes.** Staff decide from the ticket, the proof and the blockchain. Their decision is final. If a supplier delivered a bad code, the money goes back to the buyer. If the buyer's claim is false or the problem is their own doing, the money goes to the supplier.
 **Customer error.** Once a working code has been delivered, we are not responsible for mistakes on your side. That includes typing the code wrong, redeeming it on the wrong account, losing access to your Minecraft or Microsoft account, or not following the redemption steps.
 **Final sale.** Codes are digital, so every sale is final once a working code has been delivered. This does not take away your right to a replacement or refund for a faulty code under this section.
@@ -1568,6 +1587,9 @@ Congrats {winnerlist}! You won **{prize}**. Open a ticket to claim it.
 
 ## common.no_permission
 Only staff can do that.
+
+## common.mark_paid_only
+Only <@{user}> can mark an order as paid or deliver one the bot hasn't seen a payment for.
 
 ## common.payers_only
 Only the two payout owners can approve, mark paid, reject or refund.
@@ -2186,6 +2208,9 @@ A code failed our check and there was no other stock to swap in, so the order wa
 
 ## web.state_setup_failed_body
 We couldn't set up the payment for this order, so it was cancelled. Nothing was charged. Try again in a minute.
+
+## web.state_price_changed_body
+The cheapest code failed our check and the next available code costs more than the total you confirmed, so this order was cancelled and nothing was charged. Return to the shop to order at the current price.
 
 ## web.state_missing
 Order not found

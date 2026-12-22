@@ -24,7 +24,7 @@ Back up `data/` and `.env`. They hold every stored code and the key that unlocks
 ## Setup
 
 1. Install [Node.js 22](https://nodejs.org) or newer.
-2. Create a bot at https://discord.com/developers/applications, copy its token, and invite it to your server with the `bot` and `applications.commands` scopes and these permissions: Manage Channels, Manage Roles, Send Messages, Attach Files, Embed Links, Read Message History.
+2. Create a bot at https://discord.com/developers/applications, enable the **Server Members Intent** under Bot (needed for giveaway tag bonus entries and `/setup tagrole`), copy its token, and invite it to your server with the `bot` and `applications.commands` scopes and these permissions: Manage Channels, Manage Roles, Send Messages, Attach Files, Embed Links, Read Message History, Mention Everyone.
 3. In this folder:
    ```
    npm install
@@ -114,7 +114,7 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 | `/panel` | Staff | Post a panel |
 | `/reload` | Staff | Reload `content.md` |
 | `/product add`, `/product remove`, `/product hide`, `/product stock` | Staff | Add a cape (or bring a removed one back), remove one (unsold codes go back to suppliers, refused while in an open order), hide, see stock |
-| `/order info`, `/order deliver`, `/order replace`, `/order cancel` | Staff | Order tools. `cancel` takes an order number or a buyer and puts the codes back on sale |
+| `/order info`, `/order deliver`, `/order replace`, `/order cancel` | Staff | Order tools. `deliver` on an order with no confirmed payment is only for the person in `MARK_PAID` (src/guild.js). `cancel` takes an order number or a buyer and puts the codes back on sale |
 | `/giveaway start` | Staff | Giveaway with an Enter button |
 | `/funds hold/release` | Staff | Freeze one order's supplier money (deal gone wrong). It won't release after its hold until staff release it |
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |
@@ -127,7 +127,7 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 | `/tokens test code:` | Admin | Check one code without redeeming it. Always says which cape it is (or that it can't tell) and shows Microsoft's reply |
 | `/tokens learn code: cape:` | Admin | Teach the checker which cape a code's product id is |
 | `/supply panel/add/list/balance/price/remove/payout` | Suppliers | Supplier desk, listings and cash out (minimum `minPayoutUsd`, default $10) |
-| `/maintenance on/off/status` | Admin | Hide the old server behind one maintenance channel, then build the new layout. See below |
+| `/maintenance on/off/status` | Admin | Hide the server behind one maintenance channel, then bring the channels back. See below |
 | `/layout sync` | Admin | Tidy the live server to match `layout.json`: moves channels into their categories, fixes bot/@everyone/staff permissions, creates missing ones, posts missing panels. Deletes and renames nothing |
 
 ## Maintenance mode
@@ -135,9 +135,9 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 For turning an existing server into Capeify without deleting anything.
 
 - `/maintenance on`: asks to confirm, then moves every channel into a hidden **archive** category (admins only, `archive-2` and up past 50 channels) and shows members one read-only **#maintenance** channel. Each channel's old category and permissions are saved in the database.
-- `/maintenance off staff_role:@Staff`: builds the channels in `layout.json`, posts every panel (welcome last), saves the `/setup` values, deletes #maintenance and drops the archive to the bottom. If anything fails it stays in maintenance and lists what broke. Run it again and it picks up where it stopped.
+- `/maintenance off staff_role:@Staff`: does what `/layout sync` does, with the archived channels: puts them back with their messages and old permissions, makes only what's missing, and posts panels only where the bot has none. Order tickets and supplier desks go back too. Members see nothing until it has all worked. Then it deletes #maintenance and drops the archive to the bottom. If anything fails it stays in maintenance and lists what broke. Run it again and it picks up where it stopped. Channels that aren't in `layout.json` stay in the archive, and it lists them.
 - `/layout sync` (no maintenance needed): uses the channels you already have. It matches each layout channel by name, ignoring emoji, separators, fancy fonts and case (`🏦 | buy-cape-codes` counts as cape-codes, `old-rules` doesn't count as rules). Other accepted names live in `aliases` in layout.json. Exact names win over aliases, aliases over close matches. Channels hidden in the maintenance archive are used too, with their old permissions put back. Then it moves them into the right category, sets only the bot, @everyone and staff overwrites, saves the /setup channel ids (so ids of deleted channels get replaced) and posts panels where the bot has none. Only channels with no match get created. `/layout sync preview:True` shows the plan and changes nothing. Needs the staff role set in `/setup channels`.
-- `/maintenance off` also reuses a visible channel with the exact name or an alias instead of making a second one.
+- The channel the bot already uses for something (`/setup channels`, or where a panel is) wins over any name match.
 - Edit `layout.json` first to rename channels. Give the bot Administrator while you run this. Open tickets get archived too, so finish live orders first.
 
 ## Payments
@@ -150,14 +150,14 @@ For turning an existing server into Capeify without deleting anything.
   - **ETH, USDT, USDC, DAI**: one address in `ETH_ADDRESS`. Every order gets a unique amount (eg `22.0003 USDT`) so the bot can tell payments apart. Needs a free `ETHERSCAN_API_KEY`. Confirmations: `wallet.confirmations.eth`.
   - **SOL**: one address in `SOL_ADDRESS`, unique amounts too. Uses the public Solana RPC, or set `SOLANA_RPC` to your own (Helius, QuickNode free tiers) if it rate limits.
   - Prices come from CoinGecko (USDT/USDC/DAI count as $1). Optional `COINGECKO_API_KEY`.
-  - Wrong amount or wrong coin: no automatic match. The buyer hits **Get staff** and staff use `/order deliver` once they've checked the wallet. Refunds are sent by hand from your wallet.
+  - Wrong amount or wrong coin: no automatic match. The buyer hits **Get staff** and the person in `MARK_PAID` (src/guild.js) uses `/order deliver` once they've checked the wallet. Refunds are sent by hand from your wallet.
   - On start the bot lists any coin it can't take yet because something is missing in `.env`. Drop a coin from `config.json` > `coins` if you don't want it.
 - Buyers pick 1 to `maxQuantity` codes from the dropdown, or **Custom amount** to type any number up to `maxCustomQuantity` (config.json, default 25, capped at stock). Every code is checked before payment, so big orders take longer to open.
 - Unpaid orders expire after `reserveMinutes` and the codes go straight back into the supplier's stock.
 - The moment a payment (full or part) shows up on chain, the timer stops for good. The order then never expires on its own and the buyer can't cancel it. It ends when it's delivered or staff use `/order deliver` / `/order cancel`. A part payment also posts a note in the staff log.
 - Supplier payouts are never automatic: `/supply payout` creates a request in the staff log and nothing is paid until staff press **Paid** (after sending it from the wallet).
 - `"nowpayments"`: hosted gateway, about 0.5% per payment. Needs `NOWPAYMENTS_API_KEY`. On start the bot checks the coin codes in `config.json` against NOWPayments and warns about any it doesn't recognise. Set `nowpaymentsSandbox: true` to test with fake money.
-- `"manual"`: shows your own wallet address from `manualWallets`, and staff press **Mark paid** to deliver.
+- `"manual"`: shows your own wallet address from `manualWallets`, and the person in `MARK_PAID` (src/guild.js) presses **Mark paid** to deliver.
 
 ## Keep in mind
 

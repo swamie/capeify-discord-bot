@@ -213,7 +213,7 @@ function interaction({ kind, customId, persona, values = [], fields = {}, comman
       getField: (k) => ({ value: fields[k] }), fields: new Collection(Object.entries(fields).map(([k, v]) => [k, { customId: k, value: v }])),
     },
     options: {
-      getSubcommand: () => sub || null, getSubcommandGroup: () => null, getFocused: () => '',
+      getSubcommand: () => sub || null, getSubcommandGroup: () => opts.group || null, getFocused: () => '',
       getString: (k) => opts.options?.[k] ?? null, getInteger: (k) => opts.options?.[k] ?? null, getNumber: (k) => opts.options?.[k] ?? null,
       getBoolean: (k) => opts.options?.[k] ?? null, getUser: (k) => (opts.options?.[k] ? fakeUser(opts.options[k]) : null),
       getMember: (k) => (opts.options?.[k] ? fakeMember(opts.options[k]) : null), getRole: (k) => (opts.options?.[k] ? { id: opts.options[k], name: 'role' } : null),
@@ -281,8 +281,12 @@ function commandRuns() {
   const out = [];
   for (const def of commands.defs.map((d) => d.toJSON())) {
     if (SKIP_COMMANDS.has(def.name)) continue;
-    const subs = (def.options || []).filter((o) => o.type === 1);
-    const list = subs.length ? subs : [{ name: null, options: def.options || [] }];
+    const subs = [];
+    for (const o of def.options || []) {
+      if (o.type === 1) subs.push({ group: null, name: o.name, options: o.options || [] });
+      else if (o.type === 2) for (const s of o.options || []) if (s.type === 1) subs.push({ group: o.name, name: s.name, options: s.options || [] });
+    }
+    const list = subs.length ? subs : [{ group: null, name: null, options: def.options || [] }];
     for (const s of list) {
       const options = {};
       for (const o of s.options || []) {
@@ -295,7 +299,7 @@ function commandRuns() {
         else if (o.type === 8) options[o.name] = '902';
         else if (o.type === 7) options[o.name] = /tickets/.test(o.name) ? '901' : '903';
       }
-      out.push({ name: def.name, sub: s.name, options });
+      out.push({ name: def.name, group: s.group, sub: s.name, options });
     }
   }
   const last = /^(vet (ban|remove|strike)|product (remove|hide)|setup)/;
@@ -338,8 +342,8 @@ test('pipework: every panel, button, menu, form and command answers properly for
 
   for (const c of [...commandRuns().map((x) => ({ ...x, as: x.name === 'supply' ? 'supplier' : 'staff' })), ...commandRuns().map((x) => ({ ...x, as: 'buyer' }))]) {
     const persona = c.as;
-    const label = `${persona} /${c.name}${c.sub ? ` ${c.sub}` : ''}`;
-    const i = await run(interaction({ kind: 'command', command: c.name, sub: c.sub, persona, opts: { options: c.options } }), label);
+    const label = `${persona} /${c.name}${c.group ? ` ${c.group}` : ''}${c.sub ? ` ${c.sub}` : ''}`;
+    const i = await run(interaction({ kind: 'command', command: c.name, sub: c.sub, persona, opts: { group: c.group, options: c.options } }), label);
     if (i.state.modal) await run(interaction({ kind: 'modal', customId: i.state.modal.custom_id, persona, fields: fillModal(i.state.modal) }), `${label} -> form`);
     await run(interaction({ kind: 'autocomplete', command: c.name, sub: c.sub, persona }), `${label} (autocomplete)`);
   }
@@ -365,7 +369,7 @@ test('pipework, empty state: no stock, no wallets, no balance, payouts paused, a
   products.setActive(pid2, false);
   const before = problems.length;
   for (const entry of discovered.values()) for (const persona of ['buyer', 'supplier', 'staff']) await press(entry, persona);
-  for (const c of commandRuns()) await run(interaction({ kind: 'command', command: c.name, sub: c.sub, persona: c.name === 'supply' ? 'supplier' : 'staff', opts: { options: c.options } }), `empty /${c.name} ${c.sub || ''}`);
+  for (const c of commandRuns()) await run(interaction({ kind: 'command', command: c.name, sub: c.sub, persona: c.name === 'supply' ? 'supplier' : 'staff', opts: { group: c.group, options: c.options } }), `empty /${c.name} ${c.sub || ''}`);
   const found = problems.slice(before);
   if (found.length) console.log(found.map((p) => `  - ${p}`).join('\n'));
   assert.deepEqual(found, []);

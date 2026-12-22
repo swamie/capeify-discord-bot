@@ -66,6 +66,49 @@ function fakeClient() {
   };
 }
 
+test('a payout request mentions both payout owners directly, with no role needed', async () => {
+  const g = require('../src/guild');
+  const config = require('../config.json');
+  const sent = [];
+  const client = { channels: { fetch: async (id) => ({ id, send: async (p) => { sent.push(p); return { id: 'm1', channelId: id }; } }) }, users: { fetch: async () => null } };
+  g.set('logActions', 'actions');
+  g.set('actionsPingRole', '555');
+  suppliers.setStatus('901', 'approved');
+  require('../src/db').setting.set('suprules.901', Date.now());
+  db.prepare('UPDATE suppliers SET balance_cents = 1500 WHERE user_id = ?').run('901');
+  const replies = [];
+  await sup.command({
+    commandName: 'supply', user: { id: '901' }, member: nobody, client,
+    options: { getSubcommand: () => 'payout', getString: (k) => (k === 'coin' ? 'sol' : SOL_ADDR) },
+    reply: async (p) => replies.push(p),
+  });
+  assert.equal(sent.length, 1, text(replies[0] || { components: [] }));
+  for (const id of ['192385710026784768', '1225822912959742099']) {
+    assert.ok(text(sent[0]).includes(`<@${id}>`), 'mentioned');
+    assert.ok(sent[0].allowedMentions.users.includes(id), 'allowed to ping');
+  }
+  assert.deepEqual(sent[0].allowedMentions.roles, ['555'], 'the staff role is still pinged');
+  assert.equal(config.shop.minPayoutUsd, 10);
+  g.set('actionsPingRole', '');
+  g.set('logActions', '');
+  suppliers.resolvePayout(db.prepare("SELECT id FROM payouts WHERE supplier_id = '901'").get().id, false);
+});
+
+test('with no hold set, supplier texts say so instead of "0 hours"', () => {
+  const config = require('../config.json');
+  const was = [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours];
+  const all = () => text(sup.supplierPanel().payload()) + text(sup._test.rulesCard('901').payload());
+  try {
+    [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = [12, 24];
+    assert.match(all(), /held for 12 hours \(24 while you're new\)/);
+    [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = [0, 0];
+    assert.match(all(), /moves to your balance a few minutes after the sale/);
+    assert.doesNotMatch(all(), /0 hours|\{holdline\}|\[supplier/);
+  } finally {
+    [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = was;
+  }
+});
+
 test('new payout card offers Approve & pay, Mark paid and Reject', () => {
   const pid = newPayout('sol', SOL_ADDR);
   const s = text(sup.payoutCard(suppliers.payout(pid)).payload());
@@ -150,15 +193,35 @@ test('watcher: LTC and USDT payments are spotted, and one transaction never pays
   suppliers.resolvePayout(again, false);
 });
 
-test('Mark paid and Reject still work after Approve; Reject puts the money back', async () => {
+test('Mark paid and Reject still work after Approve; manual vs auto refund toggle controls balance credit', async () => {
+  const { funds } = require('../src/db');
   const before = suppliers.get(S).balance_cents;
   const pid = newPayout('sol', SOL_ADDR, 1200);
   await sup.handle(press(`sup:payok:${pid}`).i);
   const r = press(`sup:reject:${pid}`);
   await sup.handle(r.i);
   assert.equal(suppliers.payout(pid).status, 'rejected');
-  assert.equal(suppliers.get(S).balance_cents, before + 1200);
+  assert.equal(suppliers.payout(pid).refunded, 0);
+  assert.equal(suppliers.get(S).balance_cents, before, 'manual mode does not auto-credit balance on approved reject');
+  assert.match(text(r.out.edits[0]), /Credit balance back/);
   assert.deepEqual(r.out.edits[0].attachments, [], 'the QR is taken off the card');
+
+  const rRef = press(`sup:refund:${pid}`);
+  await sup.handle(rRef.i);
+  assert.equal(suppliers.payout(pid).refunded, 1);
+  assert.equal(suppliers.get(S).balance_cents, before + 1200, 'manual credit puts the money back once confirmed');
+
+  funds.setPayoutRefundMode('auto');
+  try {
+    const pidAuto = newPayout('sol', SOL_ADDR, 1100);
+    await sup.handle(press(`sup:payok:${pidAuto}`).i);
+    await sup.handle(press(`sup:reject:${pidAuto}`).i);
+    assert.equal(suppliers.payout(pidAuto).status, 'rejected');
+    assert.equal(suppliers.payout(pidAuto).refunded, 1);
+    assert.equal(suppliers.get(S).balance_cents, before + 2300, 'auto mode credits balance back right away');
+  } finally {
+    funds.setPayoutRefundMode('manual');
+  }
 
   const pid2 = newPayout('sol', SOL_ADDR, 1000);
   await sup.handle(press(`sup:payok:${pid2}`).i);

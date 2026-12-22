@@ -175,8 +175,22 @@ async function checkEvm(order, coin) {
     ? await etherscan({ action: 'tokentx', address: addr, contractaddress: coin.contract })
     : await etherscan({ action: 'txlist', address: addr });
   const hit = rows.find((r) => r.to?.toLowerCase() === addr && matches(BigInt(r.value || 0), want, coin) && Number(r.timeStamp) >= since && r.isError !== '1' && claim(r.hash, order.id));
-  if (!hit) return 'waiting';
-  return Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming';
+  if (hit) return Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming';
+  if (coin.kind !== 'eth') return 'waiting';
+  const inner = (await contractEth(addr, rows)).find((r) => matches(r.units, want, coin) && r.time >= since && claim(r.id, order.id));
+  if (!inner) return 'waiting';
+  return Date.now() / 1000 - inner.time >= (W.confirmations?.eth ?? 12) * ETH_SAFE_BLOCK_SECONDS ? 'paid' : 'confirming';
+}
+
+// ETH that a contract sends on (smart wallets, some exchanges) is only in the internal list. That list has no
+// confirmation count, so age stands in for it: twice the 12 seconds a block takes.
+const ETH_SAFE_BLOCK_SECONDS = 24;
+/** ETH that reached addr through a contract: [{ id, units, time }]. rows: the normal list, so nothing counts twice. */
+async function contractEth(addr, rows) {
+  const direct = new Set(rows.filter((r) => r.to?.toLowerCase() === addr).map((r) => r.hash));
+  return (await etherscan({ action: 'txlistinternal', address: addr }))
+    .filter((r) => r.to?.toLowerCase() === addr && r.isError !== '1' && !direct.has(r.hash))
+    .map((r) => ({ id: `${r.hash}:${r.traceId ?? ''}`, units: BigInt(r.value || 0), time: Number(r.timeStamp) }));
 }
 
 const solSeen = new Map(); // signature -> lamports received by our address
@@ -184,8 +198,29 @@ async function solRpc(method, params) {
   const rpc = env('SOLANA_RPC') || 'https://api.mainnet-beta.solana.com';
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
   const data = await getJson(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-  if (data.error) throw new Error(`Solana RPC: ${data.error.message}`);
+  if (data.error) throw Object.assign(new Error(`Solana RPC: ${data.error.message}`), { rpcCode: data.error.code });
   return data.result;
+}
+
+const SOL_BAD_VERSION = -32015;
+/** Lamports address gained in a transaction, null if it can't be looked up yet. Throws if the RPC fails. */
+async function solGain(signature, address) {
+  const tx = await solRpc('getTransaction', [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 1, commitment: 'confirmed' }]);
+  if (!tx) return null;
+  const keys = tx.transaction.message.accountKeys.map((k) => (typeof k === 'string' ? k : k.pubkey));
+  const i = keys.indexOf(address);
+  return i < 0 ? 0n : BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]);
+}
+/** Same, remembered. 'unreadable' if the transaction is in a format newer than the bot knows. */
+async function solReceived(signature, addr) {
+  if (solSeen.has(signature)) return solSeen.get(signature);
+  let got;
+  try { got = await solGain(signature, addr); } catch (e) {
+    if (e.rpcCode !== SOL_BAD_VERSION) throw e;
+    got = 'unreadable';
+  }
+  if (got !== null) remember(solSeen, signature, got, SOL_SEEN_MAX);
+  return got;
 }
 
 async function checkSol(order, coin) {
@@ -193,58 +228,115 @@ async function checkSol(order, coin) {
   const addr = env('SOL_ADDRESS');
   const since = Math.floor(order.created_at / 1000) - CLOCK_SLACK_SECONDS;
   const sigs = await solRpc('getSignaturesForAddress', [addr, { limit: 50, commitment: 'confirmed' }]);
+  let failed = null;
   for (const s of sigs) {
     if (s.err || (s.blockTime && s.blockTime < since)) continue;
-    if (!solSeen.has(s.signature)) {
-      const tx = await solRpc('getTransaction', [s.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
-      if (!tx) continue;
-      const keys = tx.transaction.message.accountKeys.map((k) => (typeof k === 'string' ? k : k.pubkey));
-      const i = keys.indexOf(addr);
-      remember(solSeen, s.signature, i < 0 ? 0n : BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]), SOL_SEEN_MAX);
+    let got;
+    try { got = await solReceived(s.signature, addr); } catch (e) {
+      if (e.rpcCode === undefined) throw e; // the service is down or refusing: asking 50 more times won't help
+      failed = e; // only this transaction: it must not hide the rest
+      continue;
     }
-    if (matches(solSeen.get(s.signature), want, coin) && claim(s.signature, order.id)) {
+    if (typeof got === 'bigint' && matches(got, want, coin) && claim(s.signature, order.id)) {
       return s.confirmationStatus === 'finalized' ? 'paid' : 'confirming';
     }
   }
+  if (failed) throw failed; // not found, but not everything could be read: that isn't "nothing came in"
   return 'waiting';
 }
 
+/** Everything that reached the shop's address for this coin in the last day and has settled: [{ tx, units }]. */
+async function incomingFor(coin, from, settled) {
+  if (coin.kind === 'sol') {
+    const addr = env('SOL_ADDRESS');
+    if (!addr) return [];
+    const sigs = (await solRpc('getSignaturesForAddress', [addr, { limit: 50, commitment: 'confirmed' }]))
+      .filter((x) => !x.err && x.blockTime && x.blockTime > from && x.blockTime < settled);
+    const out = [];
+    let lookups = 0;
+    for (const x of sigs) {
+      if (!solSeen.has(x.signature) && ++lookups > SOL_LOOKUPS_PER_RUN) break; // the rest next time
+      const got = await solReceived(x.signature, addr).catch(() => null);
+      if (got === 'unreadable') out.push({ tx: x.signature, units: null });
+      else if (got !== null) out.push({ tx: x.signature, units: got });
+    }
+    return out;
+  }
+  const addr = env('ETH_ADDRESS').toLowerCase();
+  if (!addr || !env('ETHERSCAN_API_KEY')) return [];
+  const rows = coin.kind === 'erc20'
+    ? await etherscan({ action: 'tokentx', address: addr, contractaddress: coin.contract })
+    : await etherscan({ action: 'txlist', address: addr });
+  const list = rows.filter((r) => r.to?.toLowerCase() === addr && r.isError !== '1').map((r) => ({ tx: r.hash, units: BigInt(r.value || 0), time: Number(r.timeStamp) }));
+  if (coin.kind === 'eth') list.push(...(await contractEth(addr, rows)).map((r) => ({ tx: r.id, units: r.units, time: r.time })));
+  return list.filter((r) => r.time > from && r.time < settled);
+}
+
+/** Orders an odd amount could be for: the last day's undelivered ones, older ones only if there are none. */
+function likely(list) {
+  const open = list.filter((o) => o.status !== 'delivered');
+  const today = open.filter((o) => o.created_at > Date.now() - 86400000);
+  return today.length ? today : open;
+}
+
+const SOL_LOOKUPS_PER_RUN = 10;
+const wantOf = (o) => BigInt(o.payment_id.split(':')[2]);
+
+/**
+ * Payments no order counted: { key, coin, tx, amount, closest, closestAmount } or, for BTC/LTC, { key, coin, amount, order }.
+ * amount is null for a transaction the bot can't read. They keep coming back until markStray(key), so one that couldn't be posted isn't lost.
+ */
 async function strays() {
   const out = [];
   const dayAgo = Math.floor(Date.now() / 1000) - 86400;
   const settled = Math.floor(Date.now() / 1000) - STRAY_GRACE_SECONDS;
-  const recent = db.prepare(`SELECT * FROM orders WHERE provider = 'wallet' AND payment_id IS NOT NULL AND status != 'delivered' AND created_at > ?`).all(Date.now() - 86400000);
+  const recent = db.prepare(`SELECT * FROM orders WHERE provider = 'wallet' AND payment_id IS NOT NULL AND created_at > ?`).all(Date.now() - 30 * 86400000);
   for (const coin of config.coins.filter((c) => c.kind !== 'utxo')) {
     const mine = recent.filter((o) => o.coin === coin.id);
-    // With no open order of this coin from the last day, a late payment for an older one still has to reach staff.
+    // With no order of this coin from the last month, a late payment for an older one still has to reach staff.
     const ref = mine.length ? mine : db.prepare(`SELECT payment_id FROM orders WHERE coin = ? AND provider = 'wallet' AND payment_id IS NOT NULL ORDER BY id DESC LIMIT 1`).all(coin.id);
     if (!ref.length) continue;
-    const minWant = ref.reduce((m, o) => { const w = BigInt(o.payment_id.split(':')[2]); return m === null || w < m ? w : m; }, null);
-    let incoming = [];
-    if (coin.kind === 'sol') {
-      const addr = env('SOL_ADDRESS');
-      if (!addr) continue;
-      const sigs = await solRpc('getSignaturesForAddress', [addr, { limit: 50, commitment: 'confirmed' }]);
-      incoming = sigs.filter((x) => !x.err && x.blockTime && x.blockTime > dayAgo && x.blockTime < settled && solSeen.has(x.signature))
-        .map((x) => ({ tx: x.signature, units: solSeen.get(x.signature) }));
-    } else {
-      const addr = env('ETH_ADDRESS').toLowerCase();
-      if (!addr || !env('ETHERSCAN_API_KEY')) continue;
-      const rows = coin.kind === 'erc20'
-        ? await etherscan({ action: 'tokentx', address: addr, contractaddress: coin.contract })
-        : await etherscan({ action: 'txlist', address: addr });
-      incoming = rows.filter((r) => r.to?.toLowerCase() === addr && r.isError !== '1' && Number(r.timeStamp) > dayAgo && Number(r.timeStamp) < settled)
-        .map((r) => ({ tx: r.hash, units: BigInt(r.value || 0) }));
-    }
+    const minWant = ref.map(wantOf).reduce((m, w) => (w < m ? w : m));
+    let incoming;
+    try { incoming = await incomingFor(coin, dayAgo, settled); } catch (e) { console.warn(`stray payments, ${coin.label}: ${e.message}`); continue; }
     for (const x of incoming) {
-      if (x.units <= 0n || x.units * 100n < minWant * STRAY_MIN_PERCENT) continue;
-      if (db.prepare('SELECT 1 FROM wallet_seen WHERE txid = ?').get(x.tx)) continue;
-      const k = `stray.${x.tx}`;
-      if (setting.get(k)) continue;
-      setting.set(k, '1');
-      const dist = (o) => { const d = BigInt(o.payment_id.split(':')[2]) - x.units; return d < 0n ? -d : d; };
-      const closest = mine.reduce((b, o) => (!b || dist(o) < dist(b) ? o : b), null);
-      out.push({ coin, tx: x.tx, amount: fmt(x.units, coin.decimals), closest, closestAmount: closest && fmt(BigInt(closest.payment_id.split(':')[2]), coin.decimals) });
+      if (x.units !== null && (x.units <= 0n || x.units * 100n < minWant * STRAY_MIN_PERCENT)) continue;
+      const key = `stray.${x.tx}`;
+      if (setting.get(key) || db.prepare('SELECT 1 FROM wallet_seen WHERE txid = ?').get(x.tx)) continue;
+      const dist = (o) => { const d = wantOf(o) - x.units; return d < 0n ? -d : d; };
+      const closest = x.units === null ? null : likely(mine).reduce((b, o) => (!b || dist(o) < dist(b) ? o : b), null);
+      out.push({ key, coin, tx: x.tx.split(':')[0], amount: x.units === null ? null : fmt(x.units, coin.decimals), closest, closestAmount: closest && fmt(wantOf(closest), coin.decimals) });
+    }
+  }
+  return [...out, ...(await utxoExtras(recent))];
+}
+const markStray = (key) => setting.set(key, '1');
+
+// BTC/LTC orders each have their own address. Once pollPayments stops watching one, money that still lands there shows up here.
+const UTXO_LOOK_EVERY_MS = 3600000;
+const UTXO_LOOKS_PER_RUN = 5;
+const utxoLook = new Map();
+async function utxoExtras(recent) {
+  const out = [];
+  const dayAgo = Date.now() - 86400000;
+  const due = recent.filter((o) => {
+    const coin = config.coins.find((c) => c.id === o.coin);
+    if (coin?.kind !== 'utxo' || !o.pay_address) return false;
+    if (o.status === 'expired') return o.created_at <= dayAgo;
+    if (o.status === 'cancelled') return !o.pay_seen_at && o.created_at <= dayAgo; // with a payment seen, staff already know
+    return o.status === 'delivered' || o.status === 'paid_no_stock';
+  }).filter((o) => Date.now() - (utxoLook.get(o.id) || 0) >= UTXO_LOOK_EVERY_MS)
+    .sort((a, b) => (utxoLook.get(a.id) || 0) - (utxoLook.get(b.id) || 0) || b.id - a.id).slice(0, UTXO_LOOKS_PER_RUN);
+  for (const order of due) {
+    const coin = config.coins.find((c) => c.id === order.coin);
+    remember(utxoLook, order.id, Date.now(), 5000);
+    try {
+      const got = BigInt((await getJson(`${CHAINS[coin.chain].api}/address/${order.pay_address}`)).chain_stats.funded_txo_sum);
+      const extra = got - (['delivered', 'paid_no_stock'].includes(order.status) ? wantOf(order) : 0n);
+      const key = `stray.utxo.${order.id}.${got}`;
+      if (extra > 0n && extra * 100n >= wantOf(order) * STRAY_MIN_PERCENT && !setting.get(key)) out.push({ key, coin, amount: fmt(extra, coin.decimals), order });
+    } catch (e) {
+      console.warn(`extra payments, order #${order.id}: ${e.message}`);
     }
   }
   return out;
@@ -301,6 +393,7 @@ const wallet = {
     return checkEvm(order, coin);
   },
   strays,
+  markStray,
   /** Warns at startup about coins that can't work with the current .env. */
   missing() {
     const out = [];
@@ -314,8 +407,8 @@ const wallet = {
     if (config.coins.some((c) => c.kind === 'eth' || c.kind === 'erc20') && !env('ETHERSCAN_API_KEY')) out.push('ETH and tokens need ETHERSCAN_API_KEY');
     return out;
   },
-  lib: { usdPrice, toUnits, fmt, payUri, getJson, solRpc, etherscan, CHAINS, QR_DIR },
-  _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, setFetch: (f) => { fetchImpl = f; cache.clear(); }, cache, CACHE_MAX },
+  lib: { usdPrice, toUnits, fmt, payUri, getJson, solRpc, solGain, etherscan, CHAINS, QR_DIR },
+  _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, utxoLook, solSeen, setFetch: (f) => { fetchImpl = f; cache.clear(); }, cache, CACHE_MAX },
 };
 
 module.exports = wallet;
