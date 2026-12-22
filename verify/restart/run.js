@@ -17,12 +17,13 @@ run({
     halfOpened: ['src/db.js', /^\s+halfOpened: \(before\) =>/, 2],
     openOrderNow: ['src/features/shop.js', /^async function openOrderNow\(/],
     deliver: ['src/features/shop.js', /^async function deliver\(/],
+    handOver: ['src/features/shop.js', /^async function handOver\(/],
     watchable: ['src/db.js', /^\s+watchable: \(\) =>/, 4],
     commandsRun: ['src/commands.js', /^async function run\(interaction\)/],
   },
   GUARDS: {
     G_SAVE_BEFORE_CARD: [['openOrderNow', 'orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId', 'await channel.send(orderCard(fresh']],
-    G_SOLD_BEFORE_DM: [['deliver', 'const res = orders.fulfill(orderId);', 'await sendPrivately(client, o,']],
+    G_SOLD_BEFORE_DM: [['deliver', 'const res = orders.fulfill(orderId);', 'await handOver(client, o)'], ['handOver', 'await sendPrivately(client, o,']],
     G_WATCH_PENDING: [['watchable', "WHERE payment_id IS NOT NULL AND (status = 'pending'"]],
     G_CLEAR_HALF: [
       ['ready', 'await shop.clearHalfOpened(client)'],

@@ -127,7 +127,7 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 | `/tokens test code:` | Admin | Check one code without redeeming it. Always says which cape it is (or that it can't tell) and shows Microsoft's reply |
 | `/tokens learn code: cape:` | Admin | Teach the checker which cape a code's product id is |
 | `/supply panel/add/list/balance/price/remove/payout` | Suppliers | Supplier desk, listings and cash out (minimum `minPayoutUsd`, default $10) |
-| `/maintenance on/off/status` | Admin | Hide the old server behind one maintenance channel, then build the new layout. See below |
+| `/maintenance on/off/status` | Admin | Hide the server behind one maintenance channel, then bring the channels back. See below |
 | `/layout sync` | Admin | Tidy the live server to match `layout.json`: moves channels into their categories, fixes bot/@everyone/staff permissions, creates missing ones, posts missing panels. Deletes and renames nothing |
 
 ## Maintenance mode
@@ -135,9 +135,9 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 For turning an existing server into Capeify without deleting anything.
 
 - `/maintenance on`: asks to confirm, then moves every channel into a hidden **archive** category (admins only, `archive-2` and up past 50 channels) and shows members one read-only **#maintenance** channel. Each channel's old category and permissions are saved in the database.
-- `/maintenance off staff_role:@Staff`: builds the channels in `layout.json`, posts every panel (welcome last), saves the `/setup` values, deletes #maintenance and drops the archive to the bottom. If anything fails it stays in maintenance and lists what broke. Run it again and it picks up where it stopped.
+- `/maintenance off staff_role:@Staff`: does what `/layout sync` does, with the archived channels: puts them back with their messages and old permissions, makes only what's missing, and posts panels only where the bot has none. Order tickets and supplier desks go back too. Members see nothing until it has all worked. Then it deletes #maintenance and drops the archive to the bottom. If anything fails it stays in maintenance and lists what broke. Run it again and it picks up where it stopped. Channels that aren't in `layout.json` stay in the archive, and it lists them.
 - `/layout sync` (no maintenance needed): uses the channels you already have. It matches each layout channel by name, ignoring emoji, separators, fancy fonts and case (`🏦 | buy-cape-codes` counts as cape-codes, `old-rules` doesn't count as rules). Other accepted names live in `aliases` in layout.json. Exact names win over aliases, aliases over close matches. Channels hidden in the maintenance archive are used too, with their old permissions put back. Then it moves them into the right category, sets only the bot, @everyone and staff overwrites, saves the /setup channel ids (so ids of deleted channels get replaced) and posts panels where the bot has none. Only channels with no match get created. `/layout sync preview:True` shows the plan and changes nothing. Needs the staff role set in `/setup channels`.
-- `/maintenance off` also reuses a visible channel with the exact name or an alias instead of making a second one.
+- The channel the bot already uses for something (`/setup channels`, or where a panel is) wins over any name match.
 - Edit `layout.json` first to rename channels. Give the bot Administrator while you run this. Open tickets get archived too, so finish live orders first.
 
 ## Payments

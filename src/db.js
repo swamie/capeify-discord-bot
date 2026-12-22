@@ -83,9 +83,11 @@ function tx(fn) {
   }
 }
 
+/** Returns true if the column is new. */
 function addColumn(sql) {
-  try { db.exec(sql); } catch (e) {
+  try { db.exec(sql); return true; } catch (e) {
     if (!/duplicate column name/i.test(e.message)) throw e;
+    return false;
   }
 }
 
@@ -120,6 +122,10 @@ for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TAB
   'ALTER TABLE codes ADD COLUMN pending_price_cents INTEGER']) {
   addColumn(sql);
 }
+// told_at: when the buyer got their codes (DM or Reveal button). Orders delivered before this column existed count as told.
+if (addColumn('ALTER TABLE orders ADD COLUMN told_at INTEGER')) db.exec(`UPDATE orders SET told_at = COALESCE(paid_at, created_at) WHERE status = 'delivered'`);
+addColumn('ALTER TABLE orders ADD COLUMN ticket_closed INTEGER DEFAULT 0');
+addColumn('ALTER TABLE orders ADD COLUMN ended_at INTEGER');
 db.exec(`
 CREATE TABLE IF NOT EXISTS reviews (
   id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, product_id INTEGER NOT NULL, price_cents INTEGER NOT NULL,
@@ -223,8 +229,8 @@ const codes = {
   reveal: (row) => decrypt(row.code_enc),
   /** The stored row for a code, if it's ever been listed. */
   find: (code) => db.prepare('SELECT * FROM codes WHERE code_hash = ?').get(hashCode(code)),
-  /** Deletes a code record so it can be listed again. Never touches reserved codes (an open order). */
-  forget: (id) => db.prepare(`DELETE FROM codes WHERE id = ? AND status != 'reserved'`).run(id).changes,
+  /** Deletes a code record so it can be listed again. Never touches a code in an open order or one a buyer was sold. */
+  forget: (id) => db.prepare(`DELETE FROM codes WHERE id = ? AND status != 'reserved' AND status != 'sold' AND sold_at IS NULL`).run(id).changes,
 };
 
 // ---------- orders ----------
@@ -273,6 +279,7 @@ const orders = {
       const ended = db.prepare(`UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'
         ${unpaid ? "AND pay_seen_at IS NULL AND COALESCE(last_status, '') != 'check_hold'" : ''}`).run(status, id).changes;
       if (!ended) return false;
+      db.prepare('UPDATE orders SET ended_at = ? WHERE id = ?').run(now(), id);
       db.prepare(`UPDATE codes SET order_id = NULL, pull_on_release = 0, price_cents = COALESCE(pending_price_cents, price_cents), pending_price_cents = NULL, status = CASE
           WHEN pull_on_release = 1 THEN 'removed'
           WHEN (SELECT s.status FROM suppliers s WHERE s.user_id = codes.supplier_id) IN ('banned', 'removed') THEN 'removed'
@@ -361,6 +368,12 @@ const orders = {
     db.prepare(`SELECT * FROM orders WHERE payment_id IS NOT NULL AND (status = 'pending'
       OR (status = 'expired' AND created_at > ?)
       OR (status = 'cancelled' AND pay_seen_at IS NULL AND created_at > ?))`).all(now() - 24 * 3600000, now() - 24 * 3600000),
+  markTold: (id) => db.prepare('UPDATE orders SET told_at = ? WHERE id = ? AND told_at IS NULL').run(now(), id),
+  /** Delivered Discord orders whose buyer never got the codes (the bot stopped, or Discord refused both ways). */
+  untold: () => db.prepare(`SELECT * FROM orders WHERE status = 'delivered' AND told_at IS NULL AND COALESCE(source, 'discord') = 'discord' ORDER BY id`).all(),
+  /** Orders that ended with no payment seen, whose ticket is still there. */
+  deadTickets: (before) => db.prepare(`SELECT * FROM orders WHERE status IN ('expired', 'cancelled') AND pay_seen_at IS NULL
+    AND channel_id IS NOT NULL AND COALESCE(ticket_closed, 0) = 0 AND COALESCE(ended_at, expires_at) < ? ORDER BY id`).all(before),
   // Once a payment is seen (or a paid order is held for staff) the timer stops: those never expire on their own.
   expired: () => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND expires_at < ?
     AND pay_seen_at IS NULL AND COALESCE(last_status, '') != 'check_hold'`).all(now()),
@@ -453,6 +466,8 @@ const funds = {
   setPaused: (on) => setting.set('funds.paused', on ? '1' : '0'),
   /** Is this supplier's money blocked, either by the global pause or a freeze on them? */
   blocked: (supplierId) => funds.paused() || Boolean(suppliers.get(supplierId)?.frozen),
+  /** Why a supplier can't be paid right now: 'report' (a buyer's report is open), 'owes' (their balance is below zero) or null. */
+  payoutStop: (id) => (trust.openReports(id) ? 'report' : (suppliers.get(id)?.balance_cents || 0) < 0 ? 'owes' : null),
   freezeSupplier: (id, on) => db.prepare('UPDATE suppliers SET frozen = ? WHERE user_id = ?').run(on ? 1 : 0, id).changes > 0,
   /** Freezes the supplier money from one order that is still on its 24h hold. Returns { frozen, cents }. */
   holdOrder(orderId) {
@@ -485,23 +500,28 @@ const funds = {
 
 // ---------- supplier trust, listing reviews, reports ----------
 const TR = config.trust || {};
+// A sale is clean once the buyer's time to report it is over and nothing is reported.
+const CLEAN = `l.state = 'released' AND COALESCE((SELECT c.sold_at FROM codes c WHERE c.id = l.code_id), l.release_at) <= ?`;
+const cleanBefore = () => now() - (TR.reportWindowHours || 24) * 3600000;
 const trust = {
+  openReports: (id) => db.prepare(`SELECT COUNT(*) n FROM reports WHERE supplier_id = ? AND status IN ('open', 'handling')`).get(id).n,
   isTrusted: (id) => id === 'house' || Boolean(suppliers.get(id)?.trusted),
   /** New suppliers' money waits longer, so a buyer has time to find out the cape is wrong. */
   holdHours: (id) => (trust.isTrusted(id) ? config.shop.supplierHoldHours : Math.max(TR.newSupplierHoldHours || 0, config.shop.supplierHoldHours)),
   /** Codes a supplier has on the shelf, waiting for review, or in someone's open order. */
   liveCount: (id) => db.prepare(`SELECT COUNT(*) n FROM codes WHERE supplier_id = ? AND status IN ('available', 'review', 'reserved')`).get(id).n,
-  cleanSales: (id) => db.prepare(`SELECT COUNT(*) n FROM ledger WHERE supplier_id = ? AND state = 'released'`).get(id).n,
+  cleanSales: (id) => db.prepare(`SELECT COUNT(*) n FROM ledger l WHERE l.supplier_id = ? AND ${CLEAN}`).get(id, cleanBefore()).n,
   strikesSince: (id, ms) => db.prepare('SELECT COUNT(*) n FROM strike_log WHERE supplier_id = ? AND created_at > ?').get(id, now() - ms).n,
   setTrusted: (id, on) => db.prepare('UPDATE suppliers SET trusted = ? WHERE user_id = ?').run(on ? 1 : 0, id).changes > 0,
   lockUntrusted: (id, on) => setting.set(`untrusted.${id}`, on ? '1' : null),
-  /** Trusts suppliers with enough sales that made it through the hold with no strikes. Returns their ids. */
+  /** Trusts suppliers with enough clean sales, no strikes and no open report. Returns their ids. */
   promote() {
     const need = TR.trustedAfterSales || 0;
     if (!need) return [];
     const rows = db.prepare(`SELECT s.user_id FROM suppliers s WHERE s.status = 'approved' AND COALESCE(s.trusted, 0) = 0 AND COALESCE(s.strikes, 0) = 0
-      AND (SELECT COUNT(*) FROM ledger l WHERE l.supplier_id = s.user_id AND l.state = 'released') >= ?
-      AND NOT EXISTS (SELECT 1 FROM settings x WHERE x.key = 'untrusted.' || s.user_id AND x.value = '1')`).all(need);
+      AND (SELECT COUNT(*) FROM ledger l WHERE l.supplier_id = s.user_id AND ${CLEAN}) >= ?
+      AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.supplier_id = s.user_id AND r.status IN ('open', 'handling'))
+      AND NOT EXISTS (SELECT 1 FROM settings x WHERE x.key = 'untrusted.' || s.user_id AND x.value = '1')`).all(cleanBefore(), need);
     for (const r of rows) trust.setTrusted(r.user_id, true);
     return rows.map((r) => r.user_id);
   },
@@ -562,6 +582,9 @@ const trust = {
   report: (id) => db.prepare('SELECT * FROM reports WHERE id = ?').get(id),
   closeReport: (id, status) => db.prepare(`UPDATE reports SET status = ? WHERE id = ? AND status = 'open'`).run(status, id).changes > 0,
   claimReport: (id) => db.prepare(`UPDATE reports SET status = 'handling' WHERE id = ? AND status = 'open'`).run(id).changes > 0,
+  reopenReport: (id) => db.prepare(`UPDATE reports SET status = 'open' WHERE id = ? AND status = 'handling'`).run(id).changes > 0,
+  /** Reports the bot was in the middle of when it stopped. */
+  halfReports: () => db.prepare(`SELECT * FROM reports WHERE status = 'handling' ORDER BY id`).all(),
   finishReport: (id, status) => db.prepare(`UPDATE reports SET status = ? WHERE id = ? AND status = 'handling'`).run(status, id),
   /** Takes a bad code's supplier share back: from the hold if it's still there, otherwise out of their balance (it can go negative). */
   clawBack(codeId) {

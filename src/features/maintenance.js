@@ -37,6 +37,9 @@ const def = new SlashCommandBuilder().setName('maintenance').setDescription('Hid
   .addSubcommand((s) => s.setName('status').setDescription('Is maintenance mode on, and what is archived'));
 
 // ---------- helpers ----------
+// Channels already moved out of the archive but not shown again yet, so a re-run still puts their old permissions back.
+const waiting = () => new Set(S.json('waiting', []));
+const setWaiting = (id, on) => { const w = waiting(); if (on) w.add(id); else w.delete(id); S.setJson('waiting', [...w]); };
 const isArchive = (id) => S.json('archives', []).includes(id);
 const fetchCh = (guild, id) => (id ? guild.channels.fetch(id).catch(() => null) : null);
 const ow = (o) => ({ id: o.id, type: o.type, allow: o.allow.bitfield.toString(), deny: o.deny.bitfield.toString() });
@@ -115,7 +118,7 @@ async function enable(guild, progress = async () => {}) {
   const snap = S.json('snapshot', {});
   const archived = new Set(S.json('archives', []));
   const save = (c) => {
-    if (snap[c.id] && archived.has(c.parentId)) return;
+    if (snap[c.id] && (archived.has(c.parentId) || waiting().has(c.id))) return; // still hidden: its real permissions are the saved ones
     snap[c.id] = { name: c.name, type: c.type, parent: c.parentId ?? null, position: c.rawPosition ?? 0, overwrites: c.permissionOverwrites.cache.map(ow) };
   };
 
@@ -166,106 +169,55 @@ function channelOverwrites(guild, cat, ch, staffRole) {
   return list;
 }
 
+/**
+ * Brings the archived channels back with /layout sync, so members get the same channels, messages and panels as before.
+ * Nothing is shown to members until every channel and panel is in place. A re-run picks up where this stopped.
+ */
 async function disable(guild, { staffRole, supplierRole } = {}, progress = async () => {}) {
-  const { PANELS } = require('../commands'); // lazy, avoids a require loop
-  await guild.channels.fetch();
-  const failed = [];
-  const built = S.json('built', {});
-  const remember = (k, id) => {
-    built[k] = id;
-    S.setJson('built', built);
-  };
-  const archives = new Set(S.json('archives', []));
-  const made = async (k, opts, def) => {
-    const have = await fetchCh(guild, built[k]);
-    if (have) return have;
-    // A visible channel with this name or an alias already exists (eg made by hand during maintenance): use it, don't duplicate.
-    const taken = new Set(Object.values(built));
-    const cat = opts.type === ChannelType.GuildCategory;
-    const existing = def && [...guild.channels.cache.values()].find((c) => !taken.has(c.id) && c.id !== S.get('channel')
-      && !archives.has(c.id) && !archives.has(c.parentId) && (c.type === ChannelType.GuildCategory) === cat && score(c.name, def) >= 2);
-    if (existing) {
-      if (!cat && existing.parentId !== opts.parent) await existing.setParent(opts.parent, { lockPermissions: false, reason: REASON });
-      await existing.permissionOverwrites.set(opts.permissionOverwrites, REASON);
-      remember(k, existing.id);
-      return existing;
-    }
-    const ch = await guild.channels.create({ ...opts, reason: REASON });
-    remember(k, ch.id);
-    return ch;
-  };
-
   if (staffRole) guildCfg.set('staffRole', staffRole);
   if (supplierRole) guildCfg.set('supplierRole', supplierRole);
-  const staff = guildCfg.get('staffRole');
+  const r = await sync(guild, { hide: true }, progress);
+  if (!r.failed.length) await restoreTickets(guild, r);
+  if (r.failed.length) return { ...r, done: false };
 
-  // 1. channels
-  const panelChannels = [];
-  let n = 0;
-  for (const cat of LAYOUT.categories) {
-    let parent;
-    try {
-      parent = await made(`cat:${cat.name}`, { name: cat.name, type: ChannelType.GuildCategory, permissionOverwrites: categoryOverwrites(guild, cat, staff)  }, cat);
-      if (cat.setup) guildCfg.set(cat.setup, parent.id);
-    } catch (e) {
-      failed.push(`category ${cat.name}: ${e.message}`);
-      continue;
-    }
-    for (const c of cat.channels) {
-      try {
-        const ch = await made(`ch:${cat.name}/${c.name}`, {
-          name: c.name,
-          type: c.voice ? ChannelType.GuildVoice : ChannelType.GuildText,
-          parent: parent.id,
-          permissionOverwrites: channelOverwrites(guild, cat, c, staff),
-        }, c);
-        if (c.setup) guildCfg.set(c.setup, ch.id);
-        if (c.link) setting.set(`panelch.${c.link}`, ch.id);
-        if (c.panel) panelChannels.push([c.panel, ch]);
-      } catch (e) {
-        failed.push(`#${c.name}: ${e.message}`);
-      }
-      await progress(`Building channels (${++n})`);
-    }
-  }
-
-  // 2. panels, welcome last so its channel links resolve
-  panelChannels.sort(([a], [b]) => (a === 'welcome') - (b === 'welcome'));
-  for (const [key, ch] of panelChannels) setting.set(`panelch.${key}`, ch.id);
-  for (const [key, ch] of panelChannels) {
-    if (built[`post:${key}`] === ch.id) continue;
-    if (!PANELS[key]) {
-      failed.push(`panel ${key}: no panel with that name`);
-      continue;
-    }
-    try {
-      const card = PANELS[key]();
-      const msg = await ch.send(card.payload());
-      for (const extra of card.followUps || []) await ch.send(extra.payload());
-      if (key === 'shop') setting.set('panel.shop', `${ch.id}:${msg.id}`);
-      remember(`post:${key}`, ch.id);
-    } catch (e) {
-      failed.push(`panel ${key}: ${e.message}`);
-    }
-    await progress(`Posting panels (${key})`);
-  }
-
-  // 3. only open the doors once everything is in place; a re-run picks up where this stopped
-  if (failed.length) return { panels: panelChannels.length, failed, done: false };
-
-  // 4. drop the maintenance channel, push archive to the bottom
   const mch = await fetchCh(guild, S.get('channel'));
   // If the delete fails, keep the ID so the bot still knows the channel and the next cycle reuses it.
   if (!mch) S.set('channel', null);
-  else await mch.delete(REASON).then(() => S.set('channel', null)).catch((e) => failed.push(`maintenance channel: ${e.message}`));
+  else await mch.delete(REASON).then(() => S.set('channel', null)).catch((e) => r.failed.push(`maintenance channel: ${e.message}`));
   const catCount = guild.channels.cache.filter((c) => c.type === ChannelType.GuildCategory).size;
-  for (const id of S.json('archives', [])) {
+  const archives = S.json('archives', []);
+  for (const id of archives) {
     const arc = await fetchCh(guild, id);
     if (arc) await arc.setPosition(catCount - 1).catch(() => {});
   }
   S.set('state', 'off');
   S.setJson('built', {}); // next maintenance cycle treats these as old channels
-  return { panels: panelChannels.length, failed, done: true, built: Object.keys(built).filter((k) => !k.startsWith('post:')).length };
+  const left = [...guild.channels.cache.values()].filter((c) => archives.includes(c.parentId)).map((c) => `#${c.name}`);
+  return { ...r, done: true, left };
+}
+
+/** Order tickets and supplier desks aren't in layout.json: the archived ones go back where they were, with their old permissions. */
+async function restoreTickets(guild, r) {
+  const snap = S.json('snapshot', {});
+  const [orderHome, deskHome] = ['tickets', 'supplierTickets'].map((k) => guildCfg.get(k));
+  // Known by the bot too, in case the category was replaced since.
+  const orderTickets = new Set(db.prepare('SELECT channel_id FROM orders WHERE channel_id IS NOT NULL').all().map((x) => x.channel_id));
+  const desks = new Set(db.prepare("SELECT value FROM settings WHERE key LIKE 'supch.%' AND value IS NOT NULL").all().map((x) => x.value));
+  for (const ch of [...guild.channels.cache.values()]) {
+    const was = snap[ch.id]?.parent;
+    let home = was && [orderHome, deskHome].includes(was) ? was : desks.has(ch.id) ? deskHome || orderHome : orderTickets.has(ch.id) ? orderHome : null;
+    if (!snap[ch.id] || !home || !(isArchive(ch.parentId) || waiting().has(ch.id))) continue;
+    if (ch.parentId !== home && guildCfg.categoryCount(guild, home) >= CATEGORY_LIMIT) home = null; // full: outside it, like a new ticket
+    try {
+      setWaiting(ch.id, true);
+      if (ch.parentId !== home) await ch.setParent(home, { lockPermissions: false, reason: REASON });
+      await restoreSnapshot(ch);
+      setWaiting(ch.id, false);
+      r.moved++;
+    } catch (e) {
+      r.failed.push(`#${ch.name}: ${e.message}`);
+    }
+  }
 }
 
 // ---------- sync: tidy an existing server to match layout.json ----------
@@ -277,6 +229,7 @@ async function disable(guild, { staffRole, supplierRole } = {}, progress = async
 //   exact   the layout name ("rules")
 //   alias   one of its aliases in layout.json ("tos" for terms)
 //   close   contains a 2+ word layout name or alias ("buy-cape-codes" has "cape-codes")
+// The channel the bot already uses for an entry (its /setup setting or saved panel channel) wins over any name.
 // Exact matches are handed out first for every entry, then aliases, then close ones, so a close match never steals
 // a channel that is exactly another entry. Channels hidden in the maintenance archive count too (yours come first).
 const words = (s) => String(s || '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
@@ -302,6 +255,14 @@ const isVoice = (c) => c.type === ChannelType.GuildVoice || c.type === ChannelTy
 const bits = (list) => Object.fromEntries(list.map((f) => [Object.keys(P).find((k) => P[k] === f), true]));
 const nulls = (list) => Object.fromEntries(list.map((f) => [Object.keys(P).find((k) => P[k] === f), null]));
 
+/** Hidden from members by its own permissions (the saved ones if maintenance is what hides it now). */
+function wasPrivate(guild, ch) {
+  const snap = (isArchive(ch.parentId) || waiting().has(ch.id)) && S.json('snapshot', {})[ch.id]?.overwrites;
+  const all = guild.roles.everyone.id;
+  const deny = snap ? snap.find((o) => o.id === all)?.deny : ch.permissionOverwrites.cache.get(all)?.deny.bitfield;
+  return Boolean(BigInt(deny || 0) & P.ViewChannel);
+}
+
 /** Which existing channel each layout entry gets. Pure, changes nothing. */
 function plan(guild) {
   const archives = new Set(S.json('archives', []));
@@ -314,6 +275,19 @@ function plan(guild) {
   const fits = (e, c) => (e.kind === 'cat' ? c.type === ChannelType.GuildCategory
     : c.type !== ChannelType.GuildCategory && (e.def.voice ? isVoice(c) : !isVoice(c)));
   const used = new Set();
+  const savedId = ({ def }) => (def.setup && guildCfg.get(def.setup)) || ((def.panel || def.link) && setting.get(`panelch.${def.panel || def.link}`));
+  for (const e of entries) {
+    const id = savedId(e);
+    const hit = id && pool.find((c) => c.id === id && !used.has(c.id) && fits(e, c));
+    if (!hit) continue;
+    // A panel can have been posted anywhere. Never let that open a private channel, or take one that is plainly another entry's.
+    if (!e.cat.private && wasPrivate(guild, hit)) continue;
+    if (!score(hit.name, e.def) && entries.some((x) => x !== e && fits(x, hit) && score(hit.name, x.def) >= 2)) continue;
+    used.add(hit.id);
+    e.match = hit;
+    e.how = score(hit.name, e.def) === 3 ? 'exact' : 'saved';
+    e.archived = archives.has(hit.parentId);
+  }
   for (const level of [3, 2, 1]) {
     for (const e of entries) {
       if (e.match) continue;
@@ -355,11 +329,27 @@ async function applyManaged(guild, target, cat, ch, staff) {
   }
 }
 
-/** Puts back the permissions an archived channel had before /maintenance on. */
-async function restoreSnapshot(ch) {
+/** Puts back the permissions an archived channel had before /maintenance on. hidden: keep members out whatever they were. */
+async function restoreSnapshot(ch, hidden = false) {
   const snap = S.json('snapshot', {})[ch.id];
   if (!snap?.overwrites) return;
-  await ch.permissionOverwrites.set(snap.overwrites.map((o) => ({ id: o.id, type: o.type, allow: BigInt(o.allow), deny: BigInt(o.deny) })), REASON);
+  const all = ch.guild.roles.everyone.id;
+  const list = snap.overwrites.filter((o) => o.type !== 0 || ch.guild.roles.cache.has(o.id)) // a role deleted since can't be set
+    .map((o) => ({ id: o.id, type: o.type, allow: BigInt(o.allow), deny: BigInt(o.deny) }));
+  if (hidden) {
+    const e = list.find((o) => o.id === all) || list[list.push({ id: all, type: 0, allow: 0n, deny: 0n }) - 1];
+    e.allow &= ~P.ViewChannel;
+    e.deny |= P.ViewChannel;
+  }
+  await ch.permissionOverwrites.set(list, REASON);
+}
+
+/** Someone lost access to a channel while it was archived: don't give it back when maintenance ends. */
+function forgetMember(chId, uid) {
+  const all = S.json('snapshot', {});
+  if (!all[chId]?.overwrites?.some((o) => o.id === uid)) return;
+  all[chId].overwrites = all[chId].overwrites.filter((o) => o.id !== uid);
+  S.setJson('snapshot', all);
 }
 
 /** The shop panel message already in a channel, so the live stock refresh edits it. */
@@ -368,7 +358,8 @@ async function findShopPanel(ch, botId) {
   return recent && [...recent.values()].find((m) => m.author.id === botId && JSON.stringify(m.components).includes('shop:pick'));
 }
 
-async function sync(guild, { postPanels = true, preview = false } = {}, progress = async () => {}) {
+/** hide: members see nothing change until everything has worked, then it all opens (for /maintenance off). */
+async function sync(guild, { postPanels = true, preview = false, hide = false } = {}, progress = async () => {}) {
   const { PANELS } = require('../commands');
   await guild.channels.fetch();
   const staff = guildCfg.get('staffRole');
@@ -381,6 +372,9 @@ async function sync(guild, { postPanels = true, preview = false } = {}, progress
   }
   if (preview) return r;
 
+  const opens = []; // [name, fn]: what makes each channel visible again
+  const catOpens = []; // last: Discord also applies a category edit to channels in it with the same permissions
+  const open = async (label, fn, list = opens) => (hide ? list.push([label, fn]) : fn());
   const panelChannels = [];
   let catPos = 0;
   let parent = null;
@@ -395,7 +389,8 @@ async function sync(guild, { postPanels = true, preview = false } = {}, progress
           parent = await guild.channels.create({ name: e.def.name, type: ChannelType.GuildCategory, permissionOverwrites: categoryOverwrites(guild, e.cat, staff), reason: REASON });
           r.created++;
         } else {
-          await applyManaged(guild, parent, e.cat, null, staff);
+          const cat = parent;
+          await open(`category ${e.def.name}`, () => applyManaged(guild, cat, e.cat, null, staff), catOpens);
         }
         await parent.setPosition(catPos++, { reason: REASON }).catch(() => {});
         if (e.def.setup) guildCfg.set(e.def.setup, parent.id);
@@ -405,16 +400,23 @@ async function sync(guild, { postPanels = true, preview = false } = {}, progress
       const c = e.def;
       let ch = e.match;
       if (!ch) {
-        ch = await guild.channels.create({ name: c.name, type: c.voice ? ChannelType.GuildVoice : ChannelType.GuildText, parent: parent.id, permissionOverwrites: channelOverwrites(guild, e.cat, c, staff), reason: REASON });
+        ch = await guild.channels.create({ name: c.name, type: c.voice ? ChannelType.GuildVoice : ChannelType.GuildText, parent: parent.id, permissionOverwrites: hide ? categoryOverwrites(guild, { private: true }, staff) : channelOverwrites(guild, e.cat, c, staff), reason: REASON });
         r.created++;
+        if (hide) opens.push([`#${c.name}`, () => ch.permissionOverwrites.set(channelOverwrites(guild, e.cat, c, staff), REASON)]);
       } else {
-        if (e.archived) await restoreSnapshot(ch);
+        const back = e.archived || waiting().has(ch.id);
+        if (back) setWaiting(ch.id, true);
         if (ch.parentId !== parent.id) {
           await ch.setParent(parent.id, { lockPermissions: false, reason: REASON });
           r.moved++;
         }
-        await applyManaged(guild, ch, e.cat, c, staff);
-        r.fixed++;
+        const target = ch;
+        await open(`#${c.name}`, async () => {
+          if (back) await restoreSnapshot(target, Boolean(e.cat.private));
+          await applyManaged(guild, target, e.cat, c, staff);
+          setWaiting(target.id, false);
+          r.fixed++;
+        });
       }
       await ch.setPosition(pos++, { reason: REASON }).catch(() => {});
       if (c.setup) guildCfg.set(c.setup, ch.id);
@@ -437,17 +439,34 @@ async function sync(guild, { postPanels = true, preview = false } = {}, progress
     for (const [k, ch] of panelChannels) {
       if (!PANELS[k] || !ch.isTextBased?.()) continue;
       const recent = await ch.messages.fetch({ limit: 30 }).catch(() => null);
-      if (recent?.some((m) => m.author.id === guild.client.user.id)) continue; // already has a bot panel
+      if (!recent) { r.failed.push(`panel ${k}: couldn't read #${ch.name} to see if it's already there`); continue; }
+      if (recent.some((m) => m.author.id === guild.client.user.id)) continue; // already has a bot panel
       try {
         const card = PANELS[k]();
         const msg = await ch.send(card.payload());
-        for (const more of card.followUps || []) await ch.send(more.payload());
+        const parts = [msg];
+        try {
+          for (const more of card.followUps || []) parts.push(await ch.send(more.payload()));
+        } catch (err) {
+          for (const p of parts) await p.delete().catch(() => {}); // half a panel would count as posted next time
+          throw err;
+        }
         if (k === 'shop') setting.set('panel.shop', `${ch.id}:${msg.id}`);
         r.panels++;
       } catch (err) {
         r.failed.push(`panel ${k}: ${err.message}`);
       }
     }
+  }
+  if (r.failed.length) return r;
+  n = 0;
+  for (const [label, fn] of opens) {
+    try { await fn(); } catch (err) { r.failed.push(`${label}: ${err.message}`); }
+    await progress(`Showing channels again (${++n}/${opens.length})`);
+  }
+  if (r.failed.length) return r;
+  for (const [label, fn] of catOpens) {
+    try { await fn(); } catch (err) { r.failed.push(`${label}: ${err.message}`); }
   }
   return r;
 }
@@ -481,7 +500,7 @@ async function layoutCommand(interaction) {
     const missing = missingBotPerms(g);
     if (missing.length) return interaction.reply(note(`The bot needs **${missing.join('** and **')}** first. Giving its role Administrator is simplest for this.`));
     if (!guildCfg.get('staffRole')) return interaction.reply(note('Set the staff role first with `/setup channels`, so private channels let staff in.'));
-    if ((S.get('state') || 'off') === 'on') return interaction.reply(note('Maintenance mode is on. Use `/maintenance off` instead, it builds the layout.'));
+    if ((S.get('state') || 'off') === 'on') return interaction.reply(note('Maintenance mode is on. Use `/maintenance off` instead, it brings the channels back in the same layout.'));
   }
   await interaction.deferReply({ flags: 64 });
   const show = (s) => interaction.editReply(asEdit(new Card().text(s).payload())).catch(() => {});
@@ -535,7 +554,7 @@ async function command(interaction) {
     await click.update(asEdit(new Card().text('Working on it. Archiving channels...').payload()));
     const show = (s) => click.editReply(asEdit(new Card().text(s).payload())).catch(() => {});
     const r = await enable(g, (done, total) => show(`Archiving channels... ${done}/${total}`));
-    const done = `### Maintenance mode is on\nArchived **${r.moved}/${r.total}** channels and hid ${r.categories} old categories. Members now only see ${r.channel}.\nRun \`/maintenance off\` when you're ready for the new layout.${failList(r.failed)}`;
+    const done = `### Maintenance mode is on\nArchived **${r.moved}/${r.total}** channels and hid ${r.categories} old categories. Members now only see ${r.channel}.\nRun \`/maintenance off\` to bring them back.${failList(r.failed)}`;
     // the reply can only be edited for 15 minutes, so long runs get a DM instead
     return click.editReply(asEdit(new Card().text(done).payload())).catch(() => interaction.user.send(new Card().text(done).payload()).catch(() => {}));
   }
@@ -547,9 +566,9 @@ async function command(interaction) {
     await interaction.deferReply({ flags: 64 });
     const show = (s) => interaction.editReply(asEdit(new Card().text(s).payload())).catch(() => {});
     const r = await disable(g, { staffRole, supplierRole: interaction.options.getRole('supplier_role')?.id }, show);
-    if (!r.done) return show(`### Not finished yet\nMaintenance mode is still on, so members can't see a half-built server. Fix the items below and run \`/maintenance off\` again. It picks up where it stopped.${failList(r.failed)}`);
-    return show(`### Maintenance mode is off\nBuilt **${r.built}** channels and categories from \`layout.json\` and posted **${r.panels}** panels. Setup is saved (check with \`/setup show\`). The old channels stay hidden in **${LAYOUT.archiveName}**.${failList(r.failed)}`);
+    if (!r.done) return show(`### Not finished yet\nMaintenance mode is still on, and members may only see some of the channels. Fix the items below and run \`/maintenance off\` again. It picks up where it stopped.${failList(r.failed)}`);
+    return show(`### Maintenance mode is off\nYour channels are back with their messages (moved **${r.moved}**). Made **${r.created}** new ones and posted **${r.panels}** missing panels. Check with \`/setup show\`.${r.left.length ? `\n\n**Still hidden in ${LAYOUT.archiveName}, not in layout.json:** ${r.left.slice(0, 30).join(', ')}${r.left.length > 30 ? ` and ${r.left.length - 30} more` : ''}` : ''}${failList(r.failed)}`.slice(0, 3900));
   }
 }
 
-module.exports = { def, command, enable, disable, sync, layoutDef, layoutCommand, _matches: matches, _plan: plan, _score: score };
+module.exports = { forgetMember, def, command, enable, disable, sync, layoutDef, layoutCommand, _matches: matches, _plan: plan, _score: score };

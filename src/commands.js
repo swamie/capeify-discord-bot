@@ -135,7 +135,11 @@ const defs = [
     .addSubcommand((s) => s.setName('ban').setDescription('Ban now: pull their codes and freeze their money')
       .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
     .addSubcommand((s) => s.setName('remove').setDescription('Remove a pending or current supplier (no ban, they can apply again)')
-      .addUserOption((o) => o.setName('supplier').setDescription('Supplier (pick them or paste their user ID)').setRequired(true))),
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier (pick them or paste their user ID)').setRequired(true)))
+    .addSubcommand((s) => s.setName('payout').setDescription('Payout owners: pay out the balance of a removed or banned supplier')
+      .addUserOption((o) => o.setName('supplier').setDescription('Supplier (pick them or paste their user ID)').setRequired(true))
+      .addStringOption((o) => o.setName('coin').setDescription('Coin').setRequired(true).addChoices(...coinChoices))
+      .addStringOption((o) => o.setName('address').setDescription('Their wallet (leave empty to use the one they saved)'))),
   new SlashCommandBuilder().setName('giveaway').setDescription('Giveaways').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('start').setDescription('Start a giveaway here')
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
@@ -259,7 +263,7 @@ async function run(interaction) {
     const who = row.supplier_id === 'house' ? 'house stock' : `<@${row.supplier_id}>`;
     if (interaction.options.getSubcommand() === 'forget') {
       if (row.status === 'reserved') return interaction.reply(note(`\`${masked}\` is in open order #${row.order_id}. Close or expire that order first.`));
-      codes.forget(row.id);
+      if (!codes.forget(row.id)) return interaction.reply(note(`\`${masked}\` was sold on order #${row.order_id}, so its record stays. The buyer's Reveal button and any report need it.`));
       require('./features/shop').refreshShop(interaction.client);
       await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cleared code #${row.id} (\`${masked}\`, ${p?.label}, ${row.status}, from ${who}). It can be listed again.`).payload());
       return interaction.reply(note(`Cleared \`${masked}\` (was ${row.status}, ${p?.label}). It can be listed again.`));
@@ -358,13 +362,14 @@ async function run(interaction) {
     }
     if (sub === 'info') {
       const cs = codes.forOrder(id);
+      const sold = shop.orderCodes(id).map((c) => c.id); // the numbers the buyer sees, and the ones /order replace takes
       return interaction.reply(note([
         `### Order #${o.id}`,
         `Buyer: <@${o.user_id}>, status: **${o.status}**`,
         `${o.quantity}x ${products.get(o.product_id)?.name}, ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
         `Payment: ${o.provider || '-'} ${o.payment_id || ''}`,
         o.channel_id ? `Ticket: <#${o.channel_id}>` : '',
-        cs.map((c, i) => `${i + 1}. ${c.status} · ${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
+        cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${c.status} · ${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
       ].filter(Boolean).join('\n')));
     }
     if (sub === 'deliver') {
@@ -383,12 +388,21 @@ async function run(interaction) {
       return interaction.editReply(asEdit(note(`Order #${id} was already delivered or changed while this ran. Check \`/order info id:${id}\`.`)));
     }
     if (sub === 'replace') {
+      if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
       const r = shop.replaceCode(id, interaction.options.getInteger('code'));
-      if (r.error) return interaction.reply(note(`${r.error}${r.clawed ? ' Supplier share was clawed back.' : ''}`));
+      if (r.error && !r.bad) return interaction.editReply(asEdit(note(r.error)));
+      if (r.supplier !== 'house') await suppliers.warnOpenPayouts(interaction.client, r.supplier);
+      if (r.error) {
+        // Nothing to swap in: the code is flagged and the supplier's share is back, so the buyer is owed a refund.
+        await vet.refundOwed(interaction.client, o, r.bad.price_cents);
+        return interaction.editReply(asEdit(note(`There's no other code at that price or less, so the buyer is owed a refund of ${usd(r.bad.price_cents)}. They've been told, and it's in staff-actions.${r.clawed ? " The supplier's share was taken back." : ''}`)));
+      }
       // The new code goes to the buyer only (DM + Reveal button). Staff never see it.
       await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
       shop.refreshShop(interaction.client);
-      return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}`));
+      if (r.soldTo) await shop.tellSupplierSold(interaction.client, r.soldTo, products.get(o.product_id), o.id);
+      return interaction.editReply(asEdit(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}`)));
     }
   }
 

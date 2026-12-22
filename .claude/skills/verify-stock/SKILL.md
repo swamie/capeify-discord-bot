@@ -56,7 +56,7 @@ Options (environment): `VERIFY_DROP=G_X,G_Y` runs as if those guards were gone; 
 | `G_REQUEUE_AVAILABLE` | `trust.requeue` | requeue only shelf codes | `PulledStaysOff` |
 | `G_REPLACE_SHELF` | `replaceById` | replacement comes off the shelf | nothing alone (the trigger backs it) |
 | `G_TRIG_SELL` | `codes_guard_sell`, `codes_guard_sold` | sold only off the shelf or to the holding order | nothing alone; with `G_REPLACE_SHELF` dropped too: `HeldCodeKept`, `BadStaysOff` |
-| `G_FORGET_FREE` | `codes.forget` | never deletes a reserved code | `HeldCodeKept` |
+| `G_FORGET_FREE` | `codes.forget` | never deletes a reserved code (the code also keeps sold ones; the model allows deleting those, so it checks more than can happen) | `HeldCodeKept` |
 
 Each was confirmed by `VERIFY_DROP`, and `G_RELEASE_RESERVED` also by deleting it from the real code (the check printed the `NOT FOUND` line and the `BadStaysOff` path: a code fails the check, the order expires, the bad code is back on the shelf).
 
