@@ -5,6 +5,7 @@
   const token = (location.hash || '').slice(1);
   let view = null;
   let poll = null;
+  let clock = null;
   let cancelArmed = false;
   const DONE = ['delivered', 'expired', 'cancelled'];
   const STEP = { preparing: 1, waiting: 1, partial: 2, confirming: 2, held: 2, delivered: 3 };
@@ -92,7 +93,7 @@
     if (DONE.includes(v.state)) stop();
   }
 
-  function stop() { clearInterval(poll); poll = null; }
+  function stop() { clearInterval(poll); clearInterval(clock); poll = null; clock = null; }
 
   async function refresh() {
     const r = await C.api('/api/order', { headers: { 'x-order-token': token } });
@@ -127,7 +128,9 @@
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return setState(C.t('state_missing'), C.t('state_missing_body'));
     await refresh();
     if (view) C.saveOrder({ token, ref: view.ref, product: view.product, qty: view.quantity, at: view.createdAt });
-    if (view && !DONE.includes(view.state)) poll = setInterval(refresh, 5000);
-    setInterval(tick, 1000);
+    if (view && !DONE.includes(view.state)) {
+      poll = setInterval(refresh, 5000);
+      clock = setInterval(tick, 1000);
+    }
   });
 })();

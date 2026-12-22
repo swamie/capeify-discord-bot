@@ -7,7 +7,6 @@ const { products } = require('../db');
 const codecheck = require('../codecheck');
 const ms = require('../checkers/microsoft');
 
-const ICON = { working: '✅', expired: '❌', 'rate limited': '⏳', 'no answer': '❔', untested: '⚪' };
 const isAdmin = (member) => Boolean(member?.permissions?.has(PermissionFlagsBits.Administrator));
 const ago = (ms) => {
   if (!ms) return 'never';
@@ -24,17 +23,17 @@ function statusCard(rows, { tested = true, top = '' } = {}) {
     `**Tokens:** ${rows.length ? `${working} of ${rows.length} working` : 'none loaded'}`,
   ].filter(Boolean).join('\n');
   const list = rows.length
-    ? rows.map((r) => `${ICON[r.health] || '❔'} #${r.n} \`${r.masked}\` ${r.health}${r.http ? ` (${r.http})` : ''}${tested ? '' : ` · checked ${ago(r.checkedAt)}`}`).join('\n')
+    ? rows.map((r) => `#${r.n} \`${r.masked}\` ${r.health}${r.http ? ` (${r.http})` : ''}${tested ? '' : `, checked ${ago(r.checkedAt)}`}`).join('\n')
     : 'None yet. Add checker accounts on the server (MS-TOKENS.md), or tokens by hand with `/tokens add`.';
   const accs = ms.accountSummary();
   const accList = accs.length
-    ? accs.map((a) => `${a.state === 'ok' ? (a.fresh ? '🟢' : '🟡') : '🔴'} **${a.name}** ${a.state}, token ${a.hasToken ? ago(a.tokenAt) : 'none'}${a.state !== 'ok' && a.note ? `\n-# ${a.note}` : ''}`).join('\n')
+    ? accs.map((a) => `${a.state === 'ok' ? (a.fresh ? '[ok]' : '[stale]') : '[down]'} **${a.name}** ${a.state}, token ${a.hasToken ? ago(a.tokenAt) : 'none'}${a.state !== 'ok' && a.note ? `\n-# ${a.note}` : ''}`).join('\n')
     : '-# No checker accounts yet. Add them on the server: `sudo bash scripts/ms-accounts.sh add`';
   const tip = rows.some((r) => r.health === 'expired')
     ? '-# Swap the expired ones: `/tokens add` with fresh tokens, then `/tokens remove which:expired`.'
     : '-# Account tokens renew on the server every 6 hours. Tokens added by hand last about a day. The staff log gets a post when one stops working.';
-  return new Card().text('### 🔑 Code checker tokens').text(head).divider().text(list).divider().text(`**Checker accounts** (renewed every 6 hours)\n${accList}`).text(tip)
-    .row(button('tokens:test', 'Test all now', ButtonStyle.Secondary, '🔄'), button('tokens:add', 'Add tokens', ButtonStyle.Primary, '➕'))
+  return new Card().text('### Code checker tokens').text(head).divider().text(list).divider().text(`**Checker accounts** (renewed every 6 hours)\n${accList}`).text(tip)
+    .row(button('tokens:test', 'Test all now', ButtonStyle.Secondary), button('tokens:add', 'Add tokens', ButtonStyle.Primary))
     .payload({ ephemeral: true });
 }
 
@@ -66,7 +65,7 @@ async function command(interaction) {
     const n = interaction.options.getInteger('number');
     if (which === 'number' && !n) return interaction.reply(note('Pick the token number too, eg `number:2`. `/tokens status` shows the numbers.'));
     const gone = ms.removeTokens(which === 'number' ? n : which);
-    return interaction.reply(statusCard(ms.summary(), { tested: false, top: `🗑️ Removed ${gone} token(s).` }));
+    return interaction.reply(statusCard(ms.summary(), { tested: false, top: `Removed ${gone} token(s).` }));
   }
   if (sub === 'test' || sub === 'learn') {
     const code = interaction.options.getString('code').trim();
@@ -78,29 +77,29 @@ async function command(interaction) {
     const masked = code.length > 6 ? `…${code.slice(-5)}` : code;
     const lines = [
       `**Code:** \`${masked}\``,
-      `**Result:** ${{ ok: '✅ unused', bad: '❌ used or invalid', unknown: '❔ no answer', skipped: '⚪ checker is off' }[r.state]}${r.reason ? ` (${r.reason})` : ''}`,
+      `**Result:** ${{ ok: 'unused', bad: 'used or invalid', unknown: 'no answer', skipped: 'checker is off' }[r.state]}${r.reason ? ` (${r.reason})` : ''}`,
     ];
     const ids = r.ids ? `${r.ids.productId}${r.ids.skuId ? ` / sku ${r.ids.skuId}` : ''}` : null;
     if (ids) lines.push(`**Product id:** \`${ids}\``);
 
     if (sub === 'learn') {
       if (!r.ids) {
-        lines.push("❔ Microsoft's reply has no product id, so there's nothing to learn from. Send the reply below to the developer.");
+        lines.push("Microsoft's reply has no product id, so there's nothing to learn from. Send the reply below to the developer.");
       } else {
         codecheck.learn(r.ids, p.id);
-        lines.push(`✅ **Learned:** codes with this product id are ${p.label}. Works with redeemed codes too, so you can teach it with used ones.`);
+        lines.push(`**Learned:** codes with this product id are ${p.label}. Works with redeemed codes too, so you can teach it with used ones.`);
       }
     } else if (r.state === 'ok' || r.raw) {
       const who = codecheck.identify(r);
       if (who.product) lines.push(`**Cape:** ${who.product.label} (from ${who.how})`);
       else if (who.capeName) lines.push(`**Cape:** "${who.capeName}" (not a cape the shop sells)`);
-      else lines.push(`**Cape:** ❔ couldn't tell. Teach it with \`/tokens learn code:${masked.startsWith('…') ? '<this code>' : masked} cape:<the cape>\` (a used code of the same cape works too).`);
+      else lines.push(`**Cape:** couldn't tell. Teach it with \`/tokens learn code:${masked.startsWith('…') ? '<this code>' : masked} cape:<the cape>\` (a used code of the same cape works too).`);
       if (p) {
-        const verdict = who.product ? (who.product.id === p.id ? '✅ yes' : '❌ no') : who.capeName ? '❌ no' : '❔ can\'t tell, so it would go to staff';
+        const verdict = who.product ? (who.product.id === p.id ? 'yes' : 'no') : who.capeName ? 'no' : 'can\'t tell, so it would go to staff';
         lines.push(`**Is it ${p.label}?** ${verdict}`);
       }
     }
-    const card = new Card().text('### 🔎 Code check').text(lines.join('\n'));
+    const card = new Card().text('### Code check').text(lines.join('\n'));
     if (r.raw) {
       const raw = JSON.stringify(r.raw, null, 1).split(code).join('XXXXX');
       card.text(`-# Microsoft's reply (code hidden):\n\`\`\`json\n${raw.length > 1500 ? `${raw.slice(0, 1500)}\n…` : raw}\n\`\`\``);
@@ -122,7 +121,7 @@ async function handle(interaction) {
   if (id === 'tokens:addmodal') {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const r = ms.addTokens(interaction.fields.getTextInputValue('tokens'));
-    const top = `➕ Added ${r.added} token(s)${r.dupes ? `, skipped ${r.dupes} already saved` : ''}. Testing them now.`;
+    const top = `Added ${r.added} token(s)${r.dupes ? `, skipped ${r.dupes} already saved` : ''}. Testing them now.`;
     return testAndShow(interaction, top);
   }
 }
@@ -130,7 +129,7 @@ async function handle(interaction) {
 /** Posts a staff log line when a token dies or none are left. Called from index.js. */
 function wireAlerts(client, log) {
   ms.setAlert((msg) => {
-    log(client, new Card().text(`🔑 **Code checker:** ${msg}`).payload()).catch?.(() => {});
+    log(client, new Card().text(`**Code checker:** ${msg}`).payload()).catch?.(() => {});
   });
 }
 

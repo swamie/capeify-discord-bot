@@ -148,7 +148,7 @@ test('supplier-changes: who changed the price, from what to what, and who was ch
   const posts = client.in('changes').map((m) => text(m.payload));
   assert.equal(posts.length, 1);
   assert.match(posts[0], /<#9002> changed .* from \*\*\$33\*\* to \*\*\$31\*\* \(2 codes\)/);
-  assert.match(posts[0], /Lowest .* went \*\*\$32\*\* → \*\*\$31\*\* · cheapest now <#9002> \(before: <#9001>\)/);
+  assert.match(posts[0], /Lowest .* went \*\*\$32\*\* → \*\*\$31\*\*, cheapest now <#9002> \(before: <#9001>\)/);
   assert.doesNotMatch(posts[0], /<@/, 'no pings, desk links only');
   assert.match(await setPrice(A, 50), /Updated/);
   await prices.check(client);

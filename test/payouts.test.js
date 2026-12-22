@@ -124,7 +124,7 @@ test('watcher: SOL payment seen, then marked paid with the transaction, and the 
   const done = suppliers.payout(p.id);
   assert.equal(done.status, 'paid');
   assert.equal(done.tx, 'good');
-  assert.match(text(c.edits.at(-1)), /Paid payout #\d+ · \$27\.18 \(0\.2718 SOL\).*solscan\.io\/tx\/good/);
+  assert.match(text(c.edits.at(-1)), /Paid payout #\d+, \$27\.18 \(0\.2718 SOL\).*solscan\.io\/tx\/good/);
   assert.match(text(c.dms[0]), /0\.2718 SOL.*solscan\.io\/tx\/good/);
 });
 

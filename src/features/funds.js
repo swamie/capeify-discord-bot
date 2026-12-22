@@ -3,8 +3,8 @@ const { Card, button, note, usd, ButtonStyle, asEdit, t } = require('../ui');
 const { funds, orders, suppliers } = require('../db');
 const guild = require('../guild');
 
-const freezeButton = (orderId) => button(`funds:hold:${orderId}`, 'Freeze supplier money (staff)', ButtonStyle.Secondary, '🧊');
-const releaseButton = (orderId) => button(`funds:release:${orderId}`, 'Release supplier money (staff)', ButtonStyle.Secondary, '✅');
+const freezeButton = (orderId) => button(`funds:hold:${orderId}`, 'Freeze supplier money (staff)', ButtonStyle.Secondary);
+const releaseButton = (orderId) => button(`funds:release:${orderId}`, 'Release supplier money (staff)', ButtonStyle.Secondary);
 
 /** Freezes an order's supplier money and logs it. Returns a short staff-facing line. */
 async function holdOrder(client, orderId, by, reason, { quiet = false } = {}) {
@@ -12,33 +12,33 @@ async function holdOrder(client, orderId, by, reason, { quiet = false } = {}) {
   const staff = by !== 'bot';
   const alreadyFrozenForReport = staff && !r.frozen && funds.frozenForOrder(orderId) > 0;
   if (staff && (r.frozen || alreadyFrozenForReport)) funds.markStaffHold(orderId);
-  if (alreadyFrozenForReport) return `🧊 Order #${orderId}: its money was already frozen for a buyer report. It now stays frozen until staff release it, whatever happens to the report.`;
+  if (alreadyFrozenForReport) return `Order #${orderId}: its money was already frozen for a buyer report. It now stays frozen until staff release it, whatever happens to the report.`;
   if (!r.frozen) {
     const already = funds.releasedForOrder(orderId);
     return already
       ? `Order #${orderId}: the money was already released to the supplier's balance. Use \`/funds freeze\` on the supplier to stop them cashing out.`
       : `Order #${orderId}: no supplier money on hold to freeze (house stock, already frozen, or not delivered yet).`;
   }
-  if (!quiet) await guild.log(client, new Card().text(`🧊 Order #${orderId}: ${usd(r.cents)} of supplier money frozen by <@${by}>${reason ? ` · ${reason}` : ''}. It won't be released until staff release it.`).payload(), 'suppliers');
-  return `🧊 Frozen ${usd(r.cents)} of supplier money on order #${orderId}. It stays put until you release it.`;
+  if (!quiet) await guild.log(client, new Card().text(`Order #${orderId}: ${usd(r.cents)} of supplier money frozen by <@${by}>${reason ? ` (${reason})` : ''}. It won't be released until staff release it.`).payload(), 'suppliers');
+  return `Frozen ${usd(r.cents)} of supplier money on order #${orderId}. It stays put until you release it.`;
 }
 
 async function releaseOrder(client, orderId, by) {
   const n = funds.releaseOrder(orderId);
   if (!n) return `Order #${orderId} has no frozen money.`;
-  await guild.log(client, new Card().text(`✅ Order #${orderId}: supplier money released by <@${by}>. It moves to their balance once its hold is up.`).payload(), 'suppliers');
-  return `✅ Released order #${orderId}. The money moves to the supplier's balance once its hold is up.`;
+  await guild.log(client, new Card().text(`Order #${orderId}: supplier money released by <@${by}>. It moves to their balance once its hold is up.`).payload(), 'suppliers');
+  return `Released order #${orderId}. The money moves to the supplier's balance once its hold is up.`;
 }
 
 function statusCard() {
   const s = funds.summary();
   const lines = [
-    `**Payouts:** ${s.paused ? '⏸️ paused' : '▶️ running'}`,
+    `**Payouts:** ${s.paused ? 'paused' : 'running'}`,
     `**On hold:** ${usd(s.heldCents)}`,
     `**Payout requests waiting:** ${s.openPayouts.n} (${usd(s.openPayouts.s)})`,
   ];
-  const fo = s.frozenOrders.length ? s.frozenOrders.map((r) => `#${r.order_id} · ${usd(r.cents)}`).join('\n') : 'None';
-  const fs = s.frozenSuppliers.length ? s.frozenSuppliers.map((r) => `<@${r.user_id}> · balance ${usd(r.balance_cents)}`).join('\n') : 'None';
+  const fo = s.frozenOrders.length ? s.frozenOrders.map((r) => `#${r.order_id}, ${usd(r.cents)}`).join('\n') : 'None';
+  const fs = s.frozenSuppliers.length ? s.frozenSuppliers.map((r) => `<@${r.user_id}>, balance ${usd(r.balance_cents)}`).join('\n') : 'None';
   return new Card().text('### Supplier money').text(lines.join('\n')).divider()
     .text(`**Frozen orders**\n${fo}`).text(`**Frozen suppliers**\n${fs}`).payload({ ephemeral: true });
 }
@@ -62,19 +62,19 @@ async function command(interaction) {
     const on = sub === 'freeze';
     if (!suppliers.get(user.id)) return interaction.reply(note(`<@${user.id}> isn't a supplier.`));
     funds.freezeSupplier(user.id, on);
-    await guild.log(client, new Card().text(`${on ? '🧊' : '✅'} <@${user.id}>'s money ${on ? 'frozen' : 'unfrozen'} by <@${by}>${reason ? ` · ${reason}` : ''}.`).payload(), 'suppliers');
+    await guild.log(client, new Card().text(`<@${user.id}>'s money ${on ? 'frozen' : 'unfrozen'} by <@${by}>${reason ? ` (${reason})` : ''}.`).payload(), 'suppliers');
     await require('./notify').notifySupplier(client, user.id, t(on ? 'supply.frozen_note' : 'supply.unfrozen_note', { reason: reason ? ` Reason: ${reason}` : '' }));
     return interaction.reply(note(on
-      ? `🧊 Froze <@${user.id}>. Nothing moves to their balance and they can't cash out until you run \`/funds unfreeze\`.`
-      : `✅ Unfroze <@${user.id}>. Their held money releases as normal again.`));
+      ? `Froze <@${user.id}>. Nothing moves to their balance and they can't cash out until you run \`/funds unfreeze\`.`
+      : `Unfroze <@${user.id}>. Their held money releases as normal again.`));
   }
   if (sub === 'pause' || sub === 'resume') {
     const on = sub === 'pause';
     funds.setPaused(on);
-    await guild.log(client, new Card().text(`${on ? '⏸️ All supplier payouts paused' : '▶️ Supplier payouts resumed'} by <@${by}>${reason ? ` · ${reason}` : ''}.`).payload(), 'suppliers');
+    await guild.log(client, new Card().text(`${on ? 'All supplier payouts paused' : 'Supplier payouts resumed'} by <@${by}>${reason ? ` (${reason})` : ''}.`).payload(), 'suppliers');
     return interaction.reply(note(on
-      ? '⏸️ Paused. No money moves to supplier balances and nobody can cash out until you run `/funds resume`. Sales keep running.'
-      : '▶️ Resumed. Held money releases as normal again.'));
+      ? 'Paused. No money moves to supplier balances and nobody can cash out until you run `/funds resume`. Sales keep running.'
+      : 'Resumed. Held money releases as normal again.'));
   }
 }
 

@@ -119,7 +119,7 @@ async function check(client) {
 
 function pricesPanel() {
   const id = setting.get('panelch.shop');
-  return new Card().banner('prices').text(t('prices.title')).text(t('prices.body', { shop: id ? `<#${id}>` : '#buy-your-cape' })).text(t('brand.footer'));
+  return new Card().banner('prices').text(t('prices.body', { shop: id ? `<#${id}>` : '#buy-your-cape' })).text(t('brand.footer'));
 }
 
 module.exports = { check, note, pricesPanel, _test: { diff, current, staffLines } };

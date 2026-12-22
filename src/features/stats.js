@@ -19,7 +19,7 @@ const capePlain = (r) => products.get(r.product_id)?.name || r.product || 'Remov
 function summaryText(s, title) {
   const kept = s.orders.fees + s.codes.house;
   const lines = [
-    `### 📊 ${title}`,
+    `### ${title}`,
     `-# ${s.from ? day(s.from) : 'start'} to ${day(s.to)} (UTC)`,
     `**Buyers paid** ${usd(s.orders.paid)} · **service fees** ${usd(s.orders.fees)} · **cape sales** ${usd(s.codes.gross)}`,
     `**Capeify kept** ${usd(kept)} (fees ${usd(s.orders.fees)} + cut and house stock ${usd(s.codes.house)}) · **suppliers earned** ${usd(s.codes.suppliers)}`,
@@ -57,7 +57,7 @@ async function command(interaction) {
   const from = period.from();
   if (sub === 'export') {
     const rows = sales.rows(from);
-    const card = new Card().text(`📄 ${rows.length} sales · ${period.label}. Opens in Excel or Google Sheets.`)
+    const card = new Card().text(`${rows.length} sales · ${period.label}. Opens in Excel or Google Sheets.`)
       .file(Buffer.from(csv(rows)), `capeify-sales-${key}-${day(Date.now())}.csv`);
     return interaction.reply(card.payload({ ephemeral: true }));
   }

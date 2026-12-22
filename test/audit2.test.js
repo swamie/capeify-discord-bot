@@ -281,7 +281,7 @@ test("Open order on another cape's picker shows that cape fresh, not stuck in a 
   assert.doesNotMatch(shown, /Your order/, 'no summary carried over from the other cape');
   const again = press(`shop:go:${pid}`, 'buyerJ');
   await shop.handle(again.i);
-  assert.match(text(again.out.replies[0]), /Something broke/, 'nothing picked yet for this cape: no loop');
+  assert.match(text(again.out.replies[0]), /Something went wrong/, 'nothing picked yet for this cape: no loop');
 });
 
 test('a buyer whose last order is waiting on staff is told so, not "setting up"', async () => {

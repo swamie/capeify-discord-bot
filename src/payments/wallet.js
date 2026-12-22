@@ -34,6 +34,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS wallet_seen (txid TEXT PRIMARY KEY, order_id
 const { httpFetch, discard } = require('../net');
 let fetchImpl = (...a) => httpFetch(...a);
 const cache = new Map();
+const CACHE_MAX = 500;
+const SOL_SEEN_MAX = 5000;
+/** Sets a key as the newest one and drops the oldest ones over `max`. */
+function remember(map, key, value, max) {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value);
+}
 async function getJson(url, opts = {}, ttlMs = 15000) {
   const key = url + (opts.body || '');
   const hit = cache.get(key);
@@ -41,7 +49,7 @@ async function getJson(url, opts = {}, ttlMs = 15000) {
   const res = await fetchImpl(url, { ...opts, signal: AbortSignal.timeout(15000) });
   if (!res.ok) { await discard(res); throw new Error(`${new URL(url).host} ${res.status}`); }
   const data = await res.json();
-  cache.set(key, { at: Date.now(), data });
+  remember(cache, key, { at: Date.now(), data }, CACHE_MAX);
   return data;
 }
 
@@ -192,7 +200,7 @@ async function checkSol(order, coin) {
       if (!tx) continue;
       const keys = tx.transaction.message.accountKeys.map((k) => (typeof k === 'string' ? k : k.pubkey));
       const i = keys.indexOf(addr);
-      solSeen.set(s.signature, i < 0 ? 0n : BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]));
+      remember(solSeen, s.signature, i < 0 ? 0n : BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]), SOL_SEEN_MAX);
     }
     if (matches(solSeen.get(s.signature), want, coin) && claim(s.signature, order.id)) {
       return s.confirmationStatus === 'finalized' ? 'paid' : 'confirming';
@@ -307,7 +315,7 @@ const wallet = {
     return out;
   },
   lib: { usdPrice, toUnits, fmt, payUri, getJson, solRpc, etherscan, CHAINS, QR_DIR },
-  _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, setFetch: (f) => { fetchImpl = f; cache.clear(); } },
+  _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, setFetch: (f) => { fetchImpl = f; cache.clear(); }, cache, CACHE_MAX },
 };
 
 module.exports = wallet;

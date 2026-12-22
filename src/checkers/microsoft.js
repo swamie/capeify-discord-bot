@@ -259,6 +259,7 @@ async function checkNow(code) {
       if (tok.health !== 'expired') markDead(tok, res.status);
       continue;
     }
+    if (res.status >= 500) return { state: 'unknown', reason: `Microsoft ${res.status}` }; // says nothing about the token
     tok.health = 'working';
     tok.checkedAt = Date.now();
     if (res.status === 404 || res.status === 400) return { state: 'bad', reason: 'not a valid code' };

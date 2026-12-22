@@ -19,7 +19,7 @@
 Capeify
 
 ## brand.footer
--# Capeify · Staff only talk to you in tickets.
+-# Staff only talk to you inside tickets.
 
 # Shop (cape codes)
 
@@ -39,7 +39,7 @@ Lowest price first · 7 coins
 ## Buy Your Cape
 
 ## shop.body
-Pick a cape, pay with crypto and get your code in a private ticket.
+Pick a cape below, then a coin. Your order opens in a private ticket.
 
 ## shop.howitworks
 `1` Pick a cape.
@@ -125,7 +125,7 @@ That amount doesn't work. Type a whole number from 1 to {max}.
 Open order
 
 ## shop.generating
-⏳ Setting up your payment. This takes a few seconds.
+Setting up your payment. This takes a few seconds.
 
 ## shop.order_held
 Order #{id} can't be cancelled here because a payment for it came in. Staff have been told. Open a ticket if you need help.
@@ -198,40 +198,40 @@ Or pay on the invoice page: {link}
 -# Staff will confirm your payment by hand. Post your transaction ID here once you've sent it.
 
 ## order.status_waiting
-⏳ Waiting for payment
+Waiting for payment
 
 ## order.status_confirming
-🔄 Payment seen, waiting for confirmations
+Payment seen, waiting for confirmations
 
 ## order.timer_stopped
--# ⏸️ We've seen your payment, so the timer is stopped. This ticket stays open until you get your codes.
+-# We've seen your payment, so the timer is stopped. This ticket stays open until you get your codes.
 
 ## order.cancel_after_payment
 A payment for this order is already on the way, so it can't be cancelled here. Press **Get staff** if something's wrong.
 
 ## order.payment_seen_msg
-💸 {user} we've seen your **{coin}** payment for order #{id}. Your code is sent once the network confirms it. You don't need to do anything.
+{user} we've seen your **{coin}** payment for order #{id}. Your code is sent once the network confirms it. You don't need to do anything.
 
 ## order.payment_partial_msg
-⚠️ {user} part of your **{coin}** payment for order #{id} arrived, but it's less than the amount shown. Send the rest to the same address, or press **Get staff**.
+{user} part of your **{coin}** payment for order #{id} arrived, but it's less than the amount shown. Send the rest to the same address, or press **Get staff**.
 
 ## order.status_partial
-⚠️ Only part of the payment arrived. Send the rest or hit **Get staff**.
+Only part of the payment arrived. Send the rest or hit **Get staff**.
 
 ## order.status_paid
-✅ Paid. Delivering your code now.
+Paid. Sending your code now.
 
 ## order.status_expired
-⌛ This order expired and the codes went back on the shelf. Open a new one when you're ready.
+This order expired and the codes went back on the shelf. Open a new one when you're ready.
 
 ## order.status_check_hold
-⏸️ Payment received. Staff are checking your code before it's sent.
+Payment received. Staff are checking your code before it's sent.
 
 ## order.check_hold_staff
 {staff} Order #{id} is paid but on hold: {reason}. Check the code by hand, then hit the button to send it.
 
 ## order.force_short
-⚠️ Order #{id} is still missing a code and there's no stock to fill it at the price they paid. Add stock, or refund the buyer for the missing code by hand.
+Order #{id} is still missing a code and there's no stock to fill it at the price they paid. Add stock, or refund the buyer for the missing code by hand.
 
 ## order.force_button
 Send code anyway (staff)
@@ -264,16 +264,16 @@ Mark paid (staff)
 {user} order #{id} is done. Thanks for buying with Capeify. Your {qty_word} ready.
 
 ## order.delivered_dm_ok
-🔒 Only you can see your codes. We've also DMed them to you. Press **Reveal my codes** to see them again.
+Your codes are in your DMs. You can also press **Reveal my codes** below. Only you can see them.
 
 ## order.delivered_dm_closed
-🔒 Only you can see your codes. Your DMs are closed, so press **Reveal my codes** to see them.
+Only you can see your codes. Your DMs are closed, so press **Reveal my codes** to see them.
 
 ## order.delivered_ticket_only
-🔒 Only you can see your codes. Press **Reveal my codes** to see them, any time.
+Only you can see your codes. Press **Reveal my codes** to see them, any time.
 
 ## order.delivered_dm_only
-📬 We've sent your codes to your DMs. Only you can see them.
+We've sent your codes to your DMs. Only you can see them.
 
 ## order.reveal_button
 Reveal my codes
@@ -649,22 +649,22 @@ Got it. **{added}** codes at **{price}** are waiting for a quick staff check, th
 -# New suppliers' listings are checked and their money is held a bit longer. That stops once you're trusted.
 
 ## supply.review_ok_dm
-✅ Staff approved your listing: **{count}x {product}** at **{price}** is on sale now.
+Staff approved your listing: **{count}x {product}** at **{price}** is on sale now.
 
 ## supply.review_no_dm
-❌ Staff didn't approve your listing of **{count}x {product}** at **{price}**, so those codes aren't on sale. Ask staff here if you want to know why.
+Staff didn't approve your listing of **{count}x {product}** at **{price}**, so those codes aren't on sale. Ask staff here if you want to know why.
 
 ## supply.strike_dm
-⚠️ You got a strike ({strikes}/{max}): {why}. The buyer was made whole and your share for that code was taken back. Your other listings are off sale until staff check them again. At {max} strikes you're banned as a supplier.
+You got a strike ({strikes}/{max}): {why}. The buyer was made whole and your share for that code was taken back. Your other listings are off sale until staff check them again. At {max} strikes you're banned as a supplier.
 
 ## supply.banned_dm
-⛔ You've been banned as a supplier. Your listings were pulled and your balance is frozen while staff review it.
+You've been banned as a supplier. Your listings were pulled and your balance is frozen while staff review it.
 
 ## supply.payout_paused
 Payouts are on hold right now. Your balance is safe. Open a ticket in #support if you have questions.
 
 ## supply.payout_not_posted
-⚠️ Your payout request couldn't reach staff right now, so nothing was taken from your balance. Try again in a few minutes, or open a ticket.
+Your payout request couldn't reach staff right now, so nothing was taken from your balance. Try again in a few minutes, or open a ticket.
 
 ## supply.payout_requote_sent
 A payment for this payout is already on its way, so it can't be quoted again. [View the transaction]({link})
@@ -699,52 +699,52 @@ Scan the QR code with your wallet app, or copy the address and amount.
 -# Approved by {staff}. The bot is watching {mention}'s wallet and marks this paid by itself once the payment confirms. Prices move, so press **New quote** if you send it much later.
 
 ## supply.payout_seen
-🔄 **Payment seen**, waiting for the network to confirm it. This card updates by itself. [View the transaction]({link})
+**Payment seen**, waiting for the network to confirm it. This card updates by itself. [View the transaction]({link})
 
 ## supply.payout_done
-✅ Paid payout #{id} · {amount} ({coinAmount}) to {mention} · [View the transaction]({link})
+Paid payout #{id}, {amount} ({coinAmount}) to {mention}. [View the transaction]({link})
 
 ## supply.payout_quote_failed
 Couldn't get the {coin} price right now ({error}). Try **Approve & pay** again in a minute.
 
 ## supply.payout_check_warn
-⚠️ The bot couldn't look up this wallet on the {coin} network ({error}). Check the address with the supplier before sending. If you send anyway and the bot doesn't spot it, press **Mark paid**.
+The bot couldn't look up this wallet on the {coin} network ({error}). Check the address with the supplier before sending. If you send anyway and the bot doesn't spot it, press **Mark paid**.
 
 ## supply.payout_paid_dm_tx
-💸 Your payout #{id} for {amount} was sent: **{coinAmount}**. [View the transaction]({link})
+Your payout #{id} for {amount} was sent: **{coinAmount}**. [View the transaction]({link})
 
 ## supply.payout_reject_button
 Reject
 
 ## supply.payout_paid_dm
-💸 Your payout #{id} for **{amount}** was sent to your wallet.
+Your payout #{id} for **{amount}** was sent to your wallet.
 
 ## supply.payout_rejected_dm
-↩️ Your payout #{id} for **{amount}** was rejected and the money went back to your balance. Ask staff here if you want to know why.
+Your payout #{id} for **{amount}** was rejected and the money went back to your balance. Ask staff here if you want to know why.
 
 ## supply.sold_dm
-💰 One of your **{product}** codes just sold for **{price}** (order #{order}). Your **{share}** is held for {hold} hours, then it moves to your balance.
+One of your **{product}** codes just sold for **{price}** (order #{order}). Your **{share}** is held for {hold} hours, then it moves to your balance.
 
 ## supply.sold_now
-💰 One of your **{product}** codes just sold for **{price}** (order #{order}). Your **{share}** is in your balance now.
+One of your **{product}** codes just sold for **{price}** (order #{order}). Your **{share}** is in your balance now.
 
 ## supply.sold_many
-💰 **{count}** of your **{product}** codes just sold for **{price}** in total (order #{order}). Your **{share}** is held for {hold} hours, then it moves to your balance.
+**{count}** of your **{product}** codes just sold for **{price}** in total (order #{order}). Your **{share}** is held for {hold} hours, then it moves to your balance.
 
 ## supply.sold_many_now
-💰 **{count}** of your **{product}** codes just sold for **{price}** in total (order #{order}). Your **{share}** is in your balance now.
+**{count}** of your **{product}** codes just sold for **{price}** in total (order #{order}). Your **{share}** is in your balance now.
 
 ## supply.payout_approved_note
-✅ Staff approved your payout #{id} for **{amount}**. **{coinAmount}** is being sent to your {coin} wallet. You'll get the transaction link here once it lands.
+Staff approved your payout #{id} for **{amount}**. **{coinAmount}** is being sent to your {coin} wallet. You'll get the transaction link here once it lands.
 
 ## supply.report_opened
-🚩 A buyer reported one of your **{product}** codes from order #{order} ({reason}). Staff are checking it. Your money from that order is frozen until they decide.
+A buyer reported one of your **{product}** codes from order #{order} ({reason}). Staff are checking it. Your money from that order is frozen until they decide.
 
 ## supply.report_dismissed
-✅ The report on order #{order} wasn't valid. Your money from that order is unfrozen.
+The report on order #{order} wasn't valid. Your money from that order is unfrozen.
 
 ## supply.report_bad
-🚫 Staff found your **{product}** code on order #{order} was bad, so the buyer was {fix}. {back}
+Staff found your **{product}** code on order #{order} was bad, so the buyer was {fix}. {back}
 
 ## supply.report_fix_replaced
 sent a replacement
@@ -756,46 +756,46 @@ refunded
 Your share for it ({amount}) was taken back from your {from}.
 
 ## supply.code_failed_check
-🚫 One of your **{product}** codes failed the check when a buyer ordered it ({why}), so it was taken off sale and the buyer got another code. Make sure your other codes are unused.
+One of your **{product}** codes failed the check when a buyer ordered it ({why}), so it was taken off sale and the buyer got another code. Make sure your other codes are unused.
 
 ## supply.frozen_note
-🧊 Staff froze your supplier money. Nothing moves to your balance and you can't cash out until they unfreeze it.{reason}
+Staff froze your supplier money. Nothing moves to your balance and you can't cash out until they unfreeze it.{reason}
 
 ## supply.unfrozen_note
-✅ Staff unfroze your supplier money. Held money releases as normal again.{reason}
+Staff unfroze your supplier money. Held money releases as normal again.{reason}
 
 ## supply.trusted_note
-⭐ You're now a **trusted supplier**. Your listings skip staff review and your money is held {hold}h after a sale.
+You're now a **trusted supplier**. Your listings skip staff review and your money is held {hold}h after a sale.
 
 ## supply.untrusted_note
-↩️ You're back on new supplier rules. Your listings need a staff check and your money is held {hold}h after a sale.
+You're back on new supplier rules. Your listings need a staff check and your money is held {hold}h after a sale.
 
 ## supply.removed_dm
-🚫 You're no longer a supplier on Capeify. Your listings were taken off sale.{balance}
+You're no longer a supplier on Capeify. Your listings were taken off sale.{balance}
 
 ## supply.removed_dm_balance
  Your balance of {amount} is still yours, ask staff to pay it out.
 
 ## supply.pulled_log
-📤 {mention} pulled **{count}x {product}** from sale{codes}. {left} left on sale.
+{mention} pulled **{count}x {product}** from sale{codes}. {left} left on sale.
 
 ## supply.pulled_some
-📤 Pulled **{count}** {product} codes from sale: {codes}
+Pulled **{count}** {product} codes from sale: {codes}
 
 ## supply.pulled_none
 Nothing was pulled. Every code in the box is still on sale.
 
 ## supply.pull_typos
-✏️ {count} line(s) looked like one of your codes with a typo, so that code was kept as it was: {codes}. Your codes are never changed from this box.
+{count} line(s) looked like one of your codes with a typo, so that code was kept as it was: {codes}. Your codes are never changed from this box.
 
 ## supply.pull_only_reserved
 These **{count}** code(s) are in a buyer's open order right now, so you can't pull them yet. If the buyer doesn't pay within 30 minutes, they come back and you can pull them.
 
 ## supply.pull_reserved
-⏳ {count} more of your codes for this cape are in a buyer's open order right now, so they couldn't be pulled. If the order doesn't go through, they come back to you here.
+{count} more of your codes for this cape are in a buyer's open order right now, so they couldn't be pulled. If the order doesn't go through, they come back to you here.
 
 ## supply.pull_stray
-❔ {count} line(s) didn't match any of your codes and were ignored. Use **Add codes** to list new ones.
+{count} line(s) didn't match any of your codes and were ignored. Use **Add codes** to list new ones.
 
 # Supplier application ticket (opens when someone applies)
 
@@ -803,10 +803,10 @@ These **{count}** code(s) are in a buyer's open order right now, so you can't pu
 Your application is in. Head to {channel}, staff will reply there.
 
 ## apply.staff_log
-📦 New supplier application from {mention}: {channel}
+New supplier application from {mention}: {channel}
 
 ## apply.ticket_title
-### 📦 Supplier application
+### Supplier application
 
 ## apply.ticket_details
 {mention} wants to sell cape codes with us.
@@ -827,10 +827,10 @@ Accept
 Decline
 
 ## apply.accepted
-✅ **Accepted** by {staff} · {time}
+**Accepted** by {staff}, {time}
 
 ## apply.declined
-❌ **Declined** by {staff} · {time}
+**Declined** by {staff}, {time}
 **Reason:** {reason}
 
 ## apply.already_decided
@@ -843,10 +843,10 @@ Decline application
 Reason (the applicant sees this)
 
 ## apply.accepted_ping
-🎉 {mention} you're accepted as a supplier. Read the rules above and press the button to agree. Your supplier desk then opens here.
+{mention} you're accepted as a supplier. Read the rules above and press the button to agree. Your supplier desk then opens here.
 
 ## apply.accepted_dm
-🎉 You've been accepted as a Capeify supplier. Go to {channel}, read the rules and press the button to agree. Your supplier desk opens there.
+You've been accepted as a Capeify supplier. Go to {channel}, read the rules and press the button to agree. Your supplier desk opens there.
 
 ## apply.declined_dm
 Your supplier application wasn't accepted this time.
@@ -859,7 +859,7 @@ You're welcome to apply again later.
 This channel closes in a minute. Staff keep a copy.
 
 ## apply.rules_title
-### 📜 Supplier rules
+### Supplier rules
 Read these before you start. Your desk opens once you agree.
 
 ## apply.rules
@@ -878,10 +878,10 @@ Read these before you start. Your desk opens once you agree.
 I agree to the rules
 
 ## apply.rules_read
-✅ {mention} agreed to these rules · {time}
+{mention} agreed to these rules, {time}
 
 ## apply.agreed_log
-📜 {mention} agreed to the supplier rules · {time}
+{mention} agreed to the supplier rules, {time}
 
 ## apply.agree_first
 You need to agree to the supplier rules first. Run `/supply panel` and press **I agree to the rules**.
@@ -899,7 +899,7 @@ You're all set, {mention}. This is your supplier desk. Use the buttons below. It
 Your supplier desk is in {channel}.
 
 ## desk.title
-### 📦 Supplier desk
+### Supplier desk
 {mention}
 
 ## desk.money
@@ -911,7 +911,7 @@ Your supplier desk is in {channel}.
 **On the shelf** {listed} codes · **Waiting for a staff check** {review}
 
 ## desk.live_reserved
-**In a buyer's open order** {count} · back on the shelf if not paid in time
+**In a buyer's open order** {count}, back on the shelf if not paid in time
 
 ## desk.listings_title
 **Your listings**
@@ -926,7 +926,7 @@ Nothing listed yet. Press **Add codes** to get started.
 No wallet saved. Press **Wallets** to add one, you need it to cash out.
 
 ## desk.footer
--# Minimum payout {minpayout} · Updated {updated}
+-# Minimum payout {minpayout}, updated {updated}
 
 ## desk.btn_add
 Add codes
@@ -1101,7 +1101,7 @@ We keep **{cut}%** and you get the rest. Your share is held for {hold} hours ({n
 - Cash out once you have **{minpayout}**.
 
 ## desk.undercut
-🔔 {mention}, someone listed **{product}** at **{price}** ({market} on the shop), under your **{yours}**. Their codes now sell first. Use **Set price** on your desk to match or beat it.
+{mention}, someone listed **{product}** at **{price}** ({market} on the shop), under your **{yours}**. Their codes now sell first. Use **Set price** on your desk to match or beat it.
 
 # Middleman
 
@@ -1159,7 +1159,7 @@ Deal value in USD
 **Opened by** {mention}
 **Trading with** {other}
 **For** {item}
-**Value** {amount} in {coin} · fee {fee}
+**Value** {amount} in {coin}, fee {fee}
 
 Wait for staff before sending anything.
 
@@ -1235,9 +1235,9 @@ Capeify sells Minecraft cape codes. You pay with crypto and the bot delivers you
 
 ## guide.glossary
 **Words you'll see**
-**MM** · Middleman. Staff hold the money in a trade until both sides are happy.
-**Vouch** · A review from a finished order.
-**Service fee** · What we add on top of the cape price. CAPE tag wearers pay less.
+**MM**: Middleman. Staff hold the money in a trade until both sides are happy.
+**Vouch**: A review from a finished order.
+**Service fee**: What we add on top of the cape price. CAPE tag wearers pay less.
 
 # Info panels
 
@@ -1367,7 +1367,7 @@ Notifications
 Only get pinged for the stuff you care about.
 
 ## banner.roles.small
-Updates · Sales · Giveaways
+Updates · Giveaways · Cape prices
 
 ## banner.news.headline
 News
@@ -1406,52 +1406,52 @@ Lowest price per cape · Posted by the bot
 The bot posts here when a cape's lowest price changes, sells out or comes back. Buy in {shop}.
 
 ## prices.down
-📉 {cape} dropped to **{price}** ~~{old}~~ (-{pct}%) · listed at {listed}
+{cape} dropped to **{price}** ~~{old}~~ (-{pct}%), listed at {listed}
 
 ## prices.up
-📈 {cape} went up to **{price}** (was {old}, +{pct}%) · listed at {listed}
+{cape} went up to **{price}** (was {old}, +{pct}%), listed at {listed}
 
 ## prices.soldout
-⛔ {cape} sold out (last price {old})
+{cape} is sold out (last price {old})
 
 ## prices.restock
-✅ {cape} is back in stock from **{price}** · listed at {listed}
+{cape} is back in stock from **{price}**, listed at {listed}
 
 ## prices.footer
--# {time} · lowest price on the shop, fee included. "Listed at" is the supplier's price before the fee.
+-# {time}. Lowest price on the shop, fee included. "Listed at" is the supplier's price before the fee.
 
 # Staff: supplier changes (the staff side of #price-changes, in the supplier-changes log channel)
 # {desk} is a link to that supplier's desk channel, never a ping.
 
 ## changes.price
-🏷️ {desk} changed **{cape}** from **{from}** to **{to}** ({count} codes)
+{desk} changed **{cape}** from **{from}** to **{to}** ({count} codes)
 
 ## changes.listed
-🆕 {desk} put **{count}x {cape}** on sale at **{to}**
+{desk} put **{count}x {cape}** on sale at **{to}**
 
 ## changes.pulled
-📤 {desk} pulled **{count}x {cape}** from sale
+{desk} pulled **{count}x {cape}** from sale
 
 ## changes.down
-📉 Lowest **{cape}** went **{old}** → **{price}** · cheapest now {now} (before: {before})
+Lowest **{cape}** went **{old}** → **{price}**, cheapest now {now} (before: {before})
 
 ## changes.up
-📈 Lowest **{cape}** went **{old}** → **{price}** · cheapest now {now} (before: {before})
+Lowest **{cape}** went **{old}** → **{price}**, cheapest now {now} (before: {before})
 
 ## changes.holder
-🔁 **{cape}** cheapest is now {now} at **{price}** (before: {before})
+**{cape}** cheapest is now {now} at **{price}** (before: {before})
 
 ## changes.soldout
-⛔ **{cape}** sold out (last cheapest: {before} at {old})
+**{cape}** sold out (last cheapest: {before} at {old})
 
 ## changes.restock
-✅ **{cape}** back in stock from **{price}** · {now}
+**{cape}** is back in stock from **{price}**, {now}
 
 ## changes.still
 -# Cheapest **{cape}** is still {now} at {price}
 
 ## changes.footer
--# {time} · listed prices, before the buyer's fee
+-# {time}. Listed prices, before the buyer's fee
 
 ## banner.tagperks.headline
 Tag Perks
@@ -1465,7 +1465,7 @@ Wear the server tag, get stuff.
 ## banner.tagperks.small
 Role · Bonus entries
 
-# Ping roles panel (/panel roles). One button per line in roles.buttons: role ID | label | emoji
+# Ping roles panel (/panel roles). One button per line in roles.buttons: role ID | label
 ## roles.title
 ## Pick your pings
 
@@ -1474,12 +1474,12 @@ Press a button to get that role. Press it again to remove it.
 
 ## roles.list
 **General pings**
-**Update Ping** · news and server updates
-**Giveaway Pings** · giveaways
+**Update Ping**: news and server updates
+**Giveaway Pings**: giveaways
 
 ## roles.buttons
-1536243435017867314 | Update Ping | 🔔
-1477732025833226320 | Giveaway Pings | 🎉
+1536243435017867314 | Update Ping
+1477732025833226320 | Giveaway Pings
 
 ## roles.capes
 **Cape price pings**
@@ -1508,9 +1508,9 @@ Couldn't change that role. Ask staff to check the bot's permissions.
 
 ## tagperks.body
 Wear the CAPE server tag on your profile and you get:
-**·** **{discount}% off** the service fee on every cape order
-**·** **+{bonus}** giveaway entry, counted at the draw
-**·** A special role and colour
+- **{discount}% off** the service fee on every cape order
+- **+{bonus}** giveaway entry, counted at the draw
+- A special role and colour
 
 ## banner.giveaways.headline
 Giveaways
@@ -1531,11 +1531,11 @@ Hit Enter. The bot picks winners at random.
 Press **Enter** on a giveaway to join. The bot picks the winners when the timer ends.
 
 ## giveaway.title
-### 🎁 {prize}
+### {prize}
 
 ## giveaway.body
 Ends {ends}
-**{winners}** winner(s) · **{entries}** entries
+**{winners}** winner(s), **{entries}** entries
 -# Hosted by {host}
 
 ## giveaway.enter_button
@@ -1549,7 +1549,7 @@ You're in. Good luck!
 You're in with **{entries} entries** (+{bonus} for wearing the Capeify tag). Keep it on until the draw. Good luck!
 
 ## giveaway.tag_note
--# 🪪 Wearing the Capeify server tag when the timer ends? You get **+{bonus}** bonus entry.
+-# Wear the Capeify server tag when the timer ends and you get **+{bonus}** bonus entry.
 
 ## giveaway.left
 You've left the giveaway.
@@ -1562,7 +1562,7 @@ Winner(s): {winnerlist}
 Nobody entered.
 
 ## giveaway.winner_post
-🎉 Congrats {winnerlist}! You won **{prize}**. Open a ticket to claim it.
+Congrats {winnerlist}! You won **{prize}**. Open a ticket to claim it.
 
 # Generic
 
@@ -1576,7 +1576,7 @@ Only the two payout owners can approve, mark paid, reject or refund.
 The bot isn't set up yet. Staff need to run `/setup channels` first.
 
 ## common.error
-Something broke on our end. Try again, or ping staff if it keeps happening.
+Something went wrong. Try again, or open a ticket.
 
 ## common.reloaded
 Copy reloaded from content.md.
@@ -1619,16 +1619,16 @@ Instant delivery · Crypto only
 ## Welcome to Capeify
 
 ## welcome.body
-The bot delivers your cape code as soon as your payment lands. No waiting on staff and no DMs.
+Buy a Minecraft cape code with crypto. The bot sends it once your payment confirms.
 
 ## welcome.channels
 **Where to go**
-{shop} · buy cape codes
-{guide} · start here if you're new
-{payments} · coins we take
-{vouches} · reviews from real orders
-{support} · open a ticket
-{general} · chat
+{shop}: buy cape codes
+{guide}: start here if you're new
+{payments}: coins we take
+{vouches}: reviews from real orders
+{support}: open a ticket
+{general}: chat
 
 # Payments
 
@@ -1795,7 +1795,7 @@ Capeify is being rebuilt. Back soon.
 Capeify | Minecraft Cape Codes
 
 ## web.description
-Minecraft cape codes, sourced directly from events. Pay with crypto, get your code the moment the payment confirms.
+Minecraft cape codes from official events. Pay with crypto and get your code once the payment confirms.
 
 ## web.summary_fee
 Service fee
@@ -1816,7 +1816,7 @@ My orders
 The Minecraft
 
 ## web.hero_body
-Sourced directly from official Minecraft events. Limited codes, instant delivery.
+Codes from official Minecraft events, delivered once your payment confirms.
 
 ## web.hero_in_stock
 {stock} in stock
@@ -1849,7 +1849,7 @@ More
 Capes
 
 ## web.more_body
-Looking for something different? We've got you covered.
+Other capes we have codes for.
 
 ## web.sold_out
 Sold out
@@ -1861,7 +1861,7 @@ Loading...
 Why people trust
 
 ## web.trust_body
-Real codes, fast delivery, and a team that actually responds when you need help.
+Codes are checked before delivery. Open a ticket if anything goes wrong.
 
 ## web.trust_discord
 Chat with us on Discord
@@ -1870,13 +1870,13 @@ Chat with us on Discord
 Instant Delivery
 
 ## web.trust_1_body
-Your code shows up the moment your payment confirms. No waiting, no manual processing.
+Delivered automatically once your payment confirms.
 
 ## web.trust_2_title
 Secure Checkout
 
 ## web.trust_2_body
-Pay with crypto straight to our wallet. No account needed, and your order page is private to you.
+You pay straight to our wallet. You don't need an account, and your order page is private.
 
 ## web.trust_3_title
 Verified Authentic
@@ -1888,7 +1888,7 @@ Every code is checked with Microsoft before you pay and again right before it's 
 Real Support
 
 ## web.trust_4_body
-We're here when you need us. Reach out on Discord anytime and talk to an actual person.
+Message us on Discord and a staff member will help.
 
 ## web.creators_title
 Backed by creators you
@@ -1897,7 +1897,7 @@ Backed by creators you
 watch
 
 ## web.creators_body
-Minecraft creators who actually use and recommend our capes to their communities.
+Minecraft creators who use our capes.
 
 ## web.creators_subs
 {subs} subscribers
@@ -1921,7 +1921,7 @@ Scan the QR code or copy the address. Takes about 30 seconds.
 Get your code
 
 ## web.how_3_body
-Your code shows on your order page the moment the payment confirms, and lands in your inbox too.
+Your code shows on your order page once the payment confirms.
 
 ## web.reviews_title
 What people are
@@ -1951,7 +1951,7 @@ Go to minecraft.net/redeem and enter your 25-character code, then equip the cape
 Where do the codes come from?
 
 ## web.faq_a2
-Every code comes from official Minecraft events. Nothing is recycled or reused, and each one is checked with Microsoft before you pay and again before it's delivered.
+From official Minecraft events. Each code is checked with Microsoft before you pay and again before it's delivered.
 
 ## web.faq_q3
 What can I pay with?
@@ -1969,7 +1969,7 @@ As soon as your payment confirms on the network. Litecoin and Solana take a minu
 Is this the same stock as the Discord shop?
 
 ## web.faq_a5
-Yes. The website and our Discord shop share one stock list, so a code can only ever be sold once and the prices always match.
+Yes. The website and our Discord shop share one stock list, so prices always match.
 
 ## web.faq_q6
 Something went wrong with my order?
@@ -1981,7 +1981,7 @@ Message us on Discord or email support@capeify.com with your order number. We'll
 Your cape is waiting
 
 ## web.cta_body
-We restock when we can, but availability depends on events. If it's in stock, don't sleep on it.
+Stock depends on events and goes fast.
 
 ## web.cta_button
 Get the Cape
@@ -2002,10 +2002,10 @@ Back
 Checkout
 
 ## web.checkout_sub
-Your code shows on your private order page the moment your payment confirms.
+Your code shows on your private order page once your payment confirms.
 
 ## web.checkout_sub_email
-Your code is emailed and shown on your order page the moment your payment confirms.
+Your code is emailed and shown on your order page once your payment confirms.
 
 ## web.cape_label
 Cape

@@ -8,13 +8,14 @@ const tag = require('./tag');
 const guild = require('../guild');
 
 // ---------- simple text panels ----------
+// The banner already shows the panel's name, so these cards have no title of their own.
 const simple = (name, ...keys) => () => {
-  const c = new Card().banner(name).text(t(`${name}.title`));
+  const c = new Card().banner(name);
   keys.forEach((k, i) => {
     if (i > 0) c.divider();
     c.text(t(`${name}.${k}`));
   });
-  return c.text(t('brand.footer'));
+  return c;
 };
 const rulesPanel = simple('rules', 'body');
 // The ToS is longer than one Discord message (4000 characters), so it posts as one card plus follow-ups.
@@ -25,7 +26,7 @@ function tosPanel() {
   return card;
 }
 const newsPanel = simple('news', 'body');
-const tagperksPanel = () => new Card().banner('tagperks').text(t('tagperks.title')).text(t('tagperks.body', { bonus: tag.bonusEntries(), discount: require('../fees').tagFeeDiscount() })).text(t('brand.footer'));
+const tagperksPanel = () => new Card().banner('tagperks').text(t('tagperks.body', { bonus: tag.bonusEntries(), discount: require('../fees').tagFeeDiscount() })).text(t('brand.footer'));
 const giveawaysPanel = simple('giveaways', 'body');
 const guidePanel = simple('guide', 'body', 'buying', 'glossary');
 const vouchesPanel = simple('vouches', 'body');
@@ -63,7 +64,7 @@ async function ensureCapeRole(g, p) {
 }
 
 function rolesPanel() {
-  const c = new Card().banner('roles').text(t('roles.title')).text(t('roles.body')).divider().text(t('roles.list'));
+  const c = new Card().banner('roles').text(t('roles.body')).divider().text(t('roles.list'));
   const btns = pingRoles().map((r) => button(`rr:${r.id}`, r.label, ButtonStyle.Secondary, r.emoji));
   for (let i = 0; i < btns.length; i += 5) c.row(...btns.slice(i, i + 5));
   const capes = products.all().slice(0, 20);
@@ -77,15 +78,15 @@ function rolesPanel() {
 
 // ---------- payments ----------
 function paymentsPanel() {
-  const coins = config.coins.map((c) => `**${c.label}** · ${c.name === 'ERC-20' ? 'ERC-20' : c.name}`).join('\n');
+  const coins = config.coins.map((c) => `**${c.label}** (${c.name})`).join('\n');
   return new Card().banner('payments').text(t('payments.title')).text(t('payments.body')).divider()
     .text(t('payments.coins', { coins })).gap().text(t('payments.how')).divider().text(t('payments.notes'));
 }
 
 // ---------- support ----------
 function supportPanel() {
-  return new Card().banner('support').text(t('support.title')).text(t('support.body')).divider()
-    .text(t('support.topics')).row(button('support:open', t('support.button'), ButtonStyle.Primary, '🎫')).text(t('brand.footer'));
+  return new Card().banner('support').text(t('support.body')).divider()
+    .text(t('support.topics')).row(button('support:open', t('support.button'), ButtonStyle.Primary)).text(t('brand.footer'));
 }
 function supportModal() {
   const lbl = (s) => s.slice(0, 45);
@@ -108,8 +109,8 @@ function middlemanFee(cents) {
 
 function middlemanPanel() {
   const menu = new StringSelectMenuBuilder().setCustomId('mm:coin').setPlaceholder(t('middleman.select_placeholder'))
-    .addOptions(config.coins.map((c) => ({ label: `${c.label} · ${c.name}`, value: c.id })));
-  return new Card().banner('middleman').text(t('middleman.title')).text(t('middleman.body'))
+    .addOptions(config.coins.map((c) => ({ label: `${c.label} (${c.name})`, value: c.id })));
+  return new Card().banner('middleman').text(t('middleman.body'))
     .row(menu).divider().text(t('middleman.steps')).gap().text(t('middleman.fee')).divider()
     .text(t('middleman.problem'));
 }
@@ -129,8 +130,8 @@ function ticketButtons(id) {
 
 // ---------- trading ----------
 function tradingPanel() {
-  return new Card().banner('trading').text(t('trading.title')).text(t('trading.body')).divider()
-    .text(t('trading.rules', { middleman: chan('middleman') })).text(t('brand.footer'));
+  return new Card().banner('trading').text(t('trading.body')).divider()
+    .text(t('trading.rules', { middleman: chan('middleman') }));
 }
 
 // ---------- giveaways ----------
@@ -144,7 +145,7 @@ function giveawayCard(g, endedWinners) {
   } else {
     c.text(t('giveaway.body', { ends, winners: g.winners, entries, host: `<@${g.host_id}>` }));
     if (tag.bonusEntries()) c.text(t('giveaway.tag_note', { bonus: tag.bonusEntries() }));
-    c.row(button(`gw:enter:${g.id}`, t('giveaway.enter_button'), ButtonStyle.Success, '🎉'));
+    c.row(button(`gw:enter:${g.id}`, t('giveaway.enter_button'), ButtonStyle.Success));
   }
   return c;
 }

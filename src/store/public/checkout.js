@@ -130,7 +130,9 @@
     const mail = checkEmail();
     if (mail && mail.error) return showErr(mail.error);
     if (!$('terms').checked) return showErr(C.t('terms_needed'));
-    const n = qty();
+    if (!coin) return showErr(C.t('error'));
+    const n = Math.min(maxFor(p), qty());
+    $('qty').value = String(n);
     busy = true;
     $('payBtn').disabled = true;
     const r = await C.api('/api/checkout', {

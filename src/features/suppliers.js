@@ -17,9 +17,9 @@ const vars = () => ({ min: usd(SHOP.minPayoutUsd * 100), cut: SHOP.houseCutPerce
 const stamp = (ms = Date.now()) => `<t:${Math.floor(ms / 1000)}:f>`;
 
 function supplierPanel() {
-  return new Card().banner('supplier').text(t('supplier.title')).text(t('supplier.body')).divider()
+  return new Card().banner('supplier').text(t('supplier.body')).divider()
     .text(t('supplier.howitworks', vars())).divider().text(t('supplier.fees', vars()))
-    .row(button('sup:apply', t('supplier.apply_button'), ButtonStyle.Success, '📦')).text(t('brand.footer'));
+    .row(button('sup:apply', t('supplier.apply_button'), ButtonStyle.Success)).text(t('brand.footer'));
 }
 
 const input = (id, label, style = TextInputStyle.Short, required = true, max = 400) =>
@@ -187,7 +187,7 @@ function applicationCard(uid, a, status) {
     }));
   if (status) return c.divider().text(status);
   return c.divider().text(t('apply.ticket_welcome', { mention: `<@${uid}>` }))
-    .row(button(`sup:t:accept:${uid}`, t('apply.accept_button'), ButtonStyle.Success, '✅'), button(`sup:t:decline:${uid}`, t('apply.decline_button'), ButtonStyle.Danger));
+    .row(button(`sup:t:accept:${uid}`, t('apply.accept_button'), ButtonStyle.Success), button(`sup:t:decline:${uid}`, t('apply.decline_button'), ButtonStyle.Danger));
 }
 
 const closeButton = (uid) => button(`sup:t:close:${uid}`, t('desk.btn_close'), ButtonStyle.Secondary);
@@ -195,7 +195,7 @@ const closeButton = (uid) => button(`sup:t:close:${uid}`, t('desk.btn_close'), B
 function rulesCard(uid, readAt) {
   const c = new Card().text(t('apply.rules_title')).text(t('apply.rules', vars()));
   if (readAt) return c.divider().text(t('apply.rules_read', { mention: `<@${uid}>`, time: stamp(readAt) }));
-  return c.row(button(`sup:t:read:${uid}`, t('apply.rules_button'), ButtonStyle.Success, '📜'), closeButton(uid));
+  return c.row(button(`sup:t:read:${uid}`, t('apply.rules_button'), ButtonStyle.Success), closeButton(uid));
 }
 
 async function applyToStaffLog(interaction, uid, a) {
@@ -274,7 +274,7 @@ function panelCard(uid) {
     .text(listings.length ? listings.map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, price: usd(r.price_cents), count: r.count })).join('\n') : t('desk.listings_empty'))
     .divider()
     .text(t('desk.wallets_title'))
-    .text(wallets.length ? wallets.map((w) => `${coinById(w.coin)?.label || w.coin} · \`${w.address}\``).join('\n') : t('desk.wallets_empty'));
+    .text(wallets.length ? wallets.map((w) => `${coinById(w.coin)?.label || w.coin}: \`${w.address}\``).join('\n') : t('desk.wallets_empty'));
   const b = (action, key, style = ButtonStyle.Secondary, disabled = false) => button(`sup:p:${action}:${uid}`, t(key), style).setDisabled(disabled);
   const on = pingsOn(uid);
   c.row(b('add', 'desk.btn_add', ButtonStyle.Success), b('price', 'desk.btn_price', ButtonStyle.Secondary, !listings.length), b('pull', 'desk.btn_pull', ButtonStyle.Secondary, !listings.length && !live.reserved))
@@ -684,7 +684,7 @@ async function handleTicket(interaction) {
     await interaction.channel.send({ content: t('apply.accepted_ping', { mention: `<@${target}>` }), allowedMentions: { users: [target] } });
     const who = await client.users.fetch(target).catch(() => null);
     if (who) await who.send(asEdit(note(t('apply.accepted_dm', { channel: `<#${interaction.channel.id}>` })))).catch(() => {});
-    await guild.log(client, new Card().text(`✅ <@${uid}> accepted <@${target}> as a supplier in <#${interaction.channel.id}>.`).payload(), 'suppliers');
+    await guild.log(client, new Card().text(`<@${uid}> accepted <@${target}> as a supplier in <#${interaction.channel.id}>.`).payload(), 'suppliers');
     return;
   }
   if (action === 'decline') {
@@ -701,7 +701,7 @@ async function handleTicket(interaction) {
     await closeApplicationCard(client, target, t('apply.declined', { staff: `<@${uid}>`, time: stamp(), reason }));
     const u = await client.users.fetch(target).catch(() => null);
     if (u) await u.send(asEdit(note(t('apply.declined_dm', { reason })))).catch(() => {});
-    await guild.log(client, new Card().text(`❌ <@${uid}> declined <@${target}>'s supplier application. Reason: ${reason}`).payload(), 'suppliers');
+    await guild.log(client, new Card().text(`<@${uid}> declined <@${target}>'s supplier application. Reason: ${reason}`).payload(), 'suppliers');
     const tk = tickets.byChannel(interaction.channel.id);
     if (await require('./transcripts').closeTicket(interaction, target, 60000) && tk) tickets.close(tk.id);
   }
@@ -783,7 +783,7 @@ async function listCodes(interaction, uid, l) {
   const p = products.get(pid);
   if (chk.bad.length) {
     const wrong = chk.bad.filter((b) => b.wrongItem);
-    await guild.log(interaction.client, new Card().text(`${wrong.length ? '🎭' : '🚫'} <@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
+    await guild.log(interaction.client, new Card().text(`<@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
   }
   const { added, skipped } = list.length ? codes.add(pid, uid, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
   l.added = added;
@@ -827,7 +827,7 @@ async function handle(interaction) {
     if (ok && role) await interaction.guild.members.fetch(target).then((m) => m.roles.add(role)).catch(() => {});
     const u = await interaction.client.users.fetch(target).catch(() => null);
     if (u) await u.send(asEdit(note(t(ok ? 'supplier.approved_dm' : 'supplier.denied_dm', vars())))).catch(() => {});
-    return interaction.update(asEdit(new Card().text(`${ok ? '✅ Approved' : '❌ Denied'} <@${target}> · by <@${uid}>`).payload()));
+    return interaction.update(asEdit(new Card().text(`${ok ? 'Approved' : 'Denied'} <@${target}> by <@${uid}>`).payload()));
   }
   if (id.startsWith('sup:addmodal:')) {
     if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
@@ -884,7 +884,7 @@ async function handle(interaction) {
     const req = suppliers.payout(pid);
     if (!req || !['requested', 'approved'].includes(req.status)) return interaction.reply(note('Already handled.'));
     if (funds.blocked(req.supplier_id)) {
-      return interaction.reply(note(funds.paused() ? '⏸️ Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `🧊 <@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
+      return interaction.reply(note(funds.paused() ? 'Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
     }
     const coin = coinById(req.coin);
     if (!coin) return interaction.reply(note(t('common.error')));
@@ -917,7 +917,7 @@ async function handle(interaction) {
     const paid = id.startsWith('sup:paid:');
     const req = suppliers.payout(pid);
     if (paid && req && funds.blocked(req.supplier_id)) {
-      return interaction.reply(note(funds.paused() ? '⏸️ Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `🧊 <@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
+      return interaction.reply(note(funds.paused() ? 'Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
     }
     let txid = null;
     if (req?.status === 'approved' && req.coin_units) {
@@ -935,7 +935,7 @@ async function handle(interaction) {
     if (!p) return interaction.deferred ? interaction.followUp(note('Already handled.')) : interaction.reply(note('Already handled.'));
     await notifySupplier(interaction.client, p.supplier_id, t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) }));
     if (!paid) refreshPanel(interaction.client, p.supplier_id);
-    return answer({ ...asEdit(new Card().text(`${paid ? '✅ Paid' : '❌ Rejected'} payout #${pid} · ${usd(p.amount_cents)} to <@${p.supplier_id}> · by <@${uid}>`).payload()), attachments: [] });
+    return answer({ ...asEdit(new Card().text(`${paid ? 'Paid' : 'Rejected'} payout #${pid}, ${usd(p.amount_cents)} to <@${p.supplier_id}> by <@${uid}>`).payload()), attachments: [] });
   }
 }
 
@@ -949,13 +949,13 @@ async function removeSupplier(client, g, uid, byId) {
   setting.set(agreedKey(uid), null);
   setting.set(`supterms.${uid}`, null);
   const by = byId ? ` by <@${byId}>` : '';
-  if (was === 'pending') await closeApplicationCard(client, uid, `🚫 Removed${by} ${stamp()}`).catch(() => {});
+  if (was === 'pending') await closeApplicationCard(client, uid, `Removed${by} ${stamp()}`).catch(() => {});
   const chId = setting.get(deskKey(uid));
   const ch = chId && (await client.channels.fetch(chId).catch(() => null));
   if (ch?.permissionOverwrites) await ch.permissionOverwrites.delete(uid).catch(() => {});
   const role = guild.get('supplierRole');
   if (role && g) await g.members.fetch(uid).then((m) => m.roles.remove(role)).catch(() => {});
-  await guild.log(client, new Card().text(`🚫 <@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)} left as is.`).payload(), 'suppliers').catch(() => {});
+  await guild.log(client, new Card().text(`<@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)} left as is.`).payload(), 'suppliers').catch(() => {});
   await notifySupplier(client, uid, t('supply.removed_dm', { balance: s.balance_cents ? t('supply.removed_dm_balance', { amount: usd(s.balance_cents) }) : '' }));
   if (pulled) require('./shop').refreshShop(client);
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
