@@ -1,5 +1,7 @@
 // SQLite storage (built into Node 22+, no install needed).
+// Hides only Node's "SQLite is experimental" notice. Every other warning still prints.
 process.removeAllListeners('warning');
+process.on('warning', (w) => { if (!(w.name === 'ExperimentalWarning' && /sqlite/i.test(w.message))) console.warn(w.stack || `${w.name}: ${w.message}`); });
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
@@ -216,7 +218,8 @@ const codes = {
     const st = db.prepare(`UPDATE codes SET status = 'removed' WHERE id = ? AND supplier_id = ? AND status = 'available'`);
     return tx(() => ids.reduce((n, id) => n + st.run(id, supplierId).changes, 0));
   },
-  forOrder: (orderId) => db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY price_cents, id').all(orderId),
+  /** An order's codes in the order the buyer sees them. A replacement goes last, so the other numbers never move. */
+  forOrder: (orderId) => db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY sold_at, id').all(orderId),
   reveal: (row) => decrypt(row.code_enc),
   /** The stored row for a code, if it's ever been listed. */
   find: (code) => db.prepare('SELECT * FROM codes WHERE code_hash = ?').get(hashCode(code)),
@@ -334,7 +337,7 @@ const orders = {
     return tx(() => {
       const o = orders.get(id);
       if (!o || o.status === 'delivered') return null;
-      const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved'`).all(id);
+      const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved' ORDER BY id`).all(id);
       if (rows.length < o.quantity) return { order: o, codes: rows, short: true };
       const t = now();
       const shares = [];

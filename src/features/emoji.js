@@ -36,8 +36,15 @@ async function download(url) {
   if (!res.ok) return null;
   const type = res.headers.get('content-type') || '';
   if (!/^image\/(png|jpe?g|gif|webp)/.test(type)) return { error: "that link isn't an image" };
-  const buf = Buffer.from(await res.arrayBuffer());
-  return { buf, gif: /gif/.test(type) };
+  if (Number(res.headers.get('content-length')) > MAX_BYTES) { await res.body?.cancel(); return { tooBig: true }; }
+  const chunks = [];
+  let size = 0;
+  for await (const c of res.body) {
+    size += c.length;
+    if (size > MAX_BYTES) return { tooBig: true }; // leaving the loop stops the download
+    chunks.push(c);
+  }
+  return { buf: Buffer.concat(chunks), gif: /gif/.test(type) };
 }
 
 /** Gets the image under 256 KB, trying smaller sizes from Discord's CDN if needed. */
@@ -46,7 +53,7 @@ async function getImage(e) {
     const d = await download(e.url).catch(() => null);
     if (!d) return { error: "couldn't download that link" };
     if (d.error) return d;
-    if (d.buf.length > MAX_BYTES) return { error: `the image is ${Math.round(d.buf.length / 1024)} KB, the limit is 256 KB` };
+    if (d.tooBig) return { error: 'the image is over the 256 KB limit' };
     return { buf: d.buf, animated: d.gif };
   }
   const kinds = e.animated === true ? ['gif'] : e.animated === false ? ['png'] : ['gif', 'png'];
@@ -54,7 +61,7 @@ async function getImage(e) {
     for (const size of [128, 96, 64, 48]) {
       const d = await download(`https://cdn.discordapp.com/emojis/${e.id}.${ext}?size=${size}&quality=lossless`).catch(() => null);
       if (!d || d.error) break; // not this type (eg a static emoji asked for as gif)
-      if (d.buf.length <= MAX_BYTES) return { buf: d.buf, animated: ext === 'gif' };
+      if (!d.tooBig) return { buf: d.buf, animated: ext === 'gif' };
     }
   }
   return { error: "couldn't download it, check the emoji or ID" };
@@ -87,20 +94,22 @@ async function command(interaction) {
   const used = { true: have.filter((e) => e.animated).size, false: have.filter((e) => !e.animated).size };
 
   const lines = [];
+  let added = 0;
   for (const e of list) {
     const img = await getImage(e);
     const name = cleanName(e.name, `emoji_${String(e.id || Date.now()).slice(-6)}`);
-    if (img.error) { lines.push(`❌ \`${name}\`: ${img.error}`); continue; }
-    if (used[img.animated] >= limit) { lines.push(`❌ \`${name}\`: no free ${img.animated ? 'animated' : 'static'} emoji slots (${used[img.animated]}/${limit})`); continue; }
+    if (img.error) { lines.push(`Failed: \`${name}\`: ${img.error}`); continue; }
+    if (used[img.animated] >= limit) { lines.push(`Failed: \`${name}\`: no free ${img.animated ? 'animated' : 'static'} emoji slots (${used[img.animated]}/${limit})`); continue; }
     try {
       const made = await g.emojis.create({ attachment: img.buf, name, reason: `/stealemoji by ${interaction.user.tag}` });
       used[img.animated]++;
-      lines.push(`✅ ${made} \`:${made.name}:\`${img.animated ? ' (animated)' : ''}`);
+      added++;
+      lines.push(`Added ${made} \`:${made.name}:\`${img.animated ? ' (animated)' : ''}`);
     } catch (err) {
-      lines.push(`❌ \`${name}\`: ${why(err)}`);
+      lines.push(`Failed: \`${name}\`: ${why(err)}`);
     }
   }
-  if (lines.some((l) => l.startsWith('✅'))) await require('../capes').sync(interaction.client).catch(() => {});
+  if (added) await require('../capes').sync(interaction.client).catch(() => {});
   const left = `-# Slots left: ${limit - used.false} static, ${limit - used.true} animated`;
   return interaction.editReply(asEdit(new Card().text('### Emojis').text(lines.join('\n')).text(left).payload()));
 }

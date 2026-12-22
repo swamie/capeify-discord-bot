@@ -255,8 +255,9 @@ async function disable(guild, { staffRole, supplierRole } = {}, progress = async
 
   // 4. drop the maintenance channel, push archive to the bottom
   const mch = await fetchCh(guild, S.get('channel'));
-  if (mch) await mch.delete(REASON).catch((e) => failed.push(`maintenance channel: ${e.message}`));
-  S.set('channel', null);
+  // If the delete fails, keep the ID so the bot still knows the channel and the next cycle reuses it.
+  if (!mch) S.set('channel', null);
+  else await mch.delete(REASON).then(() => S.set('channel', null)).catch((e) => failed.push(`maintenance channel: ${e.message}`));
   const catCount = guild.channels.cache.filter((c) => c.type === ChannelType.GuildCategory).size;
   for (const id of S.json('archives', [])) {
     const arc = await fetchCh(guild, id);

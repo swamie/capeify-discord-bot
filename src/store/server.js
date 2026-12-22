@@ -180,7 +180,7 @@ function viewOrder(o) {
   }
   if (o.status === 'delivered') {
     // Codes leave the database decrypted only here, only for the holder of the private link.
-    const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status IN ('sold', 'bad') ORDER BY sold_at, id`).all(o.id);
+    const rows = codes.forOrder(o.id).filter((c) => c.status === 'sold' || c.status === 'bad');
     v.codes = rows.map((c) => (c.status === 'sold' ? { code: codes.reveal(c) } : { replaced: true }));
   }
   return v;
@@ -223,8 +223,7 @@ function createStore(hooks) {
     try {
       const first = await screen(o);
       if (!first.ok) {
-        orders.release(o.id, 'cancelled');
-        orders.update(o.id, { last_status: 'out_of_stock' });
+        if (orders.release(o.id, 'cancelled')) orders.update(o.id, { last_status: 'out_of_stock' });
         refresh();
         return;
       }
@@ -232,12 +231,16 @@ function createStore(hooks) {
       if (fresh.status !== 'pending') return; // cancelled while checking
       const coin = config.coins.find((c) => c.id === o.coin);
       const pay = await provider.create(fresh, coin);
+      if (orders.get(o.id).status !== 'pending') { // cancelled while the payment was being made
+        const qr = provider.qrFile?.(o.id);
+        if (qr) fs.rmSync(qr, { force: true });
+        return;
+      }
       orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, last_status: 'waiting' });
       refresh();
     } catch (e) {
       console.error(`store prepare #${o.id}:`, e.message);
-      orders.release(o.id, 'cancelled');
-      orders.update(o.id, { last_status: 'setup_failed' });
+      if (orders.release(o.id, 'cancelled')) orders.update(o.id, { last_status: 'setup_failed' });
       refresh();
     }
   }
@@ -278,7 +281,7 @@ function createStore(hooks) {
     if (o.priceChanged) return json(res, 409, { error: 'price_changed', totalCents: o.total_cents, catalog: catalog() });
     if (mail) orders.update(o.id, { web_email: mail, web_token_enc: crypt.encrypt(token) });
     refresh();
-    log(`🌐 Website order #${o.id} opened · ${qty}x ${p.name} · $${(o.total_cents / 100).toFixed(2)} · ${coin.label}`);
+    log(`Website order #${o.id} opened, ${qty}x ${p.name}, $${(o.total_cents / 100).toFixed(2)}, ${coin.label}`);
     prepare(o); // runs in the background, the page polls
     return json(res, 201, { token, ref: o.id });
   }
@@ -310,7 +313,7 @@ function createStore(hooks) {
       if (p.startsWith('/fonts/')) {
         const f = path.basename(p);
         if (!/^[\w.-]+\.(woff2|otf|ttf)$/.test(f) || !fs.existsSync(path.join(FONTS, f))) return json(res, 404, { error: 'not_found' });
-        return send(res, 200, fs.readFileSync(path.join(FONTS, f)), f.endsWith('woff2') ? 'font/woff2' : 'font/otf', { 'cache-control': 'public, max-age=86400' });
+        return send(res, 200, fs.readFileSync(path.join(FONTS, f)), `font/${path.extname(f).slice(1)}`, { 'cache-control': 'public, max-age=86400' });
       }
       if (p === '/api/catalog') {
         return json(res, 200, {
@@ -342,7 +345,7 @@ function createStore(hooks) {
         if (o.status !== 'pending' || o.pay_seen_at) return json(res, 409, { error: 'cannot_cancel' });
         if (!orders.release(o.id, 'cancelled', { unpaid: true })) return json(res, 409, { error: 'cannot_cancel' });
         refresh();
-        log(`🌐 Website order #${o.id} was cancelled by the buyer. Its codes are back on sale.`);
+        log(`Website order #${o.id} was cancelled by the buyer. Its codes are back on sale.`);
         return json(res, 200, { ok: true });
       }
       return json(res, 404, { error: 'not_found' });

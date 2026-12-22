@@ -261,8 +261,8 @@ async function run(interaction) {
       if (row.status === 'reserved') return interaction.reply(note(`\`${masked}\` is in open order #${row.order_id}. Close or expire that order first.`));
       codes.forget(row.id);
       require('./features/shop').refreshShop(interaction.client);
-      await guild.log(interaction.client, new Card().text(`🗑️ <@${interaction.user.id}> cleared code #${row.id} (\`${masked}\`, ${p?.label}, ${row.status}, from ${who}). It can be listed again.`).payload());
-      return interaction.reply(note(`🗑️ Cleared \`${masked}\` (was ${row.status}, ${p?.label}). It can be listed again.`));
+      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cleared code #${row.id} (\`${masked}\`, ${p?.label}, ${row.status}, from ${who}). It can be listed again.`).payload());
+      return interaction.reply(note(`Cleared \`${masked}\` (was ${row.status}, ${p?.label}). It can be listed again.`));
     }
     const lines = [
       `**Code:** \`${masked}\` (#${row.id})`,
@@ -306,8 +306,8 @@ async function run(interaction) {
         const u = await interaction.client.users.fetch(r.supplier_id).catch(() => null);
         if (u) await u.send(asEdit(note(t('supply.cape_removed_dm', { count: r.n, product: p.name })))).catch(() => {});
       }
-      await guild.log(interaction.client, new Card().text(`🗑️ <@${interaction.user.id}> removed **${p.label}** from the shop. ${total} unsold code(s) went back to their suppliers.`).payload());
-      return interaction.reply(note(`🗑️ Removed **${p.label}** from the shop. ${total ? `${total} unsold code(s) went back to their suppliers (they can list them again if you bring the cape back with \`/product add\`).` : 'It had no unsold codes.'}`));
+      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> removed **${p.label}** from the shop. ${total} unsold code(s) went back to their suppliers.`).payload());
+      return interaction.reply(note(`Removed **${p.label}** from the shop. ${total ? `${total} unsold code(s) went back to their suppliers (they can list them again if you bring the cape back with \`/product add\`).` : 'It had no unsold codes.'}`));
     }
     if (sub === 'hide') {
       products.setActive(Number(interaction.options.getString('cape')), false);
@@ -353,15 +353,15 @@ async function run(interaction) {
         const msg = await ch.messages.fetch(o.message_id).catch(() => null);
         if (msg) await msg.edit({ ...asEdit(shop.orderCard(orders.get(o.id), 'order.status_cancelled').payload()), attachments: [] }).catch(() => {});
       }
-      await guild.log(interaction.client, new Card().text(`🚫 <@${interaction.user.id}> cancelled order #${o.id} for <@${o.user_id}>. Its codes are back on sale.`).payload(), 'orders');
-      return interaction.reply(note(`🚫 Cancelled order #${o.id}. Its codes are back on sale and <@${o.user_id}> can open a new one.${o.pay_seen_at ? ' A payment was already seen on it, so refund that by hand.' : ''}`));
+      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cancelled order #${o.id} for <@${o.user_id}>. Its codes are back on sale.`).payload(), 'orders');
+      return interaction.reply(note(`Cancelled order #${o.id}. Its codes are back on sale and <@${o.user_id}> can open a new one.${o.pay_seen_at ? ' A payment was already seen on it, so refund that by hand.' : ''}`));
     }
     if (sub === 'info') {
       const cs = codes.forOrder(id);
       return interaction.reply(note([
         `### Order #${o.id}`,
-        `Buyer: <@${o.user_id}> · Status: **${o.status}**`,
-        `${o.quantity}x ${products.get(o.product_id)?.name} · ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
+        `Buyer: <@${o.user_id}>, status: **${o.status}**`,
+        `${o.quantity}x ${products.get(o.product_id)?.name}, ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
         `Payment: ${o.provider || '-'} ${o.payment_id || ''}`,
         o.channel_id ? `Ticket: <#${o.channel_id}>` : '',
         cs.map((c, i) => `${i + 1}. ${c.status} · ${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
@@ -377,16 +377,16 @@ async function run(interaction) {
       if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order at the price they paid.'));
       await interaction.reply(note('Delivering.'));
       const r = await shop.deliver(interaction.client, id, { force: interaction.options.getBoolean('force') ?? false });
-      if (r === 'delivered') return interaction.editReply(asEdit(note(`✅ Delivered order #${id}.`)));
+      if (r === 'delivered') return interaction.editReply(asEdit(note(`Delivered order #${id}.`)));
       if (r === 'short') return interaction.editReply(asEdit(note(t('order.force_short', { id }))));
-      if (r === 'held') return interaction.editReply(asEdit(note(`⏸️ Order #${id} is on hold: a code failed the check. Run \`/order deliver id:${id} force:true\` to send it anyway once you've checked the code.`)));
+      if (r === 'held') return interaction.editReply(asEdit(note(`Order #${id} is on hold: a code failed the check. Run \`/order deliver id:${id} force:true\` to send it anyway once you've checked the code.`)));
       return interaction.editReply(asEdit(note(`Order #${id} was already delivered or changed while this ran. Check \`/order info id:${id}\`.`)));
     }
     if (sub === 'replace') {
       const r = shop.replaceCode(id, interaction.options.getInteger('code'));
       if (r.error) return interaction.reply(note(`${r.error}${r.clawed ? ' Supplier share was clawed back.' : ''}`));
       // The new code goes to the buyer only (DM + Reveal button). Staff never see it.
-      await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: interaction.options.getInteger('code'), code: r.code })] });
+      await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
       shop.refreshShop(interaction.client);
       return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}`));
     }

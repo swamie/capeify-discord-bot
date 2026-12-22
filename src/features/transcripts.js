@@ -52,9 +52,9 @@ async function build(channel, { ownerId, ownerName, closedBy }) {
     files: [...m.attachments.values()].map((a) => ({ name: a.name, url: a.url })),
   }));
   const header = [
-    `Capeify ticket transcript · #${channel.name}`,
+    `Capeify ticket transcript: #${channel.name}`,
     `Opened by: ${ownerName} (${ownerId})`,
-    `Closed by: ${closedBy} · ${stamp(new Date())}`,
+    `Closed by: ${closedBy}, ${stamp(new Date())}`,
     `Messages: ${entries.length}`,
   ];
   const txt = `${header.join('\n')}\n${'─'.repeat(60)}\n\n${entries.map((e) =>
@@ -68,7 +68,7 @@ async function build(channel, { ownerId, ownerName, closedBy }) {
     .replace(/&lt;t:(\d+)(?::\w)?&gt;/g, (_, t) => stamp(new Date(Number(t) * 1000)))
     .replace(/\n/g, '<br>');
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${h(channel.name)} · Capeify transcript</title><style>
+<title>${h(channel.name)} - Capeify transcript</title><style>
 :root{color-scheme:dark}body{margin:0;background:#0a0e17;color:#dbe2ea;font:15px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
 .wrap{max-width:860px;margin:0 auto;padding:28px 16px}header{background:#111827;border:1px solid #1f2937;border-left:4px solid #33BFFF;border-radius:10px;padding:16px 18px;margin-bottom:22px}
 header h1{margin:0 0 6px;font-size:18px;color:#fff}header div{color:#94a3b8;font-size:13px}
@@ -77,16 +77,16 @@ header h1{margin:0 0 6px;font-size:18px;color:#fff}header div{color:#94a3b8;font
 .t{color:#64748b;font-size:12px;margin-left:8px}.b{margin-top:2px;overflow-wrap:anywhere}code{background:#1f2937;border-radius:4px;padding:1px 4px}
 pre{background:#1f2937;border-radius:6px;padding:8px;white-space:pre-wrap}small{color:#94a3b8}q{display:block;border-left:3px solid #334155;padding-left:8px;color:#cbd5e1}q:before,q:after{content:none}
 .sp{background:#334155;color:#334155;border-radius:3px}.sp:hover{color:#dbe2ea}a{color:#33BFFF}footer{color:#475569;font-size:12px;text-align:center;margin-top:26px}
-</style></head><body><div class="wrap"><header><h1>🎫 ${h(channel.name)}</h1>${header.slice(1).map((l) => `<div>${h(l)}</div>`).join('')}</header>
-${entries.map((e) => `<div class="m"><img src="${h(e.avatar)}" alt=""><div><span class="n">${h(e.author)}</span>${e.bot ? '<span class="bot">BOT</span>' : ''}<span class="t">${h(stamp(e.at))}</span><div class="b">${e.text ? md(e.text) : '<small>(no text)</small>'}${e.files.map((f) => `<div>📎 <a href="${h(f.url)}">${h(f.name)}</a></div>`).join('')}</div></div></div>`).join('\n')}
-<footer>Capeify · transcript saved ${h(stamp(new Date()))}</footer></div></body></html>`;
+</style></head><body><div class="wrap"><header><h1>${h(channel.name)}</h1>${header.slice(1).map((l) => `<div>${h(l)}</div>`).join('')}</header>
+${entries.map((e) => `<div class="m"><img src="${h(e.avatar)}" alt=""><div><span class="n">${h(e.author)}</span>${e.bot ? '<span class="bot">BOT</span>' : ''}<span class="t">${h(stamp(e.at))}</span><div class="b">${e.text ? md(e.text) : '<small>(no text)</small>'}${e.files.map((f) => `<div><a href="${h(f.url)}">${h(f.name)}</a></div>`).join('')}</div></div></div>`).join('\n')}
+<footer>Transcript saved ${h(stamp(new Date()))}</footer></div></body></html>`;
   return { txt, html, count: entries.length };
 }
 
 function card({ channelName, ownerId, closedBy, count, files }) {
   const text = (s) => new TextDisplayBuilder().setContent(s);
   const c = new ContainerBuilder().setAccentColor(MUTED)
-    .addTextDisplayComponents(text(`### 🔒 ${channelName} closed`))
+    .addTextDisplayComponents(text(`### ${channelName} closed`))
     .addTextDisplayComponents(text(`**Opened by** <@${ownerId}>\n**Closed by** <@${closedBy}>\n**Messages** ${count}\n-# Closed <t:${Math.floor(Date.now() / 1000)}:f>`))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   for (const f of files) c.addFileComponents(new FileBuilder().setURL(`attachment://${f}`));
@@ -103,7 +103,7 @@ async function closeTicket(interaction, ownerId, delayMs = 10000) {
   try {
     const owner = await interaction.client.users.fetch(ownerId).catch(() => null);
     const tr = await build(channel, { ownerId, ownerName: owner?.username || ownerId, closedBy: interaction.user.username });
-    const base = `${channel.name}-${new Date().toISOString().slice(0, 10)}`;
+    const base = `${channel.name}-${new Date().toISOString().slice(0, 10)}-${String(channel.id).slice(-6)}`;
     const files = [`${base}.html`, `${base}.txt`];
     try {
       fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
@@ -127,7 +127,7 @@ async function closeTicket(interaction, ownerId, delayMs = 10000) {
     console.error('transcript build', e.message);
   }
   if (!saved) {
-    await channel.send({ content: "⚠️ Couldn't save a transcript, so this ticket was **not** deleted. Check the bot can read message history here and post in the transcripts channel." }).catch(() => {});
+    await channel.send({ content: "Couldn't save a transcript, so this ticket was **not** deleted. Check the bot can read message history here and post in the transcripts channel." }).catch(() => {});
     return false;
   }
   setTimeout(() => channel?.delete().catch(() => {}), delayMs);
