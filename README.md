@@ -115,7 +115,7 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 | `/reload` | Staff | Reload `content.md` |
 | `/product add`, `/product remove`, `/product hide`, `/product stock` | Staff | Add a cape (or bring a removed one back), remove one (unsold codes go back to suppliers, refused while in an open order), hide, see stock |
 | `/order info`, `/order deliver`, `/order replace`, `/order cancel` | Staff | Order tools. `deliver` on an order with no confirmed payment is only for the person in `MARK_PAID` (src/guild.js). `cancel` takes an order number or a buyer and puts the codes back on sale |
-| `/giveaway start` | Staff | Giveaway with an Enter button. `tag_only:True` = only members wearing the server tag can enter; the tag is checked on entry, every 5 minutes and again at the draw |
+| `/giveaway start` | Staff | Giveaway with an Enter button. Pings the Giveaway Pings role from `roles.buttons` in content.md. `tag_only:True` = only members wearing the server tag can enter; the tag is checked on entry, every 5 minutes and again at the draw |
 | `/funds hold/release` | Staff | Freeze one order's supplier money (deal gone wrong). It won't release after its hold until staff release it |
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |
 | `/funds pause/resume`, `/funds status` | Staff | Pause every payout, see what's held or frozen |
@@ -128,6 +128,7 @@ Look at it locally with fake stock: `npm run store:preview`, then open http://12
 | `/tokens learn code: cape:` | Admin | Teach the checker which cape a code's product id is |
 | `/supply panel/add/list/balance/price/remove/payout` | Suppliers | Supplier desk, listings and cash out (minimum `minPayoutUsd`, default $10) |
 | `/maintenance on/off/status` | Admin | Hide the server behind one maintenance channel, then bring the channels back. See below |
+| `/setup verify` | Admin | `role:@Member` hides the server from anyone without that role, except #verify and #rules. Pressing **Verify** gives the role. `off:True` puts the channels back |
 | `/layout sync` | Admin | Tidy the live server to match `layout.json`: moves channels into their categories, fixes bot/@everyone/staff permissions, creates missing ones, posts missing panels. Deletes and renames nothing |
 
 ## Maintenance mode

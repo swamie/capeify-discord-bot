@@ -35,7 +35,7 @@ function world() {
   w.start = async (tagOnly, winners = 1) => {
     await panels.startGiveaway({
       member: { permissions: { has: () => true } }, user: { id: 'host' }, reply: async () => {},
-      channel: { id: 'gw', send: async (p) => { w.card = text(p); return { id: 'm1' }; } },
+      channel: { id: 'gw', send: async (p) => { w.card = text(p); w.mentions = p.allowedMentions; return { id: 'm1' }; } },
       options: { getString: (k) => ({ prize: 'Cape', duration: '1h' }[k]), getInteger: () => winners, getBoolean: (k) => (k === 'tag_only' ? tagOnly : null) },
     });
     return db.prepare('SELECT max(id) id FROM giveaways').get().id;
@@ -143,4 +143,11 @@ test('a tag-only giveaway whose channel was deleted ends quietly instead of wait
   await panels.endGiveaways(w.client);
   assert.equal(giveaways.get(g).ended, 1);
   assert.deepEqual(w.sent, []);
+});
+
+test('a new giveaway pings the giveaway role and nothing else', async () => {
+  const w = world();
+  await w.start(true);
+  assert.match(w.card, /<@&1477732025833226320>/);
+  assert.deepEqual(w.mentions, { roles: ['1477732025833226320'] });
 });

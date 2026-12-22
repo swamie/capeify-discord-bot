@@ -3,8 +3,7 @@ const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle,
 const config = require('../../config.json');
 const capes = require('../capes');
 const { Card, button, note, usd, usdExact, ButtonStyle, coinById, t, V2, asEdit } = require('../ui');
-const { withFee, buyerFee, feePercent, tagFeeDiscount } = require('../fees');
-const tag = require('./tag');
+const { withFee, buyerFee, feePercent } = require('../fees');
 const { products, orders, codes, customers, vouches, setting, db, tx, trust, sales } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
@@ -61,30 +60,27 @@ function noStockText(pid, userId) {
 const whereIs = (o) => (o.channel_id ? ` <#${o.channel_id}>` : o.source === 'web' ? ' (website order)' : ' (no ticket)');
 
 // ---------- choose coin + quantity (ephemeral) ----------
-// CAPE tag wearers pay less service fee. The tag is read when the picker draws and again when the order opens.
-const discOf = (interaction) => (tag.wearsUser(interaction.user, interaction.guildId) ? tagFeeDiscount() : 0);
 const maxCustom = () => Math.max(SHOP.maxCustomQuantity || 25, SHOP.maxQuantity);
 
-function chooser(userId, pid, disc = 0) {
+function chooser(userId, pid) {
   const p = products.get(pid);
   const st = picks.get(userId) || {};
   const avail = products.cheapest(pid, maxCustom(), userId);
   if (!p || !avail.length) return note(noStockText(pid, userId));
   if (st.qty > avail.length) st.qty = undefined; // stock dropped below the custom amount
   const feemin = usdExact(Math.round(SHOP.buyerFeeMinUsd * 100));
-  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usdExact(withFee(avail[0].price_cents, disc)), fee: feePercent(), feemin }));
-  if (tagFeeDiscount()) card.text(t(disc ? 'shop.tag_discount_on' : 'shop.tag_discount_off', { pct: tagFeeDiscount() }));
+  const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usdExact(withFee(avail[0].price_cents)), fee: feePercent(), feemin }));
   const coinMenu = new StringSelectMenuBuilder().setCustomId(`shop:coin:${pid}`).setPlaceholder(t('shop.coin_placeholder'))
     .addOptions(config.coins.map((c) => ({ label: `${c.label} (${c.name})`, value: c.id, default: st.coin === c.id })));
   const subFor = (n) => avail.slice(0, n).reduce((sum, c) => sum + c.price_cents, 0);
   const preset = Math.min(SHOP.maxQuantity, avail.length);
   const qtyOpts = [];
   for (let i = 1; i <= preset; i++) {
-    qtyOpts.push({ label: t('shop.qty_option', { qty: i, total: usdExact(withFee(subFor(i), disc)) }).slice(0, 100), value: String(i), default: st.qty === i && !st.custom });
+    qtyOpts.push({ label: t('shop.qty_option', { qty: i, total: usdExact(withFee(subFor(i))) }).slice(0, 100), value: String(i), default: st.qty === i && !st.custom });
   }
   // A typed amount above the presets shows as its own picked option, so "Custom amount" can be picked again to change it.
   if (st.custom && st.qty > preset) {
-    qtyOpts.push({ label: t('shop.qty_custom_chosen', { qty: st.qty, total: usdExact(withFee(subFor(st.qty), disc)) }).slice(0, 100), value: String(st.qty), default: true });
+    qtyOpts.push({ label: t('shop.qty_custom_chosen', { qty: st.qty, total: usdExact(withFee(subFor(st.qty))) }).slice(0, 100), value: String(st.qty), default: true });
   }
   if (avail.length > preset) {
     qtyOpts.push({ label: t('shop.qty_custom').slice(0, 100), description: t('shop.qty_custom_desc', { max: avail.length }).slice(0, 100), value: 'custom' });
@@ -94,7 +90,7 @@ function chooser(userId, pid, disc = 0) {
   card.row(coinMenu).row(qtyMenu);
   if (st.coin && st.qty) {
     const sub = subFor(st.qty);
-    card.text(t('shop.summary', { qty: st.qty, name: p.label, sub: usdExact(sub), fee: usdExact(buyerFee(sub, disc)), pct: +(feePercent() * (100 - disc) / 100).toFixed(2), feemin, total: usdExact(withFee(sub, disc)), coin: coinById(st.coin)?.label || st.coin }));
+    card.text(t('shop.summary', { qty: st.qty, name: p.label, sub: usdExact(sub), fee: usdExact(buyerFee(sub)), pct: feePercent(), feemin, total: usdExact(withFee(sub)), coin: coinById(st.coin)?.label || st.coin }));
   }
   card.row(go);
   return card.payload({ ephemeral: true });
@@ -211,7 +207,7 @@ async function openOrderNow(interaction, pid) {
   const st = picks.get(interaction.user.id);
   if (st && st.pid !== pid) {
     picks.set(interaction.user.id, { pid });
-    return interaction.update(asEdit(chooser(interaction.user.id, pid, discOf(interaction))));
+    return interaction.update(asEdit(chooser(interaction.user.id, pid)));
   }
   if (!st?.coin || !st?.qty || st.qty > maxCustom()) return interaction.reply(note(t('common.error')));
   if (!guild.ready()) return interaction.reply(note(t('common.not_setup')));
@@ -229,7 +225,7 @@ async function openOrderNow(interaction, pid) {
   await interaction.update(asEdit(note(t('shop.generating'))));
   const coin = coinById(st.coin);
   const provider = payments.active();
-  let o = orders.reserve(interaction.user.id, pid, st.qty, coin.id, SHOP.reserveMinutes, { feeDiscount: discOf(interaction) });
+  let o = orders.reserve(interaction.user.id, pid, st.qty, coin.id, SHOP.reserveMinutes);
   if (!o && orders.openFor(interaction.user.id)) return interaction.editReply(asEdit(note(t('shop.order_setting_up'))));
   if (!o) return interaction.editReply(asEdit(note(noStockText(pid, interaction.user.id))));
 
@@ -774,7 +770,7 @@ async function handle(interaction) {
   if (id === 'shop:pick') {
     const pid = Number(interaction.values[0]);
     picks.set(uid, { pid });
-    return interaction.reply(chooser(uid, pid, discOf(interaction)));
+    return interaction.reply(chooser(uid, pid));
   }
   if (id.startsWith('shop:coin:') || id.startsWith('shop:qty:')) {
     const pid = Number(id.split(':')[2]);
@@ -789,7 +785,7 @@ async function handle(interaction) {
       st.qty = Number(interaction.values[0]);
       st.custom = st.qty > SHOP.maxQuantity;
     }
-    return interaction.update(asEdit(chooser(uid, pid, discOf(interaction))));
+    return interaction.update(asEdit(chooser(uid, pid)));
   }
   if (id.startsWith('shop:qtymodal:')) {
     const pid = Number(id.split(':')[2]);
@@ -802,8 +798,8 @@ async function handle(interaction) {
     st.qty = n;
     st.custom = n > SHOP.maxQuantity;
     picks.set(uid, st);
-    if (interaction.isFromMessage?.()) return interaction.update(asEdit(chooser(uid, pid, discOf(interaction))));
-    return interaction.reply(chooser(uid, pid, discOf(interaction)));
+    if (interaction.isFromMessage?.()) return interaction.update(asEdit(chooser(uid, pid)));
+    return interaction.reply(chooser(uid, pid));
   }
   if (id.startsWith('shop:go:')) return openOrder(interaction, Number(id.split(':')[2]));
 

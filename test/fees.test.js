@@ -63,7 +63,7 @@ test('shop panel and picker show the price buyers pay, fee included', () => {
   assert.match(pick, /1 for \$0\.70/);
 });
 
-test('CAPE tag wearers pay half the service fee, and keep it if a bad code is swapped', () => {
+test('an older order with a service fee discount keeps it if a bad code is swapped', () => {
   assert.equal(buyerFee(1000, 50), 38);
   assert.equal(buyerFee(20, 50), 25, 'half the minimum too');
   clearShelf();
@@ -79,12 +79,20 @@ test('CAPE tag wearers pay half the service fee, and keep it if a bad code is sw
   orders.release(o.id, 'cancelled');
   clearShelf();
   list('sA', 1000);
-  const tagged = JSON.stringify(shop.chooser('buyer-tag2', pid, 50).components.map((c) => (c.toJSON ? c.toJSON() : c)));
-  assert.match(tagged, /1 for \$10\.38/);
-  assert.match(tagged, /you get 50% off the service fee/);
-  const plain = JSON.stringify(shop.chooser('buyer-tag3', pid).components.map((c) => (c.toJSON ? c.toJSON() : c)));
-  assert.match(plain, /1 for \$10\.75/);
-  assert.match(plain, /Wear the CAPE server tag/);
+  const pick = JSON.stringify(shop.chooser('buyer-tag2', pid).components.map((c) => (c.toJSON ? c.toJSON() : c)));
+  assert.match(pick, /1 for \$10\.75/);
+});
+
+test('wearing the server tag gives no fee discount, on screen or on the order', async () => {
+  clearShelf();
+  list('sA', 1000);
+  const user = { id: 'tagged', username: 'tagged', primaryGuild: { identityGuildId: 'g1', identityEnabled: true } };
+  let shown;
+  await shop.handle({ customId: 'shop:pick', values: [String(pid)], user, guildId: 'g1', member: {}, isFromMessage: () => false, reply: async (p) => { shown = p; }, update: async (p) => { shown = p; }, message: { edit: async () => {} } });
+  const txt = JSON.stringify(shown.components.map((c) => (c.toJSON ? c.toJSON() : c)));
+  assert.match(txt, /1 for \$10\.75/);
+  assert.doesNotMatch(txt, /% off|server tag/);
+  assert.doesNotMatch(JSON.stringify(require('../src/features/panels').tagperksPanel().payload().components.map((c) => c.toJSON())), /service fee|% off/);
 });
 
 test('a supplier buying never gets their own codes', () => {

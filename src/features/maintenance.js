@@ -145,6 +145,8 @@ async function enable(guild, progress = async () => {}) {
   }
   // empty old categories stay, just hidden
   for (const cat of cats) {
+    const v = cat.permissionOverwrites.cache.get(gateRole());
+    if (v?.allow.has(P.ViewChannel)) await v.edit({ ViewChannel: null }, REASON).catch((e) => failed.push(`category ${cat.name}: ${e.message}`));
     await cat.permissionOverwrites.edit(guild.roles.everyone.id, { ViewChannel: false }, { reason: REASON })
       .catch((e) => failed.push(`category ${cat.name}: ${e.message}`));
   }
@@ -153,20 +155,41 @@ async function enable(guild, progress = async () => {}) {
 }
 
 // ---------- off ----------
+// Verification (/setup verify): public channels are for the verified role only. In layout.json gate: true is the verify
+// channel itself (verified members don't see it) and open: true stays visible to everyone.
+const gateRole = () => guildCfg.get('verifiedRole');
+/** A role is kept out of this channel. Discord lets a role's allow beat another role's deny, so letting the verified role in would undo that. */
+const blocksRole = (ch) => ch.permissionOverwrites.cache.some((o) => o.type === 0 && o.id !== ch.guild.roles.everyone.id && o.deny.has(P.ViewChannel));
+/** What verification has to put back on this channel when it's turned off. */
+function rememberOpen(id, all) {
+  const saved = JSON.parse(setting.get('verify.saved') || '{}');
+  if (saved[id]) return;
+  saved[id] = { all, role: null };
+  setting.set('verify.saved', JSON.stringify(saved));
+}
+
 function categoryOverwrites(guild, cat, staffRole) {
   const list = [{ id: guild.client.user.id, allow: botAllow }];
   if (cat.private) {
     list.push({ id: guild.roles.everyone.id, deny: [P.ViewChannel] });
     if (staffRole) list.push({ id: staffRole, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks] });
+  } else if (gateRole()) {
+    list.push({ id: guild.roles.everyone.id, deny: [P.ViewChannel] }, { id: gateRole(), allow: [P.ViewChannel] });
   }
   return list;
 }
 function channelOverwrites(guild, cat, ch, staffRole) {
-  const list = categoryOverwrites(guild, cat, staffRole);
-  if (!cat.private && !ch.chat) {
-    list.push({ id: guild.roles.everyone.id, allow: [P.ViewChannel, P.ReadMessageHistory], deny: noTalk });
+  if (cat.private) return categoryOverwrites(guild, cat, staffRole);
+  const role = gateRole();
+  const locked = role && !ch.open && !ch.gate;
+  if (locked && ch.chat) return categoryOverwrites(guild, cat, staffRole);
+  const list = [{ id: guild.client.user.id, allow: botAllow }];
+  if (!ch.chat) {
+    list.push({ id: guild.roles.everyone.id, allow: locked ? [P.ReadMessageHistory] : [P.ViewChannel, P.ReadMessageHistory], deny: locked ? [P.ViewChannel, ...noTalk] : noTalk });
     if (staffRole) list.push({ id: staffRole, allow: [P.SendMessages] });
   }
+  if (locked) list.push({ id: role, allow: [P.ViewChannel] });
+  if (role && ch.gate) list.push({ id: role, deny: [P.ViewChannel] });
   return list;
 }
 
@@ -260,8 +283,9 @@ const nulls = (list) => Object.fromEntries(list.map((f) => [Object.keys(P).find(
 function wasPrivate(guild, ch) {
   const snap = (isArchive(ch.parentId) || waiting().has(ch.id)) && S.json('snapshot', {})[ch.id]?.overwrites;
   const all = guild.roles.everyone.id;
-  const deny = snap ? snap.find((o) => o.id === all)?.deny : ch.permissionOverwrites.cache.get(all)?.deny.bitfield;
-  return Boolean(BigInt(deny || 0) & P.ViewChannel);
+  const has = (id, k) => Boolean(BigInt((snap ? snap.find((o) => o.id === id)?.[k] : ch.permissionOverwrites.cache.get(id)?.[k].bitfield) || 0) & P.ViewChannel);
+  if (gateRole() && has(gateRole(), 'allow')) return false; // only hidden from people who haven't verified
+  return has(all, 'deny');
 }
 
 /** Which existing channel each layout entry gets. Pure, changes nothing. */
@@ -271,19 +295,20 @@ function plan(guild) {
   const entries = [];
   for (const cat of LAYOUT.categories) {
     entries.push({ kind: 'cat', cat, def: cat });
-    for (const c of cat.channels) entries.push({ kind: 'ch', cat, def: c });
+    for (const c of cat.channels) if (!c.gate || gateRole()) entries.push({ kind: 'ch', cat, def: c });
   }
   const fits = (e, c) => (e.kind === 'cat' ? c.type === ChannelType.GuildCategory
     : c.type !== ChannelType.GuildCategory && (e.def.voice ? isVoice(c) : !isVoice(c)));
   const used = new Set();
-  const savedId = ({ def }) => (def.setup && guildCfg.get(def.setup)) || ((def.panel || def.link) && setting.get(`panelch.${def.panel || def.link}`));
+  const savedId = ({ def }) => (def.gate ? setting.get('verify.channel')
+    : (def.setup && guildCfg.get(def.setup)) || ((def.panel || def.link) && setting.get(`panelch.${def.panel || def.link}`)));
   for (const e of entries) {
     const id = savedId(e);
     const hit = id && pool.find((c) => c.id === id && !used.has(c.id) && fits(e, c));
     if (!hit) continue;
     // A panel can have been posted anywhere. Never let that open a private channel, or take one that is plainly another entry's.
-    if (!e.cat.private && wasPrivate(guild, hit)) continue;
-    if (!score(hit.name, e.def) && entries.some((x) => x !== e && fits(x, hit) && score(hit.name, x.def) >= 2)) continue;
+    if (!e.cat.private && !e.def.gate && wasPrivate(guild, hit)) continue;
+    if (!e.def.gate && !score(hit.name, e.def) && entries.some((x) => x !== e && fits(x, hit) && score(hit.name, x.def) >= 2)) continue;
     used.add(hit.id);
     e.match = hit;
     e.how = score(hit.name, e.def) === 3 ? 'exact' : 'saved';
@@ -291,7 +316,7 @@ function plan(guild) {
   }
   for (const level of [3, 2, 1]) {
     for (const e of entries) {
-      if (e.match) continue;
+      if (e.match || e.def.gate) continue; // the verify channel is only ever the bot's own
       const hit = pool.filter((c) => !used.has(c.id) && fits(e, c) && score(c.name, e.def) === level)
         .sort((a, b) => archives.has(a.parentId) - archives.has(b.parentId) || (a.rawPosition ?? 0) - (b.rawPosition ?? 0))[0];
       if (hit) {
@@ -316,18 +341,28 @@ async function applyManaged(guild, target, cat, ch, staff) {
     if (staff) await target.permissionOverwrites.edit(staff, bits([P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks]), { reason: REASON });
     return;
   }
+  const role = gateRole();
+  const locked = role && !ch?.open && !ch?.gate && !blocksRole(target);
+  if (locked) rememberOpen(target.id, ch && !ch.chat ? true : null);
   if (!ch) {
     // public category: clear anything that hides it from members
-    await target.permissionOverwrites.edit(everyone, { ViewChannel: null }, { reason: REASON });
+    if (locked) await target.permissionOverwrites.edit(role, { ViewChannel: true }, { reason: REASON });
+    await target.permissionOverwrites.edit(everyone, { ViewChannel: locked ? false : null }, { reason: REASON });
     return;
   }
   if (ch.chat) {
     // members can talk here: undo any read-only deny the bot set before
-    await target.permissionOverwrites.edit(everyone, { ViewChannel: null, ...nulls(noTalk) }, { reason: REASON });
+    await target.permissionOverwrites.edit(everyone, { ...(locked ? {} : { ViewChannel: null }), ...nulls(noTalk) }, { reason: REASON });
   } else {
-    await target.permissionOverwrites.edit(everyone, { ViewChannel: true, ReadMessageHistory: true, ...Object.fromEntries(Object.keys(bits(noTalk)).map((k) => [k, false])) }, { reason: REASON });
+    await target.permissionOverwrites.edit(everyone, { ...(locked ? {} : { ViewChannel: true }), ReadMessageHistory: true, ...Object.fromEntries(Object.keys(bits(noTalk)).map((k) => [k, false])) }, { reason: REASON });
     if (staff) await target.permissionOverwrites.edit(staff, { SendMessages: true }, { reason: REASON });
   }
+  // After the typing rules, so members never see a read-only channel they can type in. The role comes before the hiding,
+  // so a failure in between never leaves verified members without the channel.
+  if (locked) {
+    await target.permissionOverwrites.edit(role, { ViewChannel: true }, { reason: REASON });
+    await target.permissionOverwrites.edit(everyone, { ViewChannel: false }, { reason: REASON });
+  } else if (role && ch.gate) await target.permissionOverwrites.edit(role, { ViewChannel: false }, { reason: REASON });
 }
 
 /** Puts back the permissions an archived channel had before /maintenance on. hidden: keep members out whatever they were. */
@@ -341,6 +376,8 @@ async function restoreSnapshot(ch, hidden = false) {
     const e = list.find((o) => o.id === all) || list[list.push({ id: all, type: 0, allow: 0n, deny: 0n }) - 1];
     e.allow &= ~P.ViewChannel;
     e.deny |= P.ViewChannel;
+    const v = list.find((o) => o.id === gateRole());
+    if (v) v.allow &= ~P.ViewChannel;
   }
   await ch.permissionOverwrites.set(list, REASON);
 }
@@ -389,6 +426,7 @@ async function sync(guild, { postPanels = true, preview = false, hide = false } 
         if (!parent) {
           parent = await guild.channels.create({ name: e.def.name, type: ChannelType.GuildCategory, permissionOverwrites: categoryOverwrites(guild, e.cat, staff), reason: REASON });
           r.created++;
+          if (gateRole() && !e.cat.private) rememberOpen(parent.id, null);
         } else {
           const cat = parent;
           await open(`category ${e.def.name}`, () => applyManaged(guild, cat, e.cat, null, staff), catOpens);
@@ -403,6 +441,8 @@ async function sync(guild, { postPanels = true, preview = false, hide = false } 
       if (!ch) {
         ch = await guild.channels.create({ name: c.name, type: c.voice ? ChannelType.GuildVoice : ChannelType.GuildText, parent: parent.id, permissionOverwrites: hide ? categoryOverwrites(guild, { private: true }, staff) : channelOverwrites(guild, e.cat, c, staff), reason: REASON });
         r.created++;
+        if (c.gate) setting.set('verify.channel', ch.id);
+        if (gateRole() && !e.cat.private && !c.open && !c.gate) rememberOpen(ch.id, c.chat ? null : true);
         if (hide) opens.push([`#${c.name}`, () => ch.permissionOverwrites.set(channelOverwrites(guild, e.cat, c, staff), REASON)]);
       } else {
         const back = e.archived || waiting().has(ch.id);
@@ -584,4 +624,4 @@ async function command(interaction) {
   }
 }
 
-module.exports = { forgetMember, def, command, enable, disable, sync, layoutDef, layoutCommand, _matches: matches, _plan: plan, _score: score };
+module.exports = { forgetMember, def, command, enable, disable, sync, layoutDef, layoutCommand, _matches: matches, _plan: plan, _score: score, _applyManaged: applyManaged, _blocksRole: blocksRole, _channelOverwrites: channelOverwrites };

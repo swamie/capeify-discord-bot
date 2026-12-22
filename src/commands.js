@@ -15,6 +15,7 @@ const funds = require('./features/funds');
 const vet = require('./features/trust');
 const tokens = require('./features/tokens');
 const maintenance = require('./features/maintenance');
+const verify = require('./features/verify');
 
 const PANELS = {
   welcome: panels.welcomePanel,
@@ -33,6 +34,7 @@ const PANELS = {
   news: panels.newsPanel,
   tagperks: panels.tagperksPanel,
   giveaways: panels.giveawaysPanel,
+  verify: verify.panel,
   prices: require('./features/prices').pricesPanel,
 };
 
@@ -58,6 +60,9 @@ const defs = [
     .addSubcommand((s) => s.setName('show').setDescription('Show current setup'))
     .addSubcommand((s) => s.setName('tagrole').setDescription('Role the bot gives to members wearing the server tag')
       .addRoleOption((o) => o.setName('role').setDescription('Leave empty to turn the tag role off')))
+    .addSubcommand((s) => s.setName('verify').setDescription('Hide the server from new members until they press Verify')
+      .addRoleOption((o) => o.setName('role').setDescription('Turn it on: the role members get for verifying'))
+      .addBooleanOption((o) => o.setName('off').setDescription('Turn it off and put the channels back')))
     .addSubcommand((s) => s.setName('delivery').setDescription('Choose how buyers get their codes')
       .addStringOption((o) => o.setName('mode').setDescription('Where the codes go').setRequired(true).addChoices(
         { name: 'Both: DM + Reveal button in the ticket', value: 'both' },
@@ -234,6 +239,7 @@ async function run(interaction) {
       lines.push(`**delivery**: ${shop.deliveryMode()} (${DELIVERY[shop.deliveryMode()]})`);
       return interaction.reply(note(lines.join('\n')));
     }
+    if (interaction.options.getSubcommand() === 'verify') return verify.command(interaction);
     if (interaction.options.getSubcommand() === 'tagrole') {
       const role = interaction.options.getRole('role');
       guild.set('tagRole', role ? role.id : null);
