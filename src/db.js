@@ -257,7 +257,7 @@ const orders = {
     db.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
   },
   /** Reserves the cheapest N codes and creates the order. Returns order or null if not enough stock. */
-  /** extra: { feeDiscount } for CAPE tag wearers, plus { source, webTokenHash, webIpHash, maxTotalCents } for website orders. maxTotalCents: null if the price went up. */
+  /** extra: { feeDiscount } (percent off the service fee, unused now), plus { source, webTokenHash, webIpHash, maxTotalCents } for website orders. maxTotalCents: null if the price went up. */
   reserve(userId, productId, qty, coin, holdMinutes, extra = {}) {
     return tx(() => {
       if (db.prepare(`SELECT 1 FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId)) return null;

@@ -111,7 +111,7 @@ function archivedServer() {
     return id;
   };
   for (const cat of LAYOUT.categories.filter((c) => !c.private)) {
-    for (const c of cat.channels) {
+    for (const c of cat.channels.filter((x) => !x.gate)) {
       const id = put(c.name, { panel: Boolean(c.panel) });
       if (c.panel || c.link) setting.set(`panelch.${c.panel || c.link}`, id);
       if (c.setup) setting.set(`guild.${c.setup}`, id);
@@ -132,7 +132,7 @@ function archivedServer() {
   w.boot();
   return { w, ids, arc, cats, mch };
 }
-const publicNames = LAYOUT.categories.filter((c) => !c.private).flatMap((c) => c.channels.map((x) => x.name));
+const publicNames = LAYOUT.categories.filter((c) => !c.private).flatMap((c) => c.channels.filter((x) => !x.gate).map((x) => x.name));
 
 test('/maintenance off brings the archived channels back: no duplicates, no second panels, saved channels still used', async () => {
   const { w, ids, arc, cats } = archivedServer();

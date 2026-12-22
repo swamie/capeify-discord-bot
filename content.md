@@ -77,12 +77,6 @@ Cheapest code right now is **{price}**. The cheapest code always sells first.
 Pick a coin and how many.
 -# Prices include our {fee}% service fee (at least {feemin} per order). You see the total before you open the order.
 
-## shop.tag_discount_on
--# You wear the CAPE server tag, so you get {pct}% off the service fee.
-
-## shop.tag_discount_off
--# Wear the CAPE server tag on your profile to get {pct}% off the service fee.
-
 ## shop.summary
 ---
 **Your order**
@@ -1256,7 +1250,38 @@ Capeify sells Minecraft cape codes. You pay with crypto and the bot delivers you
 **Words you'll see**
 **MM**: Middleman. Staff hold the money in a trade until both sides are happy.
 **Vouch**: A review from a finished order.
-**Service fee**: What we add on top of the cape price. CAPE tag wearers pay less.
+**Service fee**: What we add on top of the cape price.
+
+# Verify panel (/setup verify)
+## banner.verify.headline
+Verify
+
+## banner.verify.pill
+One click
+
+## banner.verify.sub
+Press the button and the server opens up.
+
+## banner.verify.small
+Free · Takes a second
+
+## verify.body
+Read {rules}, then press **Verify** to see the rest of the server. By verifying you agree to the rules.
+
+## verify.button
+Verify
+
+## verify.done
+You're verified. The rest of the server is open to you now.
+
+## verify.already
+You're already verified.
+
+## verify.off
+Verification is off right now. If you can't see the server, message a staff member.
+
+## verify.error
+That didn't work. Try again in a minute. If it keeps happening, message a staff member.
 
 # Info panels
 
@@ -1527,7 +1552,6 @@ Couldn't change that role. Ask staff to check the bot's permissions.
 
 ## tagperks.body
 Wear the CAPE server tag on your profile and you get:
-- **{discount}% off** the service fee on every cape order
 - **+{bonus}** giveaway entry, counted at the draw
 - A special role and colour
 

@@ -1,5 +1,5 @@
 // Info panels, middleman, trading and giveaways.
-const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder, PermissionFlagsBits } = require('discord.js');
+const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder, TextDisplayBuilder, PermissionFlagsBits } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
 const transcripts = require('./transcripts');
@@ -43,7 +43,7 @@ function tosPanel() {
   return card;
 }
 const newsPanel = simple('news', 'body');
-const tagperksPanel = () => new Card().banner('tagperks').text(t('tagperks.body', { bonus: tag.bonusEntries(), discount: require('../fees').tagFeeDiscount() })).text(t('brand.footer'));
+const tagperksPanel = () => new Card().banner('tagperks').text(t('tagperks.body', { bonus: tag.bonusEntries() })).text(t('brand.footer'));
 const giveawaysPanel = simple('giveaways', 'body');
 const guidePanel = simple('guide', 'body', 'buying', 'glossary');
 const vouchesPanel = simple('vouches', 'body');
@@ -181,12 +181,18 @@ function parseDuration(s) {
   return Number(m[1]) * { m: 60000, h: 3600000, d: 86400000 }[m[2].toLowerCase()];
 }
 
+/** The Giveaway Pings role from the ping panel (roles.buttons in content.md). */
+const giveawayPing = () => pingRoles().find((r) => /giveaway/i.test(r.label))?.id;
+
 async function startGiveaway(interaction) {
   if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
   const ms = parseDuration(interaction.options.getString('duration'));
   if (!ms) return interaction.reply(note('Use a duration like 30m, 12h or 3d.'));
   const id = giveaways.add(interaction.options.getString('prize'), interaction.options.getInteger('winners') || 1, interaction.user.id, Date.now() + ms, interaction.options.getBoolean('tag_only') ?? false);
-  const msg = await interaction.channel.send(giveawayCard(giveaways.get(id)).payload());
+  const ping = giveawayPing();
+  const card = giveawayCard(giveaways.get(id)).payload({ allowedMentions: { roles: ping ? [ping] : [] } });
+  if (ping) card.components.unshift(new TextDisplayBuilder().setContent(`<@&${ping}>`)); // goes away once someone enters and the card updates
+  const msg = await interaction.channel.send(card);
   giveaways.setMessage(id, interaction.channel.id, msg.id);
   return interaction.reply(note('Giveaway started.'));
 }

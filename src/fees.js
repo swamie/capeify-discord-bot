@@ -1,6 +1,6 @@
 const config = require('../config.json');
 
-// discountPercent comes off the whole fee: CAPE tag wearers get tagFeeDiscount() off.
+// discountPercent comes off the whole fee. Nothing gives one now; orders from when the CAPE tag did keep theirs.
 function buyerFee(subtotalCents, discountPercent = 0) {
   const pct = Number(config.shop.buyerFeePercent) || 0;
   const min = Math.round((Number(config.shop.buyerFeeMinUsd) || 0) * 100);
@@ -11,8 +11,6 @@ function buyerFee(subtotalCents, discountPercent = 0) {
 
 const withFee = (subtotalCents, discountPercent = 0) => subtotalCents + buyerFee(subtotalCents, discountPercent);
 
-const tagFeeDiscount = () => Math.min(100, Math.max(0, Number(config.shop.tagFeeDiscountPercent ?? 50) || 0));
-
 const feePercent = () => Number(config.shop.buyerFeePercent) || 0;
 
-module.exports = { buyerFee, withFee, feePercent, tagFeeDiscount };
+module.exports = { buyerFee, withFee, feePercent };

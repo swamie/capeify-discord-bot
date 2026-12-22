@@ -1,5 +1,5 @@
 {
-  "_help": "The channels /layout sync and /maintenance off look for. They use the ones you already have and only make what's missing. Edit names freely. panel = which bot panel gets posted there. chat: true lets members type (otherwise read-only). link = which welcome-panel link points here. private: true = staff and the bot only. setup = saved as that bot setting (tickets, vouches, staffLog). aliases = other names /layout sync and /maintenance off accept for an existing channel (emoji, separators and case are ignored).",
+  "_help": "The channels /layout sync and /maintenance off look for. They use the ones you already have and only make what's missing. Edit names freely. panel = which bot panel gets posted there. chat: true lets members type (otherwise read-only). link = which welcome-panel link points here. private: true = staff and the bot only. gate: true = the verify channel, only used while /setup verify is on. open: true = members who haven't verified see it too. setup = saved as that bot setting (tickets, vouches, staffLog). aliases = other names /layout sync and /maintenance off accept for an existing channel (emoji, separators and case are ignored).",
   "archiveName": "archive",
   "maintenanceChannel": "maintenance",
   "categories": [
@@ -22,12 +22,22 @@
           "panel": "welcome"
         },
         {
+          "name": "verify",
+          "aliases": [
+            "verification",
+            "get-verified"
+          ],
+          "panel": "verify",
+          "gate": true
+        },
+        {
           "name": "rules",
           "aliases": [
             "server-rules",
             "rule"
           ],
-          "panel": "rules"
+          "panel": "rules",
+          "open": true
         },
         {
           "name": "terms",
