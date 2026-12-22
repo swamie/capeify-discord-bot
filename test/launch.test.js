@@ -536,6 +536,13 @@ test('only one person can deliver an order the bot saw no payment for, admins in
   const part = open('mppart', { pay_seen_at: Date.now(), last_status: 'partial' });
   await ways[2](part, MOD);
   assert.equal(orders.get(part.id).status, 'pending');
+  // A held order that was cancelled is no longer one staff can send.
+  for (const i of [1, 2, 3]) {
+    const gone = open(`mpgone${i}`, { pay_seen_at: Date.now(), last_status: 'check_hold' });
+    orders.release(gone.id, 'cancelled');
+    await ways[i](gone, MOD);
+    assert.equal(orders.get(gone.id).status, 'cancelled', `way ${i} on a cancelled held order`);
+  }
   // The bot saw the payment and only the code check is in the way: any staff can still send it.
   const held = open('mpheld', { pay_seen_at: Date.now(), last_status: 'check_hold' });
   await ways[1](held, MOD);
@@ -549,6 +556,7 @@ test('a slow address gets 2.5 seconds to connect, and a connect timeout counts a
   let opts;
   net.connect = (o) => { opts = o; throw new Error('stop here'); };
   try { await httpFetch('http://127.0.0.1:45999/').catch(() => {}); } finally { net.connect = real; }
+  assert.equal(opts.autoSelectFamily, true);
   assert.equal(opts.autoSelectFamilyAttemptTimeout, 2500);
   assert.ok(_test.isNetworkFailure(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ETIMEDOUT', message: '' } })));
 });
