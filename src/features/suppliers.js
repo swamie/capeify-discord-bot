@@ -156,11 +156,13 @@ async function setPrice(interaction, uid, p, cents) {
   if (n) await pingUndercut(interaction.client, p.id, cents, uid).catch((e) => console.warn('undercut', e.message));
 }
 
-async function payout(client, uid, coin, address) {
+/** byStaff: a payout owner is paying out someone who is no longer a supplier, so the minimum doesn't apply. */
+async function payout(client, uid, coin, address, { byStaff = false } = {}) {
   if (!coin || !address) return t('common.error');
   if (funds.blocked(uid)) return t('supply.payout_paused');
+  if (funds.payoutStop(uid) === 'report') return t('supply.payout_reported');
   const s = suppliers.get(uid);
-  const min = SHOP.minPayoutUsd * 100;
+  const min = byStaff ? 1 : SHOP.minPayoutUsd * 100;
   if (s.balance_cents < min) return t('supply.payout_low', { min: usd(min), available: usd(s.balance_cents) });
   const amount = s.balance_cents;
   const pid = suppliers.requestPayout(uid, amount, coin.id, address);
@@ -466,6 +468,23 @@ function payoutCard(p, { warn = '', seen = null } = {}) {
   row.push(button(`sup:paid:${p.id}`, t('supply.payout_paid_button'), seen ? ButtonStyle.Success : ButtonStyle.Secondary));
   if (!seen) row.push(button(`sup:reject:${p.id}`, t('supply.payout_reject_button'), ButtonStyle.Danger));
   return c.row(...row);
+}
+
+/** For staff: why this payout must wait, or '' if it can go ahead. */
+function payoutStopText(p) {
+  const why = funds.payoutStop(p.supplier_id);
+  if (!why) return '';
+  return t(why === 'report' ? 'supply.payout_stop_report' : 'supply.payout_stop_owes', { mention: `<@${p.supplier_id}>`, owes: usd(Math.abs(suppliers.get(p.supplier_id)?.balance_cents || 0)) });
+}
+
+/** Puts the reason to wait on a supplier's open payout cards and tells both payout owners. */
+async function warnOpenPayouts(client, uid) {
+  for (const p of db.prepare(`SELECT * FROM payouts WHERE supplier_id = ? AND status IN ('requested', 'approved')`).all(uid)) {
+    const warn = payoutStopText(p);
+    if (!warn) continue;
+    await editPayoutCard(client, p, payoutCard(p, { warn }));
+    await guild.log(client, guild.pingPayers(new Card().text(t('supply.payout_warn', { id: p.id, amount: usd(p.amount_cents), why: warn })).payload()), 'actions');
+  }
 }
 
 async function editPayoutCard(client, p, card) {
@@ -888,6 +907,8 @@ async function handle(interaction) {
     if (funds.blocked(req.supplier_id)) {
       return interaction.reply(note(funds.paused() ? 'Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
     }
+    const stop = payoutStopText(req);
+    if (stop) return interaction.reply(note(stop));
     const coin = coinById(req.coin);
     if (!coin) return interaction.reply(note(t('common.error')));
     await interaction.deferUpdate();
@@ -902,6 +923,8 @@ async function handle(interaction) {
     try { q = await payouts.quote(req, coin); } catch (e) {
       return interaction.followUp(note(t('supply.payout_quote_failed', { coin: coin.label, error: e.message })));
     }
+    const late = payoutStopText(req); // a report can come in while the price is being fetched
+    if (late) return interaction.followUp(note(late));
     if (!suppliers.approvePayout(pid, q.units, uid)) return interaction.followUp(note('Already handled.'));
     suppliers.setPayoutMsg(pid, `${interaction.channelId}:${interaction.message.id}`);
     payoutSeen.delete(pid);
@@ -921,6 +944,9 @@ async function handle(interaction) {
     if (paid && req && funds.blocked(req.supplier_id)) {
       return interaction.reply(note(funds.paused() ? 'Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
     }
+    // An approved payout may already be sent, so Mark paid still works on it. One that was never approved has to wait.
+    const stop = paid && req?.status === 'requested' ? payoutStopText(req) : '';
+    if (stop) return interaction.reply(note(stop));
     let txid = null;
     if (req?.status === 'approved' && req.coin_units) {
       await interaction.deferUpdate();
@@ -963,4 +989,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, payout, warnOpenPayouts, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };

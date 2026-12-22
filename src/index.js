@@ -2,7 +2,7 @@ require('dotenv').config({ quiet: true });
 const { Client, GatewayIntentBits, Events, REST, Routes, MessageFlags } = require('discord.js');
 const config = require('../config.json');
 const { t, asEdit, note, Card } = require('./ui');
-const { suppliers, trust } = require('./db');
+const { orders, suppliers, trust } = require('./db');
 const guild = require('./guild');
 const commands = require('./commands');
 const shop = require('./features/shop');
@@ -17,6 +17,9 @@ for (const k of ['DISCORD_TOKEN', 'CODE_SECRET']) {
     process.exit(1);
   }
 }
+
+// Work the bot was in the middle of when it stopped. Read before login, so nothing that starts now is mistaken for it.
+const unfinished = { deliveries: orders.untold(), reports: trust.halfReports() };
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
@@ -61,6 +64,7 @@ client.once(Events.ClientReady, async (c) => {
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
+  setInterval(safe(() => shop.clearDeadTickets(client)), 5 * 60 * 1000);
   setInterval(safe(() => require('./features/trust').recheckHeld(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.bumpPanels(client)), 60 * 60 * 1000);
@@ -74,6 +78,8 @@ client.once(Events.ClientReady, async (c) => {
     }
   }), 5 * 60 * 1000);
   try { await shop.clearHalfOpened(client); } catch (e) { console.error('clearHalfOpened', e); }
+  await shop.finishDeliveries(client, unfinished.deliveries).catch((e) => console.error('finishDeliveries', e));
+  await require('./features/trust').recoverReports(client, unfinished.reports).catch((e) => console.error('recoverReports', e));
   shop.refreshShop(client);
 
   try {

@@ -19,7 +19,7 @@ The bot's payment poller, expiry loop, buyer buttons and staff commands all run 
 
 Scope: one order for one code, three codes on the shelf, plus "another buyer takes a code from the shelf". Up to 2 deliveries and 2 sales per code are explored (past that a rule is already broken). Whole state space, about 66,000 states, about 4 seconds.
 
-Not covered: two full orders at once (too big to search; the shared shelf is modeled by the "another buyer" step), `screenOrder`/`swapBad` swapping a failed code (the model assumes codes pass the check), the website store's own paths in `src/store/server.js`, order quantities above 1, and liveness ("a paid order is eventually delivered or a staff alert goes out"). Prices, fees and supplier money are not in the model.
+Not covered: `expireOrders` also waits until the payment was checked after the hold ran out (the model lets it expire any time, so it checks more than can happen; `test/launch.test.js` covers it), two full orders at once (too big to search; the shared shelf is modeled by the "another buyer" step), `screenOrder`/`swapBad` swapping a failed code (the model assumes codes pass the check), the website store's own paths in `src/store/server.js`, order quantities above 1, and liveness ("a paid order is eventually delivered or a staff alert goes out"). Prices, fees and supplier money are not in the model.
 
 ## Run it
 

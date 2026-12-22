@@ -194,6 +194,8 @@ function clearHalfOpened(client) {
 }
 
 const opening = new Set();
+let lastOpenAlert = 0;
+const OPEN_ALERT_EVERY_MS = 10 * 60000;
 async function openOrder(interaction, pid) {
   const uid = interaction.user.id;
   if (opening.has(uid)) return interaction.reply(note(t('shop.order_setting_up')));
@@ -260,7 +262,14 @@ async function openOrderNow(interaction, pid) {
   } catch (e) {
     console.error('openOrder', e);
     orders.release(o.id, 'cancelled');
-    if (channel) await channel.delete().catch(() => {});
+    if (channel) {
+      await channel.delete().catch(() => {});
+      orders.update(o.id, { ticket_closed: 1 });
+    }
+    if (Date.now() - lastOpenAlert > OPEN_ALERT_EVERY_MS) {
+      lastOpenAlert = Date.now();
+      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> couldn't open order #${o.id} because ${channel ? `the ${coin.label} payment couldn't be set up` : "their ticket couldn't be made"}. Nothing was charged. If it keeps happening, buyers can't order: check the bot's log and that it can still make channels.`).payload(), 'actions');
+    }
     picks.delete(interaction.user.id);
     return interaction.editReply(asEdit(note(t('common.error'))));
   }
@@ -321,12 +330,42 @@ function codeLines(orderId) {
 async function sendCodesToBuyer(client, o, { title, dmLines }) {
   const how = await sendPrivately(client, o, new Card().text(title).text(dmLines.join('\n')).text(t('order.delivered_footer')));
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+  let noted = false;
   if (ch) {
     const card = new Card().text(title).text(t(how.noteKey));
     if (how.reveal) card.row(revealButton(o));
-    await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('codes note', e.message));
+    noted = await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).then(() => true).catch((e) => { console.error('codes note', e.message); return false; });
   }
-  return how.dmOk;
+  if (how.dmOk || (noted && how.reveal)) orders.markTold(o.id);
+  return how.dmOk || (noted && how.reveal);
+}
+
+/** Gives a delivered order's codes to the buyer: DM and the ticket's delivery card. If neither arrives, staff are told. */
+async function handOver(client, o) {
+  let how = { dmOk: false, reveal: false };
+  let carded = false;
+  try {
+    how = await sendPrivately(client, o, new Card().text(t('order.dm_intro', { id: o.id })).text(codeLines(o.id).join('\n')).text(t('order.delivered_footer')));
+    const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+    if (ch) carded = await ch.send({ ...deliveredCard(o, how).payload(), allowedMentions: { users: [o.user_id] } }).then(() => true).catch((e) => { console.error('deliver', e.message); return false; });
+  } catch (e) {
+    console.error(`order #${o.id} hand over`, e);
+  }
+  const reached = how.dmOk || (carded && how.reveal);
+  if (reached) orders.markTold(o.id);
+  else if (!setting.get(`untold.${o.id}`)) {
+    const posted = await guild.log(client, new Card().text(`Order #${o.id} is paid, but <@${o.user_id}> hasn't got their codes: the bot couldn't DM them or post in their ticket. Ask them to turn on DMs, then run \`/order deliver id:${o.id}\` to send the codes again.${whereIs(o)}`).payload(), 'actions');
+    if (posted) setting.set(`untold.${o.id}`, '1');
+  }
+  return { ...how, reached };
+}
+
+/** Run at start: orders the bot was handing over when it stopped. Same codes, same buyer. */
+async function finishDeliveries(client, list = orders.untold()) {
+  for (const o of list) {
+    const how = await handOver(client, o);
+    if (how.reached) await guild.log(client, new Card().text(`The bot stopped while delivering order #${o.id}. It has now sent <@${o.user_id}> their codes.${whereIs(o)}`).payload(), 'orders');
+  }
 }
 
 // ---------- code checks ----------
@@ -407,12 +446,9 @@ async function deliver(client, orderId, { force = false } = {}) {
     refreshShop(client);
     return 'delivered';
   }
-  const lines = res.codes.map((c, i) => t('order.delivered_code', { n: i + 1, code: codes.reveal(c) }));
-  await editOrderCard(client, o, 'order.status_paid');
-
   // Codes go to the buyer's DMs only. The ticket gets a code-free card with a buyer-only Reveal button.
-  const how = await sendPrivately(client, o, new Card().text(t('order.dm_intro', { id: o.id })).text(lines.join('\n')).text(t('order.delivered_footer')));
-  if (ch) await ch.send({ ...deliveredCard(o, how).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('deliver', e.message));
+  const how = await handOver(client, o);
+  await editOrderCard(client, o, 'order.status_paid').catch((e) => console.error('order card', e.message));
 
   await dmSupplierShares(client, res.shares, p, o.id);
 
@@ -478,8 +514,12 @@ async function pollPayments(client) {
       let status;
       try {
         status = await prov.check(snap);
+        checkedAt.set(snap.id, Date.now());
+        coinDown.delete(snap.coin);
       } catch (e) {
         console.error(`check #${snap.id}`, e.message);
+        checkedAt.delete(snap.id);
+        await noteCoinDown(client, snap.coin);
         continue;
       }
       let o = orders.get(snap.id);
@@ -529,6 +569,24 @@ async function pollPayments(client) {
   }
 }
 
+// Whether payments can be checked at all. In memory: after a restart nothing expires until it has been checked again.
+const checkedAt = new Map(); // order id -> last time its payment check answered
+const coinDown = new Map(); // coin id -> { since, told }
+const DOWN_ALERT_MS = 5 * 60000;
+async function noteCoinDown(client, coinId) {
+  const d = coinDown.get(coinId) || { since: Date.now(), told: false };
+  coinDown.set(coinId, d);
+  if (d.told || Date.now() - d.since < DOWN_ALERT_MS) return;
+  d.told = true;
+  await guild.log(client, new Card().text(`The bot hasn't been able to check ${coinById(coinId)?.label || coinId} payments for ${Math.round((Date.now() - d.since) / 60000)} minutes. Open orders in that coin won't expire until it can, and paid ones deliver by themselves once it's back. The reason is in the bot's log.`).payload(), 'actions');
+}
+/** True if this order's payment was looked for after its time ran out, so ending it can't throw away a payment nobody saw. */
+function checkedSinceDue(o) {
+  const prov = payments.providers[o.provider];
+  if (!o.payment_id || !prov || o.provider === 'manual') return true;
+  return (checkedAt.get(o.id) || 0) >= o.expires_at;
+}
+
 let lastStrayLook = 0;
 async function reportStrays(client) {
   const prov = payments.providers.wallet;
@@ -537,8 +595,17 @@ async function reportStrays(client) {
   let found = [];
   try { found = await prov.strays(); } catch (e) { return console.warn('stray payments:', e.message); }
   for (const x of found) {
-    const near = x.closest ? ` The closest order is #${x.closest.id} (<@${x.closest.user_id}>, ${x.closest.status}), which expected ${x.closestAmount} ${x.coin.label}. If it's theirs, \`/order deliver id:${x.closest.id}\`.` : '';
-    await guild.log(client, new Card().text(`${x.amount} ${x.coin.label} came into the shop wallet but doesn't match any order's amount, so nothing was delivered. Transaction: \`${x.tx}\`.${near}`).payload(), 'actions');
+    let text;
+    if (x.order) {
+      text = `${x.amount} ${x.coin.label} came in for order #${x.order.id} (<@${x.order.user_id}>, ${x.order.status}) ${['delivered', 'paid_no_stock'].includes(x.order.status) ? 'on top of its price' : 'after it ended'}. Nothing was delivered for it. Refund it, or deliver by hand.${whereIs(x.order)}`;
+    } else if (x.amount === null) {
+      text = `A ${x.coin.label} transaction touched the shop wallet that the bot can't read, so it doesn't know who paid what. Check it by hand: \`${x.tx}\`.`;
+    } else {
+      const near = x.closest ? ` The closest order is #${x.closest.id} (<@${x.closest.user_id}>, ${x.closest.status}), which expected ${x.closestAmount} ${x.coin.label}. If it's theirs, \`/order deliver id:${x.closest.id}\`.` : '';
+      text = `${x.amount} ${x.coin.label} came into the shop wallet but doesn't match any order's amount, so nothing was delivered. Transaction: \`${x.tx}\`.${near}`;
+      if (x.closest) setting.set(`keepticket.${x.closest.id}`, '1');
+    }
+    if (await guild.log(client, new Card().text(text).payload(), 'actions')) prov.markStray(x.key);
   }
 }
 
@@ -549,7 +616,33 @@ async function expire(client, o) {
 }
 
 async function expireOrders(client) {
-  for (const o of orders.expired()) await expire(client, o);
+  for (const o of orders.expired()) if (checkedSinceDue(o)) await expire(client, o);
+}
+
+const TICKET_KEEP_MS = 60 * 60000;
+const TICKETS_WARN_AT = 40;
+/** Deletes the tickets of orders that ended unpaid over an hour ago, unless someone wrote in them. Warns staff as the category fills up. */
+async function clearDeadTickets(client) {
+  for (const o of orders.deadTickets(Date.now() - TICKET_KEEP_MS)) {
+    if (setting.get(`keepticket.${o.id}`) || coinDown.has(o.coin)) continue;
+    const ch = await client.channels.fetch(o.channel_id).catch((e) => (e?.code === 10003 ? 'gone' : null));
+    if (!ch) continue;
+    if (ch !== 'gone') {
+      const msgs = await ch.messages.fetch({ limit: 100 }).catch(() => null);
+      if (!msgs) continue;
+      if ([...msgs.values()].some((m) => !m.author?.bot)) { setting.set(`keepticket.${o.id}`, '1'); continue; } // a conversation: staff close it
+      if (orders.get(o.id).status === 'pending' || orders.get(o.id).pay_seen_at) continue; // a late payment came in meanwhile
+      if (!(await ch.delete().then(() => true).catch((e) => { console.error(`ticket #${o.id}`, e.message); return false; }))) continue;
+    }
+    orders.update(o.id, { ticket_closed: 1 });
+  }
+  const cat = guild.get('tickets');
+  const g = cat && (await client.channels.fetch(cat).catch(() => null))?.guild;
+  const n = g ? guild.categoryCount(g, cat) : 0;
+  if (n < TICKETS_WARN_AT) { if (n) setting.set('ticketsfull', null); return; }
+  if (setting.get('ticketsfull')) return;
+  const posted = await guild.log(client, new Card().text(`The tickets category has ${n} channels and Discord allows ${guild.CATEGORY_LIMIT}. Close finished tickets to make room. Once it's full, new tickets open outside the category.`).payload(), 'actions');
+  if (posted) setting.set('ticketsfull', '1');
 }
 
 // ---------- vouch ----------
@@ -592,7 +685,7 @@ async function postVouch(interaction, orderId, comment) {
 
 // ---------- staff: replace a bad code ----------
 /** Codes on a delivered order, numbered the way the buyer saw them (1, 2, ...). */
-const orderCodes = (orderId) => codes.forOrder(orderId).filter((c) => c.status === 'sold' || c.status === 'bad');
+const orderCodes = (orderId) => codes.forOrder(orderId).filter((c) => c.sold_at && (c.status === 'sold' || c.status === 'bad'));
 
 function replaceCode(orderId, n) {
   const row = orderCodes(orderId)[n - 1];
@@ -747,4 +840,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry } };
+module.exports = { tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown } };

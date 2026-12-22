@@ -187,7 +187,7 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   assert.equal(trust.report(repId).status, 'refunded');
   assert.equal(suppliers.get(A).strikes, 1, 'one strike, not two');
   assert.equal(client.in('actlog').filter((m) => /Send <@777> a refund/.test(m)).length, 1);
-  assert.match(text(r2.out.replies[0]), /Already handled/);
+  assert.match(text(r2.out.follow[0]), /Already handled/);
   assert.equal(suppliers.get(A).balance_cents, -900);
   assert.equal(sales.stats(0).bad.n, 1);
 
@@ -216,6 +216,8 @@ test('a payment a hair over the amount still matches, a wrong one alerts staff o
   const strays = await wallet._test.strays();
   assert.equal(strays.length, 1);
   assert.equal(strays[0].closest.id, two.o.id);
+  assert.equal((await wallet._test.strays()).length, 1, 'kept until staff have been told');
+  wallet.markStray(strays[0].key);
   assert.equal((await wallet._test.strays()).length, 0, 'told once');
   orders.release(two.o.id, 'cancelled');
 });

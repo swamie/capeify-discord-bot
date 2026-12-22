@@ -21,7 +21,7 @@ The model assumes the bot is up: `pollPayments` (every few seconds) and `reportS
 Scope: 2 orders on one coin at the same base price (the case where tags matter most), 2 payments, days 0 to 2. Orders and payments are interchangeable, so TLC checks one of each mirror image (`SYMMETRY`). About 792,000 states, about 13 seconds.
 
 Not covered:
-- BTC and LTC: every order gets its own address, so matching is per address; but `strays()` skips them and `orders.watchable()` stops after 24 hours, so a BTC/LTC payment more than a day late is never reported. Known gap (reported 2026-12-20, not fixed).
+- BTC and LTC: every order gets its own address, so matching is per address. `utxoExtras()` (called by `strays()`) looks at ended ones for 30 days and reports late or extra money; `test/launch.test.js` covers it.
 - A payment that arrives more than a day after its order, once the tag was given to a new order, completes the new order. `RightOrder` is scoped to payments sent within a day for this reason. Known limit of the unique-amount design (reported 2026-12-20).
 - A payment a little under one order's amount, or one digit over, lands in a neighbouring tag's window and completes that order if it is open (the buyer meant another order). Modeled, but excluded from `RightOrder` for the same reason (reported 2026-12-20).
 - The API returning only the last 100 (Etherscan) or 50 (Solana) transactions, the 120 second clock slack, prices, and the in-memory `solSeen` cache.
@@ -51,7 +51,7 @@ Options (environment): `VERIFY_DROP=G_X,G_Y`, `VERIFY_RULES=A,B`, `VERIFY_FIRST=
 | `G_TAG_KEEPS_DELIVERED` | `pickTag` | delivered orders of the last day keep their tag | `RightOrder` |
 | `G_WATCH_ENDED` | `orders.watchable` | expired and unpaid-cancelled orders of the last day are still watched | nothing alone (strays then reports the payment); with `G_STRAY_ANY` too: `LateNeverDropped` |
 | `G_LATE_ALERT` | `pollPayments` | `latepay.<id>` staff alert when a late payment has no stock | `LateNeverDropped` |
-| `G_STRAY_ANY` | `strays` | still looks when no order of the coin from the last day is open | `LateNeverDropped` |
+| `G_STRAY_ANY` | `strays` | still looks when there is no order of the coin from the last month | `LateNeverDropped` |
 
 `G_TAG_KEEPS_DELIVERED` and `G_STRAY_ANY` are the fixes for the two bugs this check found on 2026-12-20; the code without them failed `RightOrder` and `LateNeverDropped`, and the tests in `test/e2e.test.js` marked "Found by verify/payments" replay both.
 

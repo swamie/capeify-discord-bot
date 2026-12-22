@@ -59,21 +59,22 @@ async function checkEvm(p, coin, want, since) {
 const solGot = new Map();
 async function checkSol(p, want, since) {
   const sigs = await lib.solRpc('getSignaturesForAddress', [p.address, { limit: 25, commitment: 'confirmed' }]);
+  let failed = null;
   for (const s of sigs) {
     if (s.err || (s.blockTime && s.blockTime < since)) continue;
     const key = `${s.signature}:${p.address}`;
     if (!solGot.has(key)) {
-      const tx = await lib.solRpc('getTransaction', [s.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
-      if (!tx) continue;
-      const keys = tx.transaction.message.accountKeys.map((k) => (typeof k === 'string' ? k : k.pubkey));
-      const i = keys.indexOf(p.address);
-      solGot.set(key, i < 0 ? 0n : BigInt(tx.meta.postBalances[i]) - BigInt(tx.meta.preBalances[i]));
+      let gain;
+      try { gain = await lib.solGain(s.signature, p.address); } catch (e) { failed = e; continue; } // one bad lookup must not hide the rest
+      if (gain === null) continue;
+      solGot.set(key, gain);
     }
     const got = solGot.get(key);
     if (got > 0n && enough(got, want) && !taken(s.signature, p.id)) {
       return { state: s.confirmationStatus === 'finalized' ? 'paid' : 'confirming', tx: s.signature };
     }
   }
+  if (failed) throw failed; // not everything could be read, so "not sent" would be a guess
   return { state: 'waiting' };
 }
 

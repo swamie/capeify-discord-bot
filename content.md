@@ -669,6 +669,18 @@ You've been banned as a supplier. Your listings were pulled and your balance is 
 ## supply.payout_paused
 Payouts are on hold right now. Your balance is safe. Open a ticket in #support if you have questions.
 
+## supply.payout_reported
+A buyer reported one of your codes and staff are still checking it. You can cash out once they decide. Your balance is safe.
+
+## supply.payout_stop_report
+Don't send this yet. A buyer's report on {mention} is still open. Settle the report first, or press Reject to put the money back in their balance.
+
+## supply.payout_stop_owes
+Don't send this yet. {mention} owes {owes} for bad codes. Press Reject: the money goes back to their balance and covers it, and they can ask again for what's left.
+
+## supply.payout_warn
+Payout #{id} ({amount}): {why}
+
 ## supply.payout_not_posted
 Your payout request couldn't reach staff right now, so nothing was taken from your balance. Try again in a few minutes, or open a ticket.
 
@@ -744,10 +756,10 @@ One of your **{product}** codes just sold for **{price}** (order #{order}). Your
 Staff approved your payout #{id} for **{amount}**. **{coinAmount}** is being sent to your {coin} wallet. You'll get the transaction link here once it lands.
 
 ## supply.report_opened
-A buyer reported one of your **{product}** codes from order #{order} ({reason}). Staff are checking it. Your money from that order is frozen until they decide.
+A buyer reported one of your **{product}** codes from order #{order} ({reason}). Staff are checking it. You can't cash out until they decide.
 
 ## supply.report_dismissed
-The report on order #{order} wasn't valid. Your money from that order is unfrozen.
+The report on order #{order} wasn't valid, so nothing was taken from you.
 
 ## supply.report_bad
 Staff found your **{product}** code on order #{order} was bad, so the buyer was {fix}. {back}

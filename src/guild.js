@@ -28,13 +28,17 @@ async function openTicket(guild, name, userIds, parent) {
     ...userIds.map((id) => ({ id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles] })),
   ];
   if (staff) overwrites.push({ id: staff, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] });
+  const home = parent || get('tickets') || undefined;
   return guild.channels.create({
     name: name.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 90),
     type: ChannelType.GuildText,
-    parent: parent || get('tickets') || undefined,
+    parent: categoryCount(guild, home) >= CATEGORY_LIMIT ? undefined : home, // full: it still opens, outside the category
     permissionOverwrites: overwrites,
   });
 }
+
+const CATEGORY_LIMIT = 50; // Discord's limit
+const categoryCount = (guild, id) => (id ? guild.channels.cache?.filter((c) => c.parentId === id).size ?? 0 : 0);
 
 const LOG_KEYS = { actions: 'logActions', orders: 'logOrders', suppliers: 'logSuppliers', changes: 'logSupplierChanges' };
 
@@ -67,4 +71,4 @@ async function log(client, payload, kind) {
   return ch ? ch.send(out).catch(() => null) : null;
 }
 
-module.exports = { KEYS, get, set, ready, isStaff, PAYERS, canPay, pingPayers, openTicket, log };
+module.exports = { KEYS, get, set, ready, isStaff, PAYERS, canPay, pingPayers, openTicket, categoryCount, CATEGORY_LIMIT, log };

@@ -50,6 +50,8 @@ run({
     G_REFUND_PAYERS: [
       ['canPay', "const canPay = (user) => Boolean(user && PAYERS.has(user.id));"],
       ['trustHandle', "if (scope === 'rep' && (action === 'refund' || action === 'replace') && !guild.canPay(interaction.user)) return", "if (scope === 'rep') return decideReport("],
+      ['commandsRun', "if (sub === 'replace') {\n      if (!guild.canPay(interaction.user)) return", 'shop.replaceCode('],
+      ['trustCommand', "if (sub === 'payout') {\n    if (!guild.canPay(interaction.user)) return", ".payout(interaction.client"],
     ],
     G_DELIVER_ONCE: [['deliver', "if (!pre || pre.status === 'delivered') return 'done';"], ['fulfill', "if (!o || o.status === 'delivered') return null;"]],
     G_TOPUP_PENDING: [['topUp', "if (!o || o.status !== 'pending') return false;"]],
