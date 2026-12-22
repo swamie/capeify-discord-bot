@@ -360,8 +360,8 @@ async function command(interaction) {
     trust.setTrusted(user.id, sub === 'trust');
     trust.lockUntrusted(user.id, sub === 'untrust');
     await guild.log(interaction.client, new Card().text(`<@${user.id}> ${sub === 'trust' ? 'marked trusted' : 'no longer trusted'} by <@${interaction.user.id}>.`).payload(), 'suppliers');
-    await notifySupplier(interaction.client, user.id, t(sub === 'trust' ? 'supply.trusted_note' : 'supply.untrusted_note', { hold: trust.holdHours(user.id) }));
-    return interaction.reply(note(sub === 'trust' ? `<@${user.id}> is trusted. Their listings skip review and their money is held ${config.shop.supplierHoldHours}h.` : `<@${user.id}> is back to new supplier rules.`));
+    await notifySupplier(interaction.client, user.id, t(sub === 'trust' ? 'supply.trusted_note' : 'supply.untrusted_note', { holdnote: require('./notify').holdNote(trust.holdHours(user.id)) }));
+    return interaction.reply(note(sub === 'trust' ? `<@${user.id}> is trusted. Their listings skip review${config.shop.supplierHoldHours ? ` and their money is held ${config.shop.supplierHoldHours}h` : ''}.` : `<@${user.id}> is back to new supplier rules.`));
   }
   if (sub === 'strike') {
     const r = await giveStrike(interaction, user.id, interaction.options.getString('reason'));

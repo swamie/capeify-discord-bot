@@ -66,6 +66,49 @@ function fakeClient() {
   };
 }
 
+test('a payout request mentions both payout owners directly, with no role needed', async () => {
+  const g = require('../src/guild');
+  const config = require('../config.json');
+  const sent = [];
+  const client = { channels: { fetch: async (id) => ({ id, send: async (p) => { sent.push(p); return { id: 'm1', channelId: id }; } }) }, users: { fetch: async () => null } };
+  g.set('logActions', 'actions');
+  g.set('actionsPingRole', '555');
+  suppliers.setStatus('901', 'approved');
+  require('../src/db').setting.set('suprules.901', Date.now());
+  db.prepare('UPDATE suppliers SET balance_cents = 1500 WHERE user_id = ?').run('901');
+  const replies = [];
+  await sup.command({
+    commandName: 'supply', user: { id: '901' }, member: nobody, client,
+    options: { getSubcommand: () => 'payout', getString: (k) => (k === 'coin' ? 'sol' : SOL_ADDR) },
+    reply: async (p) => replies.push(p),
+  });
+  assert.equal(sent.length, 1, text(replies[0] || { components: [] }));
+  for (const id of ['192385710026784768', '1225822912959742099']) {
+    assert.ok(text(sent[0]).includes(`<@${id}>`), 'mentioned');
+    assert.ok(sent[0].allowedMentions.users.includes(id), 'allowed to ping');
+  }
+  assert.deepEqual(sent[0].allowedMentions.roles, ['555'], 'the staff role is still pinged');
+  assert.equal(config.shop.minPayoutUsd, 10);
+  g.set('actionsPingRole', '');
+  g.set('logActions', '');
+  suppliers.resolvePayout(db.prepare("SELECT id FROM payouts WHERE supplier_id = '901'").get().id, false);
+});
+
+test('with no hold set, supplier texts say so instead of "0 hours"', () => {
+  const config = require('../config.json');
+  const was = [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours];
+  const all = () => text(sup.supplierPanel().payload()) + text(sup._test.rulesCard('901').payload());
+  try {
+    [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = [12, 24];
+    assert.match(all(), /held for 12 hours \(24 while you're new\)/);
+    [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = [0, 0];
+    assert.match(all(), /moves to your balance a few minutes after the sale/);
+    assert.doesNotMatch(all(), /0 hours|\{holdline\}|\[supplier/);
+  } finally {
+    [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = was;
+  }
+});
+
 test('new payout card offers Approve & pay, Mark paid and Reject', () => {
   const pid = newPayout('sol', SOL_ADDR);
   const s = text(sup.payoutCard(suppliers.payout(pid)).payload());

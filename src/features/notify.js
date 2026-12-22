@@ -1,4 +1,4 @@
-const { Card } = require('../ui');
+const { Card, t } = require('../ui');
 const { setting, suppliers } = require('../db');
 
 async function notifySupplier(client, uid, text) {
@@ -14,4 +14,7 @@ async function notifySupplier(client, uid, text) {
   return Boolean(u && (await u.send(card.payload()).then(() => true).catch(() => false)));
 }
 
-module.exports = { notifySupplier };
+/** The extra line about held money in the trusted and untrusted notes. Empty when there is no hold. */
+const holdNote = (hours) => (hours ? ` ${t('supply.hold_note', { hold: hours })}` : '');
+
+module.exports = { holdNote, notifySupplier };
