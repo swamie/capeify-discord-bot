@@ -75,6 +75,13 @@ function markDead(tok, status) {
   }
   noneLeftCheck();
 }
+let lastOutageAlert = 0;
+/** Checks still end up with staff, they just take longer. Said at most hourly. */
+function outageCheck() {
+  if (Date.now() - lastOutageAlert < 3600000) return;
+  lastOutageAlert = Date.now();
+  onAlert("Microsoft isn't answering code checks. Until it does, listings and paid orders can take several minutes before they go to staff. If this keeps coming back, a developer should look into it.");
+}
 function noneLeftCheck() {
   const tokens = loadTokens();
   const alive = tokens.filter((t) => t.health !== 'expired');
@@ -244,7 +251,10 @@ async function checkNow(code) {
         headers: { authorization: tok.value }, signal: AbortSignal.timeout(20000),
       });
     } catch {
-      if (++unanswered >= MAX_UNANSWERED_PER_CODE) return { state: 'unknown', reason: 'Microsoft is not answering' };
+      if (++unanswered >= MAX_UNANSWERED_PER_CODE) {
+        outageCheck();
+        return { state: 'unknown', reason: 'Microsoft is not answering' };
+      }
       continue;
     }
     if (!res.ok) await discard(res);
@@ -257,6 +267,7 @@ async function checkNow(code) {
     }
     if (res.status === 401 || res.status === 403) {
       if (tok.health !== 'expired') markDead(tok, res.status);
+      else tok.restUntil = Date.now() + 10 * 60000;
       continue;
     }
     if (res.status >= 500) return { state: 'unknown', reason: `Microsoft ${res.status}` }; // says nothing about the token
@@ -406,6 +417,7 @@ module.exports = {
   setAlert: (fn) => { onAlert = fn; },
   _test: {
     setFetch: (f) => { fetchImpl = f; },
-    reset: () => { pool = []; manualStamp = -1; manual = []; accounts._test.reset(); try { fs.rmSync(ALERT_FILE, { force: true }); } catch {} sampled = false; catalog.clear(); reported.clear(); lastNoneAlert = 0; TEST_GAP = 0; },
+    pool: () => loadTokens(),
+    reset: () => { pool = []; manualStamp = -1; manual = []; accounts._test.reset(); try { fs.rmSync(ALERT_FILE, { force: true }); } catch {} sampled = false; catalog.clear(); reported.clear(); lastNoneAlert = 0; lastOutageAlert = 0; TEST_GAP = 0; },
   },
 };

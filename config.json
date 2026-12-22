@@ -7,7 +7,8 @@
     "reserveMinutes": 30,
     "maxQuantity": 10,
     "maxCustomQuantity": 25,
-    "supplierHoldHours": 12,
+    "supplierHoldHours": 0,
+    "payoutAutoRefund": false,
     "minPayoutUsd": 10,
     "minPriceUsd": 0.01,
     "maxPriceUsd": 5000
@@ -231,7 +232,7 @@
   "trust": {
     "reviewNewListings": true,
     "newSupplierMaxListed": 5,
-    "newSupplierHoldHours": 24,
+    "newSupplierHoldHours": 0,
     "trustedAfterSales": 10,
     "strikesToBan": 2,
     "reportWindowHours": 24

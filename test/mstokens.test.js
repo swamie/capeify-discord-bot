@@ -178,8 +178,12 @@ test('a 429 rests the token once, queued requests skip it, and Microsoft not ans
   store.update((l) => l.push(acct({ name: 'a3', email: 'a3@example.com', token: 'WLID1.0=tokC', tokenAt: Date.now() })));
   let tries = 0;
   ms._test.setFetch(async () => { tries++; throw new Error('timeout'); });
+  const alerts = [];
+  ms.setAlert((m) => alerts.push(m));
   const r = await ms.check('UUUUU-UUUUU-UUUUU-UUUUU-UUUUU');
   assert.equal(r.state, 'unknown');
   assert.match(r.reason, /not answering/);
   assert.equal(tries, 2, 'gave up after two silent tries, not six');
+  await ms.check('VVVVV-VVVVV-VVVVV-VVVVV-VVVVV');
+  assert.equal(alerts.filter((m) => /isn't answering/.test(m)).length, 1, 'staff are told once an hour, not per code');
 });

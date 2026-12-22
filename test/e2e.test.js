@@ -303,19 +303,26 @@ test('codes in an open order of a banned supplier come off sale when the order e
 });
 
 test('settling one report keeps the other reported code frozen', async () => {
-  suppliers.setStatus('604', 'approved');
-  codes.add(pid, '604', 1000, ['DDDDD-00001-11111-22222-33333', 'DDDDD-00002-11111-22222-33333']);
-  db.prepare(`UPDATE codes SET status = 'removed' WHERE status = 'available' AND supplier_id != '604'`).run();
-  const o = orders.reserve('buyer10', pid, 2, 'ltc', 30);
-  orders.fulfill(o.id);
-  const [c1, c2] = codes.forOrder(o.id);
-  const r1 = trust.addReport({ orderId: o.id, codeN: 1, codeId: c1.id, supplierId: '604', userId: 'buyer10', reason: 'used' });
-  trust.addReport({ orderId: o.id, codeN: 2, codeId: c2.id, supplierId: '604', userId: 'buyer10', reason: 'used' });
-  funds.holdOrder(o.id);
-  await vet.handle(press(`rep:dismiss:${r1}`, '9', { member: admin }).i);
-  const states = Object.fromEntries(db.prepare('SELECT code_id, state FROM ledger WHERE order_id = ?').all(o.id).map((l) => [l.code_id, l.state]));
-  assert.equal(states[c1.id], 'held');
-  assert.equal(states[c2.id], 'frozen');
+  const config = require('../config.json');
+  const was = [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours];
+  [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = [12, 24];
+  try {
+    suppliers.setStatus('604', 'approved');
+    codes.add(pid, '604', 1000, ['DDDDD-00001-11111-22222-33333', 'DDDDD-00002-11111-22222-33333']);
+    db.prepare(`UPDATE codes SET status = 'removed' WHERE status = 'available' AND supplier_id != '604'`).run();
+    const o = orders.reserve('buyer10', pid, 2, 'ltc', 30);
+    orders.fulfill(o.id);
+    const [c1, c2] = codes.forOrder(o.id);
+    const r1 = trust.addReport({ orderId: o.id, codeN: 1, codeId: c1.id, supplierId: '604', userId: 'buyer10', reason: 'used' });
+    trust.addReport({ orderId: o.id, codeN: 2, codeId: c2.id, supplierId: '604', userId: 'buyer10', reason: 'used' });
+    funds.holdOrder(o.id);
+    await vet.handle(press(`rep:dismiss:${r1}`, '9', { member: admin }).i);
+    const states = Object.fromEntries(db.prepare('SELECT code_id, state FROM ledger WHERE order_id = ?').all(o.id).map((l) => [l.code_id, l.state]));
+    assert.equal(states[c1.id], 'held');
+    assert.equal(states[c2.id], 'frozen');
+  } finally {
+    [config.shop.supplierHoldHours, config.trust.newSupplierHoldHours] = was;
+  }
 });
 
 // Found by verify/payments (RightOrder): a delivered order's amount was free again at once.

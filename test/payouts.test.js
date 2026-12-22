@@ -193,15 +193,35 @@ test('watcher: LTC and USDT payments are spotted, and one transaction never pays
   suppliers.resolvePayout(again, false);
 });
 
-test('Mark paid and Reject still work after Approve; Reject puts the money back', async () => {
+test('Mark paid and Reject still work after Approve; manual vs auto refund toggle controls balance credit', async () => {
+  const { funds } = require('../src/db');
   const before = suppliers.get(S).balance_cents;
   const pid = newPayout('sol', SOL_ADDR, 1200);
   await sup.handle(press(`sup:payok:${pid}`).i);
   const r = press(`sup:reject:${pid}`);
   await sup.handle(r.i);
   assert.equal(suppliers.payout(pid).status, 'rejected');
-  assert.equal(suppliers.get(S).balance_cents, before + 1200);
+  assert.equal(suppliers.payout(pid).refunded, 0);
+  assert.equal(suppliers.get(S).balance_cents, before, 'manual mode does not auto-credit balance on approved reject');
+  assert.match(text(r.out.edits[0]), /Credit balance back/);
   assert.deepEqual(r.out.edits[0].attachments, [], 'the QR is taken off the card');
+
+  const rRef = press(`sup:refund:${pid}`);
+  await sup.handle(rRef.i);
+  assert.equal(suppliers.payout(pid).refunded, 1);
+  assert.equal(suppliers.get(S).balance_cents, before + 1200, 'manual credit puts the money back once confirmed');
+
+  funds.setPayoutRefundMode('auto');
+  try {
+    const pidAuto = newPayout('sol', SOL_ADDR, 1100);
+    await sup.handle(press(`sup:payok:${pidAuto}`).i);
+    await sup.handle(press(`sup:reject:${pidAuto}`).i);
+    assert.equal(suppliers.payout(pidAuto).status, 'rejected');
+    assert.equal(suppliers.payout(pidAuto).refunded, 1);
+    assert.equal(suppliers.get(S).balance_cents, before + 2300, 'auto mode credits balance back right away');
+  } finally {
+    funds.setPayoutRefundMode('manual');
+  }
 
   const pid2 = newPayout('sol', SOL_ADDR, 1000);
   await sup.handle(press(`sup:payok:${pid2}`).i);

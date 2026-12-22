@@ -56,7 +56,7 @@
     $('track').classList.toggle('hidden', !step);
 
     let body = C.t('state_' + v.state + '_body', { amount: v.amount, coin: v.coin && v.coin.label });
-    if (v.state === 'cancelled' && v.reason) body = C.t('state_' + v.reason + '_body');
+    if (v.state === 'cancelled' && v.reason) body = C.t('state_' + v.reason + '_body') || body;
     setState(C.t('state_' + v.state), body, ['preparing', 'confirming'].includes(v.state));
 
     const paying = Boolean(v.address);

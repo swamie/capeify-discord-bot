@@ -13,6 +13,7 @@ const {
 } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit } = require('../ui');
+const ansi = require('../ansi');
 const { db, trust, suppliers, orders, products, funds, codes } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
@@ -30,7 +31,7 @@ function reviewCard(r, added, extra = '') {
       `${r.supplier_id === 'house' ? 'Staff' : `<@${r.supplier_id}>`} wants to list **${added}x ${p?.label}** at **${usd(r.price_cents)}** each.`,
       r.supplier_id === 'house' ? 'House stock' : `Supplier: ${s?.strikes || 0} strikes, ${trust.cleanSales(r.supplier_id)} clean sales, ${trust.isTrusted(r.supplier_id) ? 'trusted' : 'not trusted yet'}`,
       `Cheapest ${p?.label} on the shelf now: ${lowest ? usd(lowest) : 'none'}`,
-      extra || ('-# A price far below the rest is a red flag. Approving puts the codes on sale. Their money is held for ' + `${trust.holdHours(r.supplier_id)} hours after each sale.`),
+      extra || (`-# A price far below the rest is a red flag. Approving puts the codes on sale.${trust.holdHours(r.supplier_id) > 0 ? ` Their money is held for ${trust.holdHours(r.supplier_id)} hours after each sale.` : ''}`),
     ].join('\n'))
     .row(button(`vet:ok:${r.id}`, 'Approve listing', ButtonStyle.Success), button(`vet:no:${r.id}`, 'Reject listing', ButtonStyle.Danger))
     .payload();
@@ -313,12 +314,14 @@ async function settleReport(interaction, action, id, r) {
   if (r.code_id && now && now.status !== 'sold') {
     trust.finishReport(id, 'dismissed');
     funds.releaseAfterReport(o.id);
+    if (r.supplier_id && r.supplier_id !== 'house') await require('./suppliers').refreshOpenPayouts(interaction.client, r.supplier_id);
     return done(`Closed: that code was already ${now.status === 'bad' ? 'replaced or refunded' : now.status}, so nothing more is owed`);
   }
 
   if (action === 'dismiss') {
     trust.finishReport(id, 'dismissed');
     funds.releaseAfterReport(o.id);
+    if (r.supplier_id && r.supplier_id !== 'house') await require('./suppliers').refreshOpenPayouts(interaction.client, r.supplier_id);
     await sendToBuyer(interaction.client, o, new Card().text(t('report.dismissed_buyer', { id: o.id })));
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_dismissed', { order: o.id }));
     return done('Not valid, money unfrozen');
@@ -359,6 +362,7 @@ async function settleReport(interaction, action, id, r) {
   funds.releaseAfterReport(o.id);
   let strikeTxt = '';
   if (r.supplier_id && r.supplier_id !== 'house') {
+    await require('./suppliers').warnOpenPayouts(interaction.client, r.supplier_id);
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_bad', {
       product: products.get(o.product_id)?.label || 'cape', order: o.id, fix: t(action === 'replace' ? 'supply.report_fix_replaced' : 'supply.report_fix_refunded'),
       back: badBack?.cents ? t('supply.report_taken_back', { amount: usd(badBack.cents), from: badBack.from === 'balance' ? 'balance' : 'money on hold' }) : '',
@@ -396,6 +400,19 @@ async function command(interaction) {
   if (sub === 'info') {
     const live = trust.liveCount(user.id);
     const reports = db.prepare(`SELECT status, COUNT(*) n FROM reports WHERE supplier_id = ? GROUP BY status`).all(user.id).map((x) => `${x.status} ${x.n}`).join(', ') || 'none';
+    if (ansi.enabled()) {
+      const stColor = s.status === 'approved' ? ansi.green : s.status === 'pending' ? ansi.yellow : ansi.red;
+      const bal = s.balance_cents < 0 ? ansi.red(usd(s.balance_cents)) : s.balance_cents > 0 ? ansi.green(usd(s.balance_cents)) : usd(0);
+      const strikes = (s.strikes || 0) > 0 ? ansi.red(`${s.strikes} strikes`) : ansi.green('0 strikes');
+      const rows = [
+        `Status:   ${stColor(s.status)}${s.frozen ? ` ${ansi.red('frozen')}` : ''}`,
+        `Trust:    ${s.trusted ? ansi.green('Trusted') : ansi.yellow('Not trusted')}  ${strikes}  ${trust.cleanSales(user.id)} clean  ${s.sold_count} sold`,
+        `Stock:    ${live} live  hold ${usd(suppliers.pendingCents(user.id))}  balance ${bal}  (${trust.holdHours(user.id)}h)`,
+        `Reports:  ${reports === 'none' ? 'none' : ansi.yellow(reports)}`,
+      ];
+      const cardColor = s.status === 'banned' || s.frozen || s.balance_cents < 0 ? ansi.NEON.red : s.status === 'approved' && s.trusted ? ansi.NEON.green : ansi.NEON.yellow;
+      return interaction.reply(new Card().color(cardColor).text(`**<@${user.id}>**\n${ansi.block(rows)}`).payload({ ephemeral: true }));
+    }
     return interaction.reply(note([
       `**<@${user.id}>**, ${s.status}${s.frozen ? ', frozen' : ''}`,
       `${s.trusted ? 'Trusted' : 'Not trusted'}, ${s.strikes || 0} strikes, ${trust.cleanSales(user.id)} clean sales, ${s.sold_count} sold`,

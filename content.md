@@ -652,7 +652,7 @@ New suppliers can have up to **{max}** codes live at once. You've got {live}, so
 
 ## supply.added_review
 Got it. **{added}** codes at **{price}** are waiting for a quick staff check, then they go on sale. You'll get a DM. {skipped}
--# New suppliers' listings are checked and their money is held a bit longer. That stops once you're trusted.
+-# New suppliers' listings are checked{holdnote}. That stops once you're trusted.
 
 ## supply.review_ok_dm
 Staff approved your listing: **{count}x {product}** at **{price}** is on sale now.
@@ -1189,8 +1189,6 @@ Your deal ticket is open: {channel}
 
 # Tiers
 
-## Tiers
-
 ## tiers.mine
 You've spent **{spent}** over **{orders}** orders. Your tier: **{tier}**.{next}
 
@@ -1589,6 +1587,9 @@ Congrats {winnerlist}! You won **{prize}**. Open a ticket to claim it.
 
 ## common.no_permission
 Only staff can do that.
+
+## common.mark_paid_only
+Only <@{user}> can mark an order as paid or deliver one the bot hasn't seen a payment for.
 
 ## common.payers_only
 Only the two payout owners can approve, mark paid, reject or refund.
@@ -2207,6 +2208,9 @@ A code failed our check and there was no other stock to swap in, so the order wa
 
 ## web.state_setup_failed_body
 We couldn't set up the payment for this order, so it was cancelled. Nothing was charged. Try again in a minute.
+
+## web.state_price_changed_body
+The cheapest code failed our check and the next available code costs more than the total you confirmed, so this order was cancelled and nothing was charged. Return to the shop to order at the current price.
 
 ## web.state_missing
 Order not found

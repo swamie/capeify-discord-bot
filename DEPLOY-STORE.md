@@ -63,6 +63,6 @@ No new keys needed: it uses the bot's existing .env (wallet, CODE_SECRET). Keep 
   access_log off;
   ```
   then `sudo nginx -t && sudo systemctl reload nginx`.
-- The visitor IP comes from Cloudflare's `CF-Connecting-IP` header, which the rate limits use.
+- The visitor IP comes from Cloudflare's `CF-Connecting-IP` header, which the rate limits use. When running with `STORE_TRUST_PROXY=1`, restrict port 443 on the VPS firewall to Cloudflare IP ranges (or enable Authenticated Origin Pulls) and do not pass untrusted `X-Forwarded-For` headers so direct requests to the origin cannot spoof IPs.
 - Access logs are off above on purpose. Order links never reach the server anyway (they sit after the `#`).
 - Store off again: remove `STORE_PORT` from .env and restart.

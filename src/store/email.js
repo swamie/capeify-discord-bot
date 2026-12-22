@@ -23,12 +23,12 @@ function build(o) {
   return { subject: content.t('web.email_subject', vars), text: content.t('web.email_body', vars) };
 }
 
-/** Sends the codes email once per order. Returns true if sent. */
-async function sendCodes(orderId) {
+/** Sends the codes email once per order (or again when force is true, e.g. after /order replace). Returns true if sent. */
+async function sendCodes(orderId, { force = false } = {}) {
   const o = orders.get(orderId);
   if (!enabled() || !o || o.source !== 'web' || !o.web_email || o.status !== 'delivered') return false;
   const key = `webmail.${o.id}`;
-  if (db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key)) return false;
+  if (!force && db.prepare('SELECT 1 FROM settings WHERE key = ?').get(key)) return false;
   const { subject, text } = build(o);
   const res = await fetchImpl('https://api.resend.com/emails', {
     method: 'POST',

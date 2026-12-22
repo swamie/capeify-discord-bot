@@ -12,6 +12,12 @@ const ready = () => get('tickets') && get('staffRole');
 const PAYERS = new Set(['192385710026784768', '1225822912959742099']);
 const canPay = (user) => Boolean(user && PAYERS.has(user.id));
 
+// Only this person can say by hand that an order was paid. Everyone else waits for the bot to see the payment.
+const MARK_PAID = new Set(['1225822912959742099']);
+const canMarkPaid = (user) => Boolean(user && MARK_PAID.has(user.id));
+/** Staff may still send a held order: the bot saw the payment or that person marked it paid, only the code check is in the way. */
+const canHandDeliver = (user, o) => canMarkPaid(user) || (o.status === 'pending' && o.last_status === 'check_hold');
+
 function isStaff(member) {
   if (!member) return false;
   if (member.permissions?.has(PermissionFlagsBits.Administrator)) return true;
@@ -71,4 +77,4 @@ async function log(client, payload, kind) {
   return ch ? ch.send(out).catch(() => null) : null;
 }
 
-module.exports = { KEYS, get, set, ready, isStaff, PAYERS, canPay, pingPayers, openTicket, categoryCount, CATEGORY_LIMIT, log };
+module.exports = { KEYS, get, set, ready, isStaff, PAYERS, canPay, MARK_PAID, canMarkPaid, canHandDeliver, pingPayers, openTicket, categoryCount, CATEGORY_LIMIT, log };

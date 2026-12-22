@@ -126,6 +126,7 @@ for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TAB
 if (addColumn('ALTER TABLE orders ADD COLUMN told_at INTEGER')) db.exec(`UPDATE orders SET told_at = COALESCE(paid_at, created_at) WHERE status = 'delivered'`);
 addColumn('ALTER TABLE orders ADD COLUMN ticket_closed INTEGER DEFAULT 0');
 addColumn('ALTER TABLE orders ADD COLUMN ended_at INTEGER');
+if (addColumn('ALTER TABLE payouts ADD COLUMN refunded INTEGER DEFAULT 0')) db.exec(`UPDATE payouts SET refunded = 1 WHERE status = 'rejected'`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS reviews (
   id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, product_id INTEGER NOT NULL, price_cents INTEGER NOT NULL,
@@ -304,10 +305,10 @@ const orders = {
   },
   /**
    * Takes a reserved code off sale ('bad' or 'removed') and reserves the next cheapest one in its place.
-   * reprice: true before payment (order total follows the new code), false after (buyer paid what they paid).
-   * Returns the replacement code id, or null if there's no stock left.
+   * reprice: true before payment (order total follows the new code up to maxTotalCents if set), false after (buyer paid what they paid).
+   * Returns the replacement code id, { priceChanged, total_cents } if it exceeds maxTotalCents, or null if there's no stock left.
    */
-  swapBad(id, codeId, reprice, status = 'bad') {
+  swapBad(id, codeId, reprice, status = 'bad', maxTotalCents = null) {
     return tx(() => {
       const o = orders.get(id);
       if (!o || o.status !== 'pending') return STALE;
@@ -315,6 +316,11 @@ const orders = {
       const next = products.cheapest(o.product_id, 1, o.user_id)[0];
       if (!next) return null;
       if (!reprice && wouldOverpay([...reservedOf(id), next], o)) return null;
+      if (reprice && maxTotalCents != null) {
+        const sub = reservedOf(id).reduce((s, c) => s + c.price_cents, 0) + next.price_cents;
+        const nextTotal = sub + buyerFee(sub, o.fee_discount || 0);
+        if (nextTotal > maxTotalCents) return { priceChanged: true, total_cents: nextTotal };
+      }
       if (!db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`).run(id, next.id).changes) throw new Error('race');
       if (reprice) {
         const sub = db.prepare(`SELECT COALESCE(SUM(price_cents),0) s FROM codes WHERE order_id = ? AND status = 'reserved'`).get(id).s;
@@ -352,9 +358,12 @@ const orders = {
         db.prepare(`UPDATE codes SET status = 'sold', sold_at = ?, pending_price_cents = NULL WHERE id = ?`).run(t, c.id);
         if (c.supplier_id !== 'house') {
           const share = Math.floor((c.price_cents * (100 - cutPct)) / 100);
-          db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + trust.holdHours(c.supplier_id) * 3600000);
-          db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
-          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold: trust.holdHours(c.supplier_id) });
+          const hold = trust.holdHours(c.supplier_id);
+          const immediate = hold <= 0 && !funds.blocked(c.supplier_id);
+          db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + hold * 3600000, immediate ? 'released' : 'held');
+          if (immediate) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ?, sold_count = sold_count + 1 WHERE user_id = ?').run(share, c.supplier_id);
+          else db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
+          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold, immediate });
           sales.record({ ...c, sold_at: t }, o, share);
         } else sales.record({ ...c, sold_at: t }, o, 0);
       }
@@ -442,19 +451,38 @@ const suppliers = {
       (SELECT COUNT(*) FROM codes c WHERE c.product_id = p.id AND c.status = 'sold' AND c.sold_at > ?) sold_week
     FROM products p WHERE p.active = 1 ORDER BY p.id`).all(id, id, now() - 7 * 86400000),
   approvePayout(pid, units, by) {
-    return db.prepare(`UPDATE payouts SET status = 'approved', coin_units = ?, approved_at = COALESCE(approved_at, ?), approved_by = ? WHERE id = ? AND status IN ('requested', 'approved')`)
+    return db.prepare(`UPDATE payouts SET status = 'approved', coin_units = ?, approved_at = COALESCE(approved_at, ?), approved_by = ? WHERE id = ? AND status IN ('requested', 'approved') AND tx IS NULL`)
       .run(String(units), now(), by, pid).changes > 0;
   },
   setPayoutTx: (pid, txid) => db.prepare(`UPDATE payouts SET tx = ? WHERE id = ? AND status = 'approved'`).run(txid, pid),
   setPayoutMsg: (pid, loc) => db.prepare('UPDATE payouts SET msg = ? WHERE id = ?').run(loc, pid),
   approvedPayouts: () => db.prepare(`SELECT * FROM payouts WHERE status = 'approved' ORDER BY id`).all(),
-  resolvePayout(pid, paid, txid = null) {
+  resolvePayout(pid, paid, txid = null, { refund = true } = {}) {
     return tx(() => {
       const p = suppliers.payout(pid);
       if (!p || !['requested', 'approved'].includes(p.status)) return null;
-      db.prepare('UPDATE payouts SET status = ?, tx = COALESCE(?, tx), resolved_at = ? WHERE id = ?').run(paid ? 'paid' : 'rejected', txid, now(), pid);
-      if (!paid) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(p.amount_cents, p.supplier_id);
-      return p;
+      if (!paid && p.tx) return null;
+      const shouldRefund = !paid && (refund || p.status === 'requested');
+      db.prepare('UPDATE payouts SET status = ?, tx = COALESCE(?, tx), resolved_at = ?, refunded = ? WHERE id = ?').run(paid ? 'paid' : 'rejected', txid, now(), shouldRefund ? 1 : 0, pid);
+      if (shouldRefund) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(p.amount_cents, p.supplier_id);
+      return suppliers.payout(pid);
+    });
+  },
+  markRejectedPaid(pid, txid = null) {
+    return tx(() => {
+      const p = suppliers.payout(pid);
+      if (!p || p.status !== 'rejected' || p.refunded) return null;
+      if (!db.prepare(`UPDATE payouts SET status = 'paid', tx = COALESCE(?, tx), resolved_at = ? WHERE id = ? AND status = 'rejected' AND COALESCE(refunded, 0) = 0`).run(txid, now(), pid).changes) return null;
+      return suppliers.payout(pid);
+    });
+  },
+  refundRejectedPayout(pid) {
+    return tx(() => {
+      const p = suppliers.payout(pid);
+      if (!p || p.status !== 'rejected' || p.refunded) return null;
+      if (!db.prepare(`UPDATE payouts SET refunded = 1 WHERE id = ? AND status = 'rejected' AND COALESCE(refunded, 0) = 0`).run(pid).changes) return null;
+      db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(p.amount_cents, p.supplier_id);
+      return suppliers.payout(pid);
     });
   },
 };
@@ -464,6 +492,9 @@ const funds = {
   /** Global pause: nothing moves into balances and no payouts can be requested or marked paid. */
   paused: () => setting.get('funds.paused') === '1',
   setPaused: (on) => setting.set('funds.paused', on ? '1' : '0'),
+  /** Whether rejecting an approved payout refunds supplier balance automatically ('auto') or requires a separate manual step ('manual'). */
+  payoutRefundMode: () => setting.get('funds.payout_refund') || (config.shop.payoutAutoRefund ? 'auto' : 'manual'),
+  setPayoutRefundMode: (mode) => setting.set('funds.payout_refund', mode === 'auto' ? 'auto' : 'manual'),
   /** Is this supplier's money blocked, either by the global pause or a freeze on them? */
   blocked: (supplierId) => funds.paused() || Boolean(suppliers.get(supplierId)?.frozen),
   /** Why a supplier can't be paid right now: 'report' (a buyer's report is open), 'owes' (their balance is below zero) or null. */

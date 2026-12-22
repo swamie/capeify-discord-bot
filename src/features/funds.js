@@ -1,5 +1,6 @@
 // Staff money controls: freeze one order's supplier money, freeze a supplier, or pause all payouts.
 const { Card, button, note, usd, ButtonStyle, asEdit, t } = require('../ui');
+const ansi = require('../ansi');
 const { funds, orders, suppliers } = require('../db');
 const guild = require('../guild');
 
@@ -32,8 +33,28 @@ async function releaseOrder(client, orderId, by) {
 
 function statusCard() {
   const s = funds.summary();
+  const mode = funds.payoutRefundMode();
+  if (ansi.enabled()) {
+    const head = ansi.block([
+      `Payouts:          ${s.paused ? ansi.red('paused') : ansi.green('running')}`,
+      `Reject refund:    ${mode === 'manual' ? ansi.green('manual') : ansi.yellow('auto')}`,
+      `On hold:          ${s.heldCents > 0 ? ansi.yellow(usd(s.heldCents)) : usd(0)}`,
+      `Payouts waiting:  ${s.openPayouts.n ? ansi.yellow(`${s.openPayouts.n} (${usd(s.openPayouts.s)})`) : '0 ($0)'}`,
+    ]);
+    const fo = s.frozenOrders.length
+      ? ansi.block(s.frozenOrders.map((r) => `${ansi.red(`#${r.order_id}`)}  ${usd(r.cents)}`))
+      : 'None';
+    const fs = s.frozenSuppliers.length
+      ? ansi.block(s.frozenSuppliers.map((r) => `${ansi.red(r.user_id)}  balance ${usd(r.balance_cents)}`))
+      : 'None';
+    const cardColor = s.paused || s.frozenOrders.length || s.frozenSuppliers.length ? ansi.NEON.red
+      : s.openPayouts.n || s.heldCents > 0 ? ansi.NEON.yellow : ansi.NEON.green;
+    return new Card().color(cardColor).text('### Supplier money').text(head).divider()
+      .text(`**Frozen orders**\n${fo}`).text(`**Frozen suppliers**\n${fs}`).payload({ ephemeral: true });
+  }
   const lines = [
     `**Payouts:** ${s.paused ? 'paused' : 'running'}`,
+    `**Approved payout reject refund:** ${mode}`,
     `**On hold:** ${usd(s.heldCents)}`,
     `**Payout requests waiting:** ${s.openPayouts.n} (${usd(s.openPayouts.s)})`,
   ];
@@ -52,6 +73,15 @@ async function command(interaction) {
   const client = interaction.client;
 
   if (sub === 'status') return interaction.reply(statusCard());
+  if (sub === 'refund') {
+    if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
+    const mode = interaction.options.getString('mode') === 'auto' ? 'auto' : 'manual';
+    funds.setPayoutRefundMode(mode);
+    await guild.log(client, new Card().text(`Approved payout reject refund mode set to **${mode}** by <@${by}>.`).payload(), 'suppliers');
+    return interaction.reply(note(mode === 'auto'
+      ? 'Set to **auto**. Rejecting an approved payout now credits the supplier balance back automatically if the chain check shows no transfer.'
+      : 'Set to **manual**. Rejecting an approved payout no longer credits the supplier balance back until a payout owner presses **Credit balance back**.'));
+  }
   if (sub === 'hold' || sub === 'release') {
     const id = interaction.options.getInteger('order');
     if (!orders.get(id)) return interaction.reply(note('No order with that number.'));
