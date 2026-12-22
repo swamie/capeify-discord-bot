@@ -36,17 +36,17 @@ function statusCard() {
   const mode = funds.payoutRefundMode();
   if (ansi.enabled()) {
     const head = ansi.block([
-      `${ansi.white('Payouts:')}          ${s.paused ? ansi.red('paused') : ansi.green('running')}`,
-      `${ansi.white('Reject refund:')}    ${mode === 'manual' ? ansi.green('manual') : ansi.yellow('auto')}`,
-      `${ansi.white('On hold:')}          ${s.heldCents > 0 ? ansi.yellow(usd(s.heldCents)) : ansi.gray(usd(0))}`,
-      `${ansi.white('Payouts waiting:')}  ${s.openPayouts.n ? ansi.yellow(`${s.openPayouts.n} (${usd(s.openPayouts.s)})`) : ansi.gray('0 ($0)')}`,
+      `Payouts:          ${s.paused ? ansi.red('paused') : ansi.green('running')}`,
+      `Reject refund:    ${mode === 'manual' ? ansi.green('manual') : ansi.yellow('auto')}`,
+      `On hold:          ${s.heldCents > 0 ? ansi.yellow(usd(s.heldCents)) : usd(0)}`,
+      `Payouts waiting:  ${s.openPayouts.n ? ansi.yellow(`${s.openPayouts.n} (${usd(s.openPayouts.s)})`) : '0 ($0)'}`,
     ]);
     const fo = s.frozenOrders.length
       ? ansi.block(s.frozenOrders.map((r) => `${ansi.red(`#${r.order_id}`)}  ${usd(r.cents)}`))
-      : ansi.block([ansi.gray('None')]);
+      : 'None';
     const fs = s.frozenSuppliers.length
       ? ansi.block(s.frozenSuppliers.map((r) => `${ansi.red(r.user_id)}  balance ${usd(r.balance_cents)}`))
-      : ansi.block([ansi.gray('None')]);
+      : 'None';
     return new Card().text('### Supplier money').text(head).divider()
       .text(`**Frozen orders**\n${fo}`).text(`**Frozen suppliers**\n${fs}`).payload({ ephemeral: true });
   }

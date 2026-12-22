@@ -29,27 +29,24 @@ function statusCard(rows, { tested = true, top = '' } = {}) {
   if (ansi.enabled()) {
     const tokState = (h) => (h === 'working' ? ansi.green(h) : h === 'expired' || h === 'error' ? ansi.red(h) : ansi.yellow(h));
     const workingStr = !rows.length ? ansi.red('none loaded')
-      : working === rows.length ? ansi.green(`${working} of ${rows.length} working`)
-        : working > 0 ? ansi.yellow(`${working} of ${rows.length} working`)
-          : ansi.red(`0 of ${rows.length} working`);
+      : `${working} of ${rows.length} ${working === rows.length ? ansi.green('working') : working > 0 ? ansi.yellow('working') : ansi.red('working')}`;
     const headBlock = ansi.block([
-      top ? ansi.cyan(top) : null,
-      `${ansi.white('Microsoft checker:')} ${on ? ansi.green('on') : ansi.red('off (codeCheck.microsoft.enabled in config.json)')}`,
-      `${ansi.white('Tokens:')}            ${workingStr}`,
+      top || null,
+      `Microsoft checker: ${on ? ansi.green('on') : ansi.red('off (codeCheck.microsoft.enabled in config.json)')}`,
+      `Tokens: ${workingStr}`,
     ]);
     const listBlock = rows.length
       ? ansi.block(rows.map((r) => {
         const tag = r.n != null ? `#${r.n}` : (r.label || 'account');
-        const http = r.http ? ` ${r.http >= 400 ? ansi.red(`(${r.http})`) : ansi.gray(`(${r.http})`)}` : '';
-        const when = tested ? '' : ansi.gray(`, checked ${ago(r.checkedAt)}`);
-        return `${ansi.white(tag)} ${ansi.cyan(r.masked)} ${tokState(r.health)}${http}${when}`;
+        const http = r.http ? ` (${r.http})` : '';
+        const when = tested ? '' : `, checked ${ago(r.checkedAt)}`;
+        return `${tag} ${r.masked} ${tokState(r.health)}${http}${when}`;
       }))
       : 'None yet. Add checker accounts on the server (MS-TOKENS.md), or tokens by hand with `/tokens add`.';
     const accBlock = accs.length
       ? ansi.block(accs.flatMap((a) => {
         const badge = a.state === 'ok' ? (a.fresh ? ansi.green('[ok]') : ansi.yellow('[stale]')) : ansi.red('[down]');
-        const st = a.state === 'ok' ? ansi.green(a.state) : ansi.red(a.state);
-        const line = `${badge} ${ansi.white(a.name)} ${st}, token ${a.hasToken ? ago(a.tokenAt) : ansi.red('none')}`;
+        const line = `${badge} ${a.name} ${a.state}, token ${a.hasToken ? ago(a.tokenAt) : ansi.red('none')}`;
         return a.state !== 'ok' && a.note ? [line, `  ${ansi.red(a.note)}`] : [line];
       }))
       : '-# No checker accounts yet. Add them on the server: `sudo bash scripts/ms-accounts.sh add`';
@@ -116,9 +113,9 @@ async function command(interaction) {
     if (ansi.enabled()) {
       const stColor = r.state === 'ok' ? ansi.green : r.state === 'bad' ? ansi.red : ansi.yellow;
       const aLines = [
-        `${ansi.white('Code:')}       ${ansi.cyan(masked)}`,
-        `${ansi.white('Result:')}     ${stColor(resultLabel)}${r.reason ? ` (${r.reason})` : ''}`,
-        ids ? `${ansi.white('Product id:')} ${ansi.cyan(ids)}` : null,
+        `Code:       ${masked}`,
+        `Result:     ${stColor(resultLabel)}${r.reason ? ` (${r.reason})` : ''}`,
+        ids ? `Product id: ${ids}` : null,
       ];
       if (sub === 'learn') {
         if (!r.ids) aLines.push(ansi.red("Microsoft's reply has no product id, so there's nothing to learn from."));
@@ -128,9 +125,9 @@ async function command(interaction) {
         }
       } else if (r.state === 'ok' || r.raw) {
         const who = codecheck.identify(r);
-        if (who.product) aLines.push(`${ansi.white('Cape:')}       ${ansi.green(who.product.label)} ${ansi.gray(`(from ${who.how})`)}`);
-        else if (who.capeName) aLines.push(`${ansi.white('Cape:')}       ${ansi.yellow(`"${who.capeName}" (not a cape the shop sells)`)}`);
-        else aLines.push(`${ansi.white('Cape:')}       ${ansi.yellow("couldn't tell")} ${ansi.gray(`(teach with /tokens learn)`)}`);
+        if (who.product) aLines.push(`Cape:       ${ansi.green(who.product.label)} (from ${who.how})`);
+        else if (who.capeName) aLines.push(`Cape:       ${ansi.yellow(`"${who.capeName}" (not a cape the shop sells)`)}`);
+        else aLines.push(`Cape:       ${ansi.yellow("couldn't tell")} (teach with /tokens learn)`);
       }
       const card = new Card().text(ansi.block(aLines));
       if (r.raw) {

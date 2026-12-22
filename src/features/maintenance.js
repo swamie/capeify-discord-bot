@@ -524,9 +524,9 @@ async function command(interaction) {
     const inArchive = g.channels.cache.filter((c) => arcs.includes(c.parentId)).size;
     if (ansi.enabled()) {
       const rows = [
-        `${ansi.white('Maintenance:')} ${state === 'off' ? ansi.green('off') : ansi.yellow('on')}`,
-        `${ansi.white('Archived:')}    ${inArchive} channels in ${arcs.length} hidden categor${arcs.length === 1 ? 'y' : 'ies'}`,
-        state === 'on' ? `${ansi.white('Unarchived:')}  ${ansi.yellow(String(toArchive(g).length))}` : null,
+        `Maintenance: ${state === 'off' ? ansi.green('off') : ansi.yellow('on')}`,
+        `Archived:    ${inArchive} channels in ${arcs.length} hidden categor${arcs.length === 1 ? 'y' : 'ies'}`,
+        state === 'on' ? `Unarchived:  ${ansi.yellow(String(toArchive(g).length))}` : null,
       ];
       return interaction.reply(note([
         '### Maintenance mode',

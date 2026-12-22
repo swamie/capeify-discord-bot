@@ -223,10 +223,10 @@ async function run(interaction) {
       if (ansi.enabled()) {
         const rows = guild.KEYS.map((k) => {
           const val = guild.get(k);
-          return `${ansi.cyan(k.padEnd(18))} ${val ? ansi.green('set') + ' ' + ansi.gray(val) : ansi.red('not set')}`;
+          return `${k.padEnd(18)} ${val ? `${ansi.green('set')} (${val})` : ansi.red('not set')}`;
         });
-        rows.push(`${ansi.cyan('delivery'.padEnd(18))} ${ansi.green(shop.deliveryMode())} ${ansi.gray(`(${DELIVERY[shop.deliveryMode()]})`)}`);
-        rows.push(`${ansi.cyan('debug.ansi'.padEnd(18))} ${ansi.green('on')}`);
+        rows.push(`${'delivery'.padEnd(18)} ${ansi.green(shop.deliveryMode())} (${DELIVERY[shop.deliveryMode()]})`);
+        rows.push(`${'debug.ansi'.padEnd(18)} ${ansi.green('on')}`);
         return interaction.reply(note(`### Server setup\n${ansi.block(rows)}`));
       }
       const lines = guild.KEYS.map((k) => `**${k}**: ${guild.get(k) ? (k.endsWith('Role') ? `<@&${guild.get(k)}>` : `<#${guild.get(k)}>`) : 'not set'}`);
@@ -405,10 +405,10 @@ async function run(interaction) {
         const stColor = o.status === 'delivered' ? ansi.green : o.status === 'pending' ? ansi.yellow : ansi.red;
         const codeColor = (st) => (st === 'sold' || st === 'available' ? ansi.green(st) : st === 'reserved' ? ansi.yellow(st) : ansi.red(st));
         const rows = [
-          `${ansi.cyan('Order')}   ${ansi.white(`#${o.id}`)}  ${stColor(o.status)}`,
-          `${ansi.cyan('Item')}    ${o.quantity}x ${products.get(o.product_id)?.name || 'cape'}  ${ansi.white(usdExact(o.total_cents))} in ${o.coin.toUpperCase()}`,
-          `${ansi.cyan('Payment')} ${o.provider || '-'} ${o.payment_id || ''}`.trimEnd(),
-          ...cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : ansi.gray('Never sent:')} ${codeColor(c.status)}  ${usd(c.price_cents)}  ${c.supplier_id === 'house' ? 'House' : `supplier ${c.supplier_id}`}`),
+          `Order   #${o.id}  ${stColor(o.status)}`,
+          `Item    ${o.quantity}x ${products.get(o.product_id)?.name || 'cape'}  ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
+          `Payment ${o.provider || '-'} ${o.payment_id || ''}`.trimEnd(),
+          ...cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${codeColor(c.status)}  ${usd(c.price_cents)}  ${c.supplier_id === 'house' ? 'House' : `supplier ${c.supplier_id}`}`),
         ];
         return interaction.reply(note([
           `### Order #${o.id}`,

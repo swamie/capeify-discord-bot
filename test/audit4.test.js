@@ -373,6 +373,7 @@ test('/new debug formatting toggles Discord ANSI colors on and off (off by defau
   ]));
   assert.match(onCard, /```ansi/);
   assert.match(onCard, /\\u001b\[1;32mworking/);
+  assert.doesNotMatch(onCard, /\\u001b\[1;31m\(404\)/, 'normal 404 probe status stays uncolored');
   assert.match(onCard, /\\u001b\[1;31mexpired/);
   assert.match(onCard, /\\u001b\[1;33mrate limited/);
   assert.match(text(fundsFeat.statusCard()), /```ansi/);
