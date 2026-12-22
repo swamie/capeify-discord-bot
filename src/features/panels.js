@@ -164,11 +164,12 @@ function giveawayCard(g, endedWinners) {
   const ends = `<t:${Math.floor(g.ends_at / 1000)}:R>`;
   const c = new Card().banner('strip-giveaway').text(t('giveaway.title', { prize: g.prize }));
   if (endedWinners) {
-    const list = endedWinners.length ? endedWinners.map((u) => `<@${u}>`).join(', ') : t('giveaway.no_entries');
+    const list = endedWinners.length ? endedWinners.map((u) => `<@${u}>`).join(', ') : t(g.tag_only ? 'giveaway.no_tagged' : 'giveaway.no_entries');
     c.text(t('giveaway.ended_body', { ends, winnerlist: list }));
   } else {
     c.text(t('giveaway.body', { ends, winners: g.winners, entries, host: `<@${g.host_id}>` }));
-    if (tag.bonusEntries()) c.text(t('giveaway.tag_note', { bonus: tag.bonusEntries() }));
+    if (g.tag_only) c.text(t('giveaway.tag_only_note'));
+    else if (tag.bonusEntries()) c.text(t('giveaway.tag_note', { bonus: tag.bonusEntries() }));
     c.row(button(`gw:enter:${g.id}`, t('giveaway.enter_button'), ButtonStyle.Success));
   }
   return c;
@@ -184,19 +185,55 @@ async function startGiveaway(interaction) {
   if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
   const ms = parseDuration(interaction.options.getString('duration'));
   if (!ms) return interaction.reply(note('Use a duration like 30m, 12h or 3d.'));
-  const id = giveaways.add(interaction.options.getString('prize'), interaction.options.getInteger('winners') || 1, interaction.user.id, Date.now() + ms);
+  const id = giveaways.add(interaction.options.getString('prize'), interaction.options.getInteger('winners') || 1, interaction.user.id, Date.now() + ms, interaction.options.getBoolean('tag_only') ?? false);
   const msg = await interaction.channel.send(giveawayCard(giveaways.get(id)).payload());
   giveaways.setMessage(id, interaction.channel.id, msg.id);
   return interaction.reply(note('Giveaway started.'));
 }
 
-async function endGiveaways(client) {
-  for (const g of giveaways.due()) {
-    giveaways.end(g.id);
-    const pool = giveaways.entries(g.id);
+/** Takes entries out of tag-only giveaways when the member no longer wears the tag (or left). They can enter again with it on. */
+async function checkTagEntries(client) {
+  for (const g of giveaways.openTagOnly()) {
+    const before = giveaways.entries(g.id); // read first: someone who enters during the check isn't judged on an older list
+    if (!before.length) continue;
     const ch = await client.channels.fetch(g.channel_id).catch(() => null);
-    const bonus = tag.bonusEntries();
-    const tagged = bonus && pool.length && ch?.guildId ? await tag.wearers(client, ch.guildId) : null;
+    const tagged = ch?.guildId ? await tag.wearers(client, ch.guildId) : null;
+    if (!tagged || giveaways.get(g.id).ended) continue;
+    const out = before.filter((u) => !tagged.has(u));
+    if (!out.length) continue;
+    for (const u of out) giveaways.drop(g.id, u);
+    const msg = await ch.messages.fetch(g.message_id).catch(() => null);
+    if (msg && !giveaways.get(g.id).ended) await msg.edit({ ...asEdit(giveawayCard(g).payload()), attachments: [] }).catch(() => {});
+  }
+}
+
+let ending = false;
+const waiting = new Set(); // tag-only giveaways staff were told about
+/** Without the member list nobody can be checked, so a tag-only draw waits instead of guessing. */
+async function drawWaits(client, g) {
+  if (waiting.has(g.id)) return;
+  waiting.add(g.id);
+  await guild.log(client, new Card().text(`Giveaway **${g.prize}** is over, but the bot couldn't check who wears the server tag. It keeps trying and draws as soon as it can.`).payload(), 'actions');
+}
+async function endGiveaways(client) {
+  if (ending) return;
+  ending = true;
+  try { await endDue(client); } finally { ending = false; }
+}
+async function endDue(client) {
+  for (const g of giveaways.due()) {
+    let pool = giveaways.entries(g.id);
+    let gone = false;
+    const ch = await client.channels.fetch(g.channel_id).catch((e) => { gone = e.code === 10003; return null; });
+    if (gone) { giveaways.end(g.id); waiting.delete(g.id); continue; } // its channel was deleted: nowhere to draw
+    const bonus = g.tag_only ? 0 : tag.bonusEntries(); // everyone left in a tag-only draw wears it, so the odds are equal
+    const tagged = (g.tag_only || bonus) && pool.length && ch?.guildId ? await tag.wearers(client, ch.guildId) : null;
+    if (g.tag_only && pool.length) {
+      if (!tagged) { await drawWaits(client, g); continue; }
+      pool = pool.filter((u) => tagged.has(u));
+    }
+    giveaways.end(g.id);
+    waiting.delete(g.id);
     const winners = tag.drawWinners(pool, g.winners, (u) => 1 + (tagged?.has(u) ? bonus : 0));
     const msg = ch && (await ch.messages.fetch(g.message_id).catch(() => null));
     if (msg) await msg.edit({ ...asEdit(giveawayCard(g, winners).payload()), attachments: [] }).catch(() => {});
@@ -294,15 +331,19 @@ async function handle(interaction) {
   if (id.startsWith('gw:enter:')) {
     const g = giveaways.get(Number(id.split(':')[2]));
     if (!g || g.ended) return interaction.reply(note(t('common.error')));
+    if (g.ends_at <= Date.now()) return interaction.reply(note(t('giveaway.closed')));
+    // The tag itself is checked, not the tag role: the role is only updated every half hour. Leaving is always allowed.
+    if (g.tag_only && !giveaways.entered(g.id, uid) && !tag.wearsUser(interaction.user, interaction.guildId)) return interaction.reply(note(t('giveaway.need_tag')));
     const joined = giveaways.toggle(g.id, uid);
     const bonus = tag.bonusEntries();
-    const key = !joined ? 'giveaway.left' : bonus && tag.wearsUser(interaction.user, interaction.guildId) ? 'giveaway.entered_tag' : 'giveaway.entered';
+    const key = !joined ? 'giveaway.left' : g.tag_only ? 'giveaway.entered_tag_only' : bonus && tag.wearsUser(interaction.user, interaction.guildId) ? 'giveaway.entered_tag' : 'giveaway.entered';
     await interaction.reply(note(t(key, { bonus, entries: 1 + bonus })));
+    if (giveaways.get(g.id).ended) return; // drawn meanwhile: don't put the running card back over the winners
     return interaction.message.edit({ ...asEdit(giveawayCard(g).payload()), attachments: [] }).catch(() => {});
   }
 }
 
 module.exports = {
   welcomePanel, rolesPanel, capeRole, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel,
-  middlemanFee, startGiveaway, endGiveaways, handle, giveawayCard, ticketButtons,
+  middlemanFee, startGiveaway, endGiveaways, checkTagEntries, handle, giveawayCard, ticketButtons,
 };
