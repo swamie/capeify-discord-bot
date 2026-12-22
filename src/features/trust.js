@@ -410,7 +410,8 @@ async function command(interaction) {
         `Stock:    ${live} live  hold ${usd(suppliers.pendingCents(user.id))}  balance ${bal}  (${trust.holdHours(user.id)}h)`,
         `Reports:  ${reports === 'none' ? 'none' : ansi.yellow(reports)}`,
       ];
-      return interaction.reply(note(`**<@${user.id}>**\n${ansi.block(rows)}`));
+      const cardColor = s.status === 'banned' || s.frozen || s.balance_cents < 0 ? ansi.NEON.red : s.status === 'approved' && s.trusted ? ansi.NEON.green : ansi.NEON.yellow;
+      return interaction.reply(new Card().color(cardColor).text(`**<@${user.id}>**\n${ansi.block(rows)}`).payload({ ephemeral: true }));
     }
     return interaction.reply(note([
       `**<@${user.id}>**, ${s.status}${s.frozen ? ', frozen' : ''}`,

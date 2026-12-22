@@ -202,15 +202,19 @@ async function run(interaction) {
       const on = Boolean(interaction.options.getBoolean('enabled'));
       ansi.setEnabled(on);
       if (on) {
-        return interaction.reply(note([
+        return interaction.reply(new Card().color(ansi.NEON.green).text([
           '### Debug ANSI formatting enabled',
           ansi.block([
             `${ansi.green('OK')}      working / delivered / running`,
-            `${ansi.yellow('WARN')}    stale / pending / rate limited`,
-            `${ansi.red('ERROR')}   expired / failed / paused / banned`,
+            `${ansi.yellow('WARN')}  stale / pending / rate limited`,
+            `${ansi.red('ERROR')} expired / failed / paused / banned`,
+            '',
+            `Palette: ${ansi.raw('1;32', '32:green')} ${ansi.raw('1;36', '36:cyan')} ${ansi.raw('1;34', '34:blue')} ${ansi.raw('1;35', '35:pink')} ${ansi.raw('1;33', '33:yellow')} ${ansi.raw('1;31', '31:red')}`,
+            `Pills:   ${ansi.raw('1;47;32', ' green/w ')} ${ansi.raw('1;41;37', ' white/red ')} ${ansi.raw('1;45;37', ' white/ind ')} ${ansi.raw('1;40;36', ' cyan/dark ')}`,
           ]),
+          '-# Discord ANSI only has 8 fixed Solarized colors (no custom neon hex inside code blocks), so status cards also use a true neon hex left border.',
           '-# Run `/new debug formatting enabled:False` to switch back (for Discord Phoenix).',
-        ].join('\n')));
+        ].join('\n')).payload({ ephemeral: true }));
       }
       return interaction.reply(note('Debug ANSI formatting **disabled**. Status and debug views now use standard formatting.'));
     }
@@ -410,11 +414,12 @@ async function run(interaction) {
           `Payment ${o.provider || '-'} ${o.payment_id || ''}`.trimEnd(),
           ...cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${codeColor(c.status)}  ${usd(c.price_cents)}  ${c.supplier_id === 'house' ? 'House' : `supplier ${c.supplier_id}`}`),
         ];
-        return interaction.reply(note([
+        const cardColor = o.status === 'delivered' ? ansi.NEON.green : o.status === 'pending' ? ansi.NEON.yellow : ansi.NEON.red;
+        return interaction.reply(new Card().color(cardColor).text([
           `### Order #${o.id}`,
           `Buyer: <@${o.user_id}>${o.channel_id ? ` · Ticket: <#${o.channel_id}>` : ''}`,
           ansi.block(rows),
-        ].join('\n')));
+        ].join('\n')).payload({ ephemeral: true }));
       }
       return interaction.reply(note([
         `### Order #${o.id}`,

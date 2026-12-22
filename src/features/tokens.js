@@ -50,7 +50,10 @@ function statusCard(rows, { tested = true, top = '' } = {}) {
         return a.state !== 'ok' && a.note ? [line, `  ${ansi.red(a.note)}`] : [line];
       }))
       : '-# No checker accounts yet. Add them on the server: `sudo bash scripts/ms-accounts.sh add`';
-    return new Card().text('### Code checker tokens').text(headBlock).divider().text(listBlock).divider().text(`**Checker accounts** (renewed every 6 hours)\n${accBlock}`).text(tip)
+    const anyDown = !on || !rows.length || working === 0 || accs.some((a) => a.state !== 'ok');
+    const anyWarn = !anyDown && (working < rows.length || accs.some((a) => !a.fresh));
+    const cardColor = anyDown ? ansi.NEON.red : anyWarn ? ansi.NEON.yellow : ansi.NEON.green;
+    return new Card().color(cardColor).text('### Code checker tokens').text(headBlock).divider().text(listBlock).divider().text(`**Checker accounts** (renewed every 6 hours)\n${accBlock}`).text(tip)
       .row(button('tokens:test', 'Test all now', ButtonStyle.Secondary), button('tokens:add', 'Add tokens', ButtonStyle.Primary))
       .payload({ ephemeral: true });
   }

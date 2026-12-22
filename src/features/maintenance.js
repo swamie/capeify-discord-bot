@@ -528,11 +528,11 @@ async function command(interaction) {
         `Archived:    ${inArchive} channels in ${arcs.length} hidden categor${arcs.length === 1 ? 'y' : 'ies'}`,
         state === 'on' ? `Unarchived:  ${ansi.yellow(String(toArchive(g).length))}` : null,
       ];
-      return interaction.reply(note([
+      return interaction.reply(new Card().color(state === 'off' ? ansi.NEON.green : ansi.NEON.yellow).text([
         '### Maintenance mode',
         S.get('channel') ? `Maintenance channel: <#${S.get('channel')}>` : '',
         ansi.block(rows),
-      ].filter(Boolean).join('\n')));
+      ].filter(Boolean).join('\n')).payload({ ephemeral: true }));
     }
     return interaction.reply(note([
       `### Maintenance mode is **${state}**`,

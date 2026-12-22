@@ -47,7 +47,9 @@ function statusCard() {
     const fs = s.frozenSuppliers.length
       ? ansi.block(s.frozenSuppliers.map((r) => `${ansi.red(r.user_id)}  balance ${usd(r.balance_cents)}`))
       : 'None';
-    return new Card().text('### Supplier money').text(head).divider()
+    const cardColor = s.paused || s.frozenOrders.length || s.frozenSuppliers.length ? ansi.NEON.red
+      : s.openPayouts.n || s.heldCents > 0 ? ansi.NEON.yellow : ansi.NEON.green;
+    return new Card().color(cardColor).text('### Supplier money').text(head).divider()
       .text(`**Frozen orders**\n${fo}`).text(`**Frozen suppliers**\n${fs}`).payload({ ephemeral: true });
   }
   const lines = [
