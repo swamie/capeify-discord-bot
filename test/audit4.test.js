@@ -239,7 +239,7 @@ test('middleman.opened has no leaked Tiers heading and malformed timestamps do n
       return m;
     } },
   };
-  const out = await transcripts.build(ch, 'owner', '1', 'staff');
+  const out = await transcripts.build(ch, { ownerId: '1', ownerName: 'owner', closedBy: 'staff' });
   assert.match(out.html, /&lt;t:9999999999999:R&gt;/);
   assert.match(out.html, /2023-11-14/);
 });
@@ -274,14 +274,68 @@ test('ensureCapeRole deduplicates concurrent creates and never makes the role me
   assert.equal(added[0][1], added[1][1]);
 });
 
-test('/stealemoji rejects private/loopback URLs and redirects', async () => {
+test('/stealemoji rejects private/loopback URLs, IPv4-mapped IPv6 literals, and redirects', async () => {
   await assert.rejects(() => emoji._test.assertPublicUrl('http://127.0.0.1/a.png'));
   await assert.rejects(() => emoji._test.assertPublicUrl('https://127.0.0.1/a.png'));
   await assert.rejects(() => emoji._test.assertPublicUrl('https://169.254.169.254/latest/meta-data/'));
+  await assert.rejects(() => emoji._test.assertPublicUrl('https://[::ffff:127.0.0.1]/a.png'));
+  await assert.rejects(() => emoji._test.assertPublicUrl('https://[::ffff:169.254.169.254]/a.png'));
+  await assert.rejects(() => emoji._test.assertPublicUrl('https://[::ffff:10.0.0.1]/a.png'));
   await assert.rejects(() => emoji._test.assertPublicUrl('https://localhost/x.png'));
   emoji._test.setFetch(async () => new Response('', { status: 302, headers: { location: 'http://127.0.0.1:8080/secret.png' } }));
   const res = await emoji.getImage({ url: 'https://example.com/start.png' });
   assert.equal(res.error, "couldn't download that link");
-  await new Promise((r) => setTimeout(r, 3500));
+});
+
+test('web state_price_changed_body copy exists and manual-rejected payout can be reconciled via Mark paid', async () => {
+  assert.ok(content.t('web.state_price_changed_body').length > 20);
+  const c = fakeClient();
+  suppliers.setStatus('s-rec', 'approved');
+  db.prepare(`UPDATE suppliers SET balance_cents = 1500 WHERE user_id = 's-rec'`).run();
+  const pidRec = suppliers.requestPayout('s-rec', 1500, 'ltc', 'ltc1qreconcile');
+  suppliers.approvePayout(pidRec, '20000000', PAYER);
+  wallet._test.setFetch(async () => json([]));
+  const rej = strictInteraction(c, PAYER, { customId: `sup:reject:${pidRec}` });
+  await sup.handle(rej);
+  assert.equal(suppliers.payout(pidRec).status, 'rejected');
+  assert.equal(suppliers.payout(pidRec).refunded, 0);
+  assert.match(rej.said[0], /Credit balance back/);
+  assert.match(rej.said[0], /Mark paid/);
+
+  // Coins later appear on chain: Credit balance back refuses and points to Mark paid; Mark paid reconciles to paid.
+  wallet._test.setFetch(async () => json([{ txid: 'ltc-late-tx', status: { confirmed: true, block_time: Math.floor(Date.now() / 1000) }, vout: [{ scriptpubkey_address: 'ltc1qreconcile', value: 20000000 }] }]));
+  const ref = strictInteraction(c, PAYER, { customId: `sup:refund:${pidRec}` });
+  await sup.handle(ref);
+  assert.match(ref.said[0], /Mark paid/);
+  assert.equal(suppliers.payout(pidRec).refunded, 0);
+
+  const paid = strictInteraction(c, PAYER, { customId: `sup:paid:${pidRec}` });
+  await sup.handle(paid);
+  assert.equal(suppliers.payout(pidRec).status, 'paid');
+  assert.equal(suppliers.payout(pidRec).tx, 'ltc-late-tx');
+});
+
+test('web email.sendCodes({ force: true }) resends after replacement and replaceById credits immediately at 0h hold', async () => {
+  const email = require('../src/store/email');
+  process.env.RESEND_API_KEY = 're_test';
+  const sent = [];
+  email._test.setFetch(async (url, opts) => { sent.push(JSON.parse(opts.body)); return { ok: true }; });
+  db.prepare(`UPDATE codes SET status = 'removed' WHERE status = 'available'`).run();
+  suppliers.setStatus('s-r1', 'approved');
+  suppliers.setStatus('s-r2', 'approved');
+  codes.add(pid, 's-r1', 1000, ['REPM1-00001-11111-22222-33333']);
+  codes.add(pid, 's-r2', 1000, ['REPM2-00002-11111-22222-33333']);
+  const o = orders.reserve('web:em1', pid, 1, 'ltc', 30, { source: 'web', webTokenHash: 'h-em1', webIpHash: 'ip' });
+  orders.update(o.id, { web_email: 'buyer@example.com' });
+  orders.fulfill(o.id);
+  assert.equal(await email.sendCodes(o.id), true);
+  assert.equal(await email.sendCodes(o.id), false, 'duplicate suppressed without force');
+  const r = shop.replaceCode(o.id, 1);
+  assert.equal(r.error, undefined);
+  assert.equal(suppliers.get('s-r2').balance_cents, 900, 'replacement supplier credited immediately at 0h hold');
+  assert.equal(await email.sendCodes(o.id, { force: true }), true, 'force resends updated codes');
+  assert.equal(sent.length, 2);
+  delete process.env.RESEND_API_KEY;
+  await new Promise((res) => setTimeout(res, 3500));
   db.close();
 });

@@ -363,7 +363,7 @@ const orders = {
           db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + hold * 3600000, immediate ? 'released' : 'held');
           if (immediate) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ?, sold_count = sold_count + 1 WHERE user_id = ?').run(share, c.supplier_id);
           else db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
-          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold });
+          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold, immediate });
           sales.record({ ...c, sold_at: t }, o, share);
         } else sales.record({ ...c, sold_at: t }, o, 0);
       }
@@ -461,9 +461,18 @@ const suppliers = {
     return tx(() => {
       const p = suppliers.payout(pid);
       if (!p || !['requested', 'approved'].includes(p.status)) return null;
+      if (!paid && p.tx) return null;
       const shouldRefund = !paid && (refund || p.status === 'requested');
       db.prepare('UPDATE payouts SET status = ?, tx = COALESCE(?, tx), resolved_at = ?, refunded = ? WHERE id = ?').run(paid ? 'paid' : 'rejected', txid, now(), shouldRefund ? 1 : 0, pid);
       if (shouldRefund) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(p.amount_cents, p.supplier_id);
+      return suppliers.payout(pid);
+    });
+  },
+  markRejectedPaid(pid, txid = null) {
+    return tx(() => {
+      const p = suppliers.payout(pid);
+      if (!p || p.status !== 'rejected' || p.refunded) return null;
+      if (!db.prepare(`UPDATE payouts SET status = 'paid', tx = COALESCE(?, tx), resolved_at = ? WHERE id = ? AND status = 'rejected' AND COALESCE(refunded, 0) = 0`).run(txid, now(), pid).changes) return null;
       return suppliers.payout(pid);
     });
   },

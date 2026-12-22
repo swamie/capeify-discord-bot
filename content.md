@@ -2206,6 +2206,9 @@ A code failed our check and there was no other stock to swap in, so the order wa
 ## web.state_setup_failed_body
 We couldn't set up the payment for this order, so it was cancelled. Nothing was charged. Try again in a minute.
 
+## web.state_price_changed_body
+The cheapest code failed our check and the next available code costs more than the total you confirmed, so this order was cancelled and nothing was charged. Return to the shop to order at the current price.
+
 ## web.state_missing
 Order not found
 

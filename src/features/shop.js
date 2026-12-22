@@ -382,8 +382,11 @@ async function screenOrder(client, o, reprice, { maxTotalCents = null } = {}) {
   for (let round = 0; round < 5; round++) {
     const res = await codecheck.checkOrder(o.id);
     if (!res.bad.length) return { ok: true, unknown: res.unknown };
+    let fail = null;
     for (const b of res.bad) {
-      const replacement = orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed', maxTotalCents);
+      const replacement = fail
+        ? (db.prepare(`UPDATE codes SET status = ? WHERE id = ? AND order_id = ? AND status = 'reserved'`).run(b.why === 'live' ? 'bad' : 'removed', b.row.id, o.id), null)
+        : orders.swapBad(o.id, b.row.id, reprice, b.why === 'live' ? 'bad' : 'removed', maxTotalCents);
       if (replacement?.stale) return { ok: false, stale: true, unknown: [] };
       const why = b.why === 'live' ? (b.detail || 'used or invalid') : 'record no longer valid';
       const noteSwap = replacement?.priceChanged ? `Next code exceeds the confirmed total (${usdExact(replacement.total_cents)}).` : replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.';
@@ -392,8 +395,20 @@ async function screenOrder(client, o, reprice, { maxTotalCents = null } = {}) {
         await notifySupplier(client, b.row.supplier_id, t('supply.code_failed_check', { product: products.get(b.row.product_id)?.label || 'cape', why }));
         require('./suppliers').refreshPanel(client, b.row.supplier_id);
       }
-      if (replacement?.priceChanged) return { ok: false, priceChanged: true, total_cents: replacement.total_cents, unknown: [] };
-      if (!replacement) return { ok: false, short: true, unknown: [] };
+      if (!fail && replacement?.priceChanged) fail = { ok: false, priceChanged: true, total_cents: replacement.total_cents, unknown: [] };
+      else if (!fail && !replacement) fail = { ok: false, short: true, unknown: [] };
+    }
+    if (fail) {
+      if (fail.priceChanged) {
+        const cur = orders.get(o.id);
+        const picks = cur ? products.cheapest(cur.product_id, cur.quantity, cur.user_id) : [];
+        if (picks.length >= (cur?.quantity || 0)) {
+          const sub = picks.reduce((s, c) => s + c.price_cents, 0);
+          const { buyerFee } = require('../fees');
+          fail.total_cents = sub + buyerFee(sub, cur.fee_discount || 0);
+        }
+      }
+      return fail;
     }
   }
   return { ok: false, short: false, unknown: [] };
@@ -480,7 +495,11 @@ async function dmSupplierShares(client, shares, p, orderId) {
 async function tellSupplierSold(client, s, p, orderId) {
   const vars = { product: p?.label || 'cape', price: usd(s.price), share: usd(s.share), hold: s.hold, order: orderId, count: s.count || 1 };
   const many = (s.count || 1) > 1;
-  await notifySupplier(client, s.supplierId, t(s.hold > 0 ? (many ? 'supply.sold_many' : 'supply.sold_dm') : (many ? 'supply.sold_many_now' : 'supply.sold_now'), vars));
+  let body;
+  if (s.hold > 0) body = t(many ? 'supply.sold_many' : 'supply.sold_dm', vars);
+  else if (s.immediate === false) body = `${many ? `**${vars.count}** of your **${vars.product}** codes` : `One of your **${vars.product}** codes`} just sold for **${vars.price}** (order #${orderId}). Your **${vars.share}** is on hold while payouts are paused or your account is frozen.`;
+  else body = t(many ? 'supply.sold_many_now' : 'supply.sold_now', vars);
+  await notifySupplier(client, s.supplierId, body);
   await require('./suppliers').refreshPanel(client, s.supplierId);
 }
 
@@ -735,9 +754,12 @@ function replaceById(orderId, codeId) {
     let soldTo = null;
     if (row.supplier_id !== 'house') {
       const share = Math.floor((row.price_cents * (100 - SHOP.houseCutPercent)) / 100);
-      db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at) VALUES (?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + trust.holdHours(row.supplier_id) * 3600000);
-      db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(row.supplier_id);
-      soldTo = { supplierId: row.supplier_id, price: row.price_cents, share, hold: trust.holdHours(row.supplier_id) };
+      const hold = trust.holdHours(row.supplier_id);
+      const immediate = hold <= 0 && !require('../db').funds.blocked(row.supplier_id);
+      db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + hold * 3600000, immediate ? 'released' : 'held');
+      if (immediate) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ?, sold_count = sold_count + 1 WHERE user_id = ?').run(share, row.supplier_id);
+      else db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(row.supplier_id);
+      soldTo = { supplierId: row.supplier_id, price: row.price_cents, share, hold, immediate };
     }
     sales.record(row, o, soldTo?.share ?? 0, true);
     return { code: codes.reveal(row), n: orderCodes(orderId).findIndex((c) => c.id === row.id) + 1, clawed, back, supplier: bad.supplier_id, bad, order: o, soldTo };

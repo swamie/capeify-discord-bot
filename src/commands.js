@@ -179,7 +179,7 @@ const defs = [
 const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild };
 // Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
 const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust',
-  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'funds resume']);
+  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'funds resume', 'funds refund']);
 
 async function run(interaction) {
   const name = interaction.commandName;
@@ -403,7 +403,7 @@ async function run(interaction) {
       // The new code goes to the buyer only (DM + Reveal button). Staff never see it.
       let deliveryNote = '';
       if (o.source === 'web') {
-        const mailed = await require('./store/email').sendCodes(o.id).catch(() => false);
+        const mailed = await require('./store/email').sendCodes(o.id, { force: true }).catch(() => false);
         deliveryNote = mailed ? ' Updated on their website order page and emailed.' : ' Updated on their website order page.';
       } else {
         const sent = await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });

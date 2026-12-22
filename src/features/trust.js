@@ -30,7 +30,7 @@ function reviewCard(r, added, extra = '') {
       `${r.supplier_id === 'house' ? 'Staff' : `<@${r.supplier_id}>`} wants to list **${added}x ${p?.label}** at **${usd(r.price_cents)}** each.`,
       r.supplier_id === 'house' ? 'House stock' : `Supplier: ${s?.strikes || 0} strikes, ${trust.cleanSales(r.supplier_id)} clean sales, ${trust.isTrusted(r.supplier_id) ? 'trusted' : 'not trusted yet'}`,
       `Cheapest ${p?.label} on the shelf now: ${lowest ? usd(lowest) : 'none'}`,
-      extra || ('-# A price far below the rest is a red flag. Approving puts the codes on sale. Their money is held for ' + `${trust.holdHours(r.supplier_id)} hours after each sale.`),
+      extra || (`-# A price far below the rest is a red flag. Approving puts the codes on sale.${trust.holdHours(r.supplier_id) > 0 ? ` Their money is held for ${trust.holdHours(r.supplier_id)} hours after each sale.` : ''}`),
     ].join('\n'))
     .row(button(`vet:ok:${r.id}`, 'Approve listing', ButtonStyle.Success), button(`vet:no:${r.id}`, 'Reject listing', ButtonStyle.Danger))
     .payload();
@@ -313,6 +313,7 @@ async function settleReport(interaction, action, id, r) {
   if (r.code_id && now && now.status !== 'sold') {
     trust.finishReport(id, 'dismissed');
     funds.releaseAfterReport(o.id);
+    if (r.supplier_id && r.supplier_id !== 'house') await require('./suppliers').refreshOpenPayouts(interaction.client, r.supplier_id);
     return done(`Closed: that code was already ${now.status === 'bad' ? 'replaced or refunded' : now.status}, so nothing more is owed`);
   }
 

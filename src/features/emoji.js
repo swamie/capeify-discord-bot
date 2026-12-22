@@ -21,7 +21,18 @@ function isPrivateIp(ip) {
       || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
   }
   const low = ip.toLowerCase();
-  if (low.startsWith('::ffff:')) return isPrivateIp(low.slice(7));
+  if (low.startsWith('::ffff:')) {
+    const rest = low.slice(7);
+    if (net.isIPv4(rest)) return isPrivateIp(rest);
+    const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
+    if (hex) {
+      const hi = parseInt(hex[1], 16);
+      const lo = parseInt(hex[2], 16);
+      return isPrivateIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    return true;
+  }
+  if (low.startsWith('64:ff9b:')) return true;
   return low === '::' || low === '::1' || low.startsWith('fc') || low.startsWith('fd') || /^fe[89ab]/.test(low);
 }
 

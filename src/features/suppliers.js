@@ -964,9 +964,11 @@ async function handle(interaction) {
     if (req.coin_units && coin) {
       let sent = null;
       try { sent = await payouts.check(req, coin); } catch (e) {
-        if (!badAddress(e)) return interaction.followUp(note(t('supply.payout_chain_down', { coin: coin.label, error: e.message })));
+        if (!badAddress(e)) return interaction.followUp(note(`Couldn't check ${coin.label} (${e.message}), so the balance wasn't refunded yet. Try again in a minute, or press **Mark paid** if you already sent it.`));
       }
-      if (sent && sent.state !== 'waiting') return interaction.followUp(note(t('supply.payout_reject_sent', { link: payouts.txLink(coin, sent.tx) })));
+      if (sent && sent.state !== 'waiting') {
+        return interaction.followUp(note(`A payment for payout #${pid} showed up on-chain (${payouts.txLink(coin, sent.tx)}). Press **Mark paid** on this card to record it instead of refunding their balance.`));
+      }
     }
     const p = suppliers.refundRejectedPayout(pid);
     if (!p) return interaction.followUp(note('Already handled.'));
@@ -985,8 +987,13 @@ async function handle(interaction) {
     // An approved payout may already be sent, so Mark paid still works on it. One that was never approved has to wait.
     const stop = paid && req?.status === 'requested' ? payoutStopText(req) : '';
     if (stop) return interaction.reply(note(stop));
-    let txid = null;
-    if (req?.status === 'approved' && req.coin_units) {
+    if (!paid && req?.tx) {
+      const coin = coinById(req.coin);
+      return interaction.reply(note(t('supply.payout_reject_sent', { link: coin ? payouts.txLink(coin, req.tx) : req.tx })));
+    }
+    let txid = req?.tx || null;
+    const manualReconcile = paid && req?.status === 'rejected' && !req.refunded;
+    if ((req?.status === 'approved' || manualReconcile) && req.coin_units) {
       await interaction.deferUpdate();
       const coin = coinById(req.coin);
       let sent = null;
@@ -998,16 +1005,20 @@ async function handle(interaction) {
     }
     const answer = (p) => (interaction.deferred ? interaction.editReply(p) : interaction.update(p));
     const autoRefund = req?.status === 'requested' || funds.payoutRefundMode() === 'auto';
-    const p = suppliers.resolvePayout(pid, paid, txid, { refund: autoRefund });
+    const p = manualReconcile ? suppliers.markRejectedPaid(pid, txid) : suppliers.resolvePayout(pid, paid, txid, { refund: autoRefund });
     if (!p) return interaction.deferred ? interaction.followUp(note('Already handled.')) : interaction.reply(note('Already handled.'));
     if (paid || p.refunded) {
-      await notifySupplier(interaction.client, p.supplier_id, t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) }));
+      const coin = coinById(p.coin);
+      const dm = paid && txid && coin && p.coin_units
+        ? t('supply.payout_paid_dm_tx', { id: pid, amount: usd(p.amount_cents), coinAmount: `${payouts.amountOf(p, coin)} ${coin.label}`, link: payouts.txLink(coin, txid) })
+        : t(paid ? 'supply.payout_paid_dm' : 'supply.payout_rejected_dm', { id: pid, amount: usd(p.amount_cents) });
+      await notifySupplier(interaction.client, p.supplier_id, dm);
       if (!paid) refreshPanel(interaction.client, p.supplier_id);
       return answer({ ...asEdit(new Card().text(`${paid ? 'Paid' : 'Rejected'} payout #${pid}, ${usd(p.amount_cents)} to <@${p.supplier_id}> by <@${uid}>`).payload()), attachments: [] });
     }
     const manualCard = new Card()
-      .text(`Rejected payout #${pid}, ${usd(p.amount_cents)} to <@${p.supplier_id}> by <@${uid}>.\nBalance was **not** refunded yet (manual refund mode). Confirm neither payout owner sent the coins, then press **Credit balance back**.`)
-      .row(button(`sup:refund:${pid}`, 'Credit balance back', ButtonStyle.Secondary));
+      .text(`Rejected payout #${pid}, ${usd(p.amount_cents)} to <@${p.supplier_id}> by <@${uid}>.\nBalance was **not** refunded yet (manual refund mode). Confirm neither payout owner sent the coins, then press **Credit balance back**, or press **Mark paid** if the coins were sent.`)
+      .row(button(`sup:refund:${pid}`, 'Credit balance back', ButtonStyle.Secondary), button(`sup:paid:${pid}`, t('supply.payout_paid_button'), ButtonStyle.Success));
     return answer({ ...asEdit(manualCard.payload()), attachments: [] });
   }
 }
