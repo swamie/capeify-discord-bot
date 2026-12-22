@@ -3,6 +3,7 @@ const { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } = 
 const STAT_PERIODS = Object.entries(require('./features/stats').PERIODS).map(([value, p]) => ({ name: p.label, value }));
 const config = require('../config.json');
 const { Card, note, usd, usdExact, t, asEdit, capLines } = require('./ui');
+const ansi = require('./ansi');
 const content = require('./content');
 const { products, orders, codes, setting, db } = require('./db');
 const guild = require('./guild');
@@ -173,10 +174,14 @@ const defs = [
       .addStringOption((o) => o.setName('cape').setDescription('Which cape it is').setRequired(true).setAutocomplete(true))),
   maintenance.def,
   maintenance.layoutDef,
+  new SlashCommandBuilder().setName('new').setDescription('Admin: feature switches').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommandGroup((g) => g.setName('debug').setDescription('Debug switches')
+      .addSubcommand((s) => s.setName('formatting').setDescription('Toggle ANSI colored debug and status formatting (off by default for Discord Phoenix)')
+        .addBooleanOption((o) => o.setName('enabled').setDescription('True = ANSI colors, False = standard formatting').setRequired(true)))),
 ];
 
 // Admin commands check in code too, in case someone loosens the command permissions in Server Settings > Integrations.
-const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild };
+const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild, new: PermissionFlagsBits.Administrator };
 // Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
 const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust',
   'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'funds resume', 'funds refund']);
@@ -191,9 +196,39 @@ async function run(interaction) {
     interaction.reply = (p) => interaction.editReply(asEdit(p));
   }
 
+  if (name === 'new') {
+    const group = interaction.options.getSubcommandGroup?.(false);
+    if (group === 'debug' && sub === 'formatting') {
+      const on = Boolean(interaction.options.getBoolean('enabled'));
+      ansi.setEnabled(on);
+      if (on) {
+        return interaction.reply(note([
+          '### Debug ANSI formatting enabled',
+          ansi.block([
+            `${ansi.green('OK')}      working / delivered / running`,
+            `${ansi.yellow('WARN')}    stale / pending / rate limited`,
+            `${ansi.red('ERROR')}   expired / failed / paused / banned`,
+          ]),
+          '-# Run `/new debug formatting enabled:False` to switch back (for Discord Phoenix).',
+        ].join('\n')));
+      }
+      return interaction.reply(note('Debug ANSI formatting **disabled**. Status and debug views now use standard formatting.'));
+    }
+    return interaction.reply(note(t('common.error')));
+  }
+
   if (name === 'setup') {
     const DELIVERY = { both: 'DM + Reveal button in the ticket', ticket: 'Reveal button in the ticket only', dm: 'DMs only (Reveal button if DMs are closed)' };
     if (interaction.options.getSubcommand() === 'show') {
+      if (ansi.enabled()) {
+        const rows = guild.KEYS.map((k) => {
+          const val = guild.get(k);
+          return `${ansi.cyan(k.padEnd(18))} ${val ? ansi.green('set') + ' ' + ansi.gray(val) : ansi.red('not set')}`;
+        });
+        rows.push(`${ansi.cyan('delivery'.padEnd(18))} ${ansi.green(shop.deliveryMode())} ${ansi.gray(`(${DELIVERY[shop.deliveryMode()]})`)}`);
+        rows.push(`${ansi.cyan('debug.ansi'.padEnd(18))} ${ansi.green('on')}`);
+        return interaction.reply(note(`### Server setup\n${ansi.block(rows)}`));
+      }
       const lines = guild.KEYS.map((k) => `**${k}**: ${guild.get(k) ? (k.endsWith('Role') ? `<@&${guild.get(k)}>` : `<#${guild.get(k)}>`) : 'not set'}`);
       lines.push(`**delivery**: ${shop.deliveryMode()} (${DELIVERY[shop.deliveryMode()]})`);
       return interaction.reply(note(lines.join('\n')));
@@ -366,6 +401,21 @@ async function run(interaction) {
     if (sub === 'info') {
       const cs = codes.forOrder(id);
       const sold = shop.orderCodes(id).map((c) => c.id); // the numbers the buyer sees, and the ones /order replace takes
+      if (ansi.enabled()) {
+        const stColor = o.status === 'delivered' ? ansi.green : o.status === 'pending' ? ansi.yellow : ansi.red;
+        const codeColor = (st) => (st === 'sold' || st === 'available' ? ansi.green(st) : st === 'reserved' ? ansi.yellow(st) : ansi.red(st));
+        const rows = [
+          `${ansi.cyan('Order')}   ${ansi.white(`#${o.id}`)}  ${stColor(o.status)}`,
+          `${ansi.cyan('Item')}    ${o.quantity}x ${products.get(o.product_id)?.name || 'cape'}  ${ansi.white(usdExact(o.total_cents))} in ${o.coin.toUpperCase()}`,
+          `${ansi.cyan('Payment')} ${o.provider || '-'} ${o.payment_id || ''}`.trimEnd(),
+          ...cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : ansi.gray('Never sent:')} ${codeColor(c.status)}  ${usd(c.price_cents)}  ${c.supplier_id === 'house' ? 'House' : `supplier ${c.supplier_id}`}`),
+        ];
+        return interaction.reply(note([
+          `### Order #${o.id}`,
+          `Buyer: <@${o.user_id}>${o.channel_id ? ` · Ticket: <#${o.channel_id}>` : ''}`,
+          ansi.block(rows),
+        ].join('\n')));
+      }
       return interaction.reply(note([
         `### Order #${o.id}`,
         `Buyer: <@${o.user_id}>, status: **${o.status}**`,

@@ -1,5 +1,6 @@
 // Staff money controls: freeze one order's supplier money, freeze a supplier, or pause all payouts.
 const { Card, button, note, usd, ButtonStyle, asEdit, t } = require('../ui');
+const ansi = require('../ansi');
 const { funds, orders, suppliers } = require('../db');
 const guild = require('../guild');
 
@@ -32,9 +33,26 @@ async function releaseOrder(client, orderId, by) {
 
 function statusCard() {
   const s = funds.summary();
+  const mode = funds.payoutRefundMode();
+  if (ansi.enabled()) {
+    const head = ansi.block([
+      `${ansi.white('Payouts:')}          ${s.paused ? ansi.red('paused') : ansi.green('running')}`,
+      `${ansi.white('Reject refund:')}    ${mode === 'manual' ? ansi.green('manual') : ansi.yellow('auto')}`,
+      `${ansi.white('On hold:')}          ${s.heldCents > 0 ? ansi.yellow(usd(s.heldCents)) : ansi.gray(usd(0))}`,
+      `${ansi.white('Payouts waiting:')}  ${s.openPayouts.n ? ansi.yellow(`${s.openPayouts.n} (${usd(s.openPayouts.s)})`) : ansi.gray('0 ($0)')}`,
+    ]);
+    const fo = s.frozenOrders.length
+      ? ansi.block(s.frozenOrders.map((r) => `${ansi.red(`#${r.order_id}`)}  ${usd(r.cents)}`))
+      : ansi.block([ansi.gray('None')]);
+    const fs = s.frozenSuppliers.length
+      ? ansi.block(s.frozenSuppliers.map((r) => `${ansi.red(r.user_id)}  balance ${usd(r.balance_cents)}`))
+      : ansi.block([ansi.gray('None')]);
+    return new Card().text('### Supplier money').text(head).divider()
+      .text(`**Frozen orders**\n${fo}`).text(`**Frozen suppliers**\n${fs}`).payload({ ephemeral: true });
+  }
   const lines = [
     `**Payouts:** ${s.paused ? 'paused' : 'running'}`,
-    `**Approved payout reject refund:** ${funds.payoutRefundMode()}`,
+    `**Approved payout reject refund:** ${mode}`,
     `**On hold:** ${usd(s.heldCents)}`,
     `**Payout requests waiting:** ${s.openPayouts.n} (${usd(s.openPayouts.s)})`,
   ];

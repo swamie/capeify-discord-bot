@@ -3,6 +3,7 @@
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, PermissionFlagsBits, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, ButtonStyle, asEdit } = require('../ui');
+const ansi = require('../ansi');
 const { products } = require('../db');
 const codecheck = require('../codecheck');
 const ms = require('../checkers/microsoft');
@@ -17,6 +18,45 @@ const ago = (ms) => {
 function statusCard(rows, { tested = true, top = '' } = {}) {
   const working = rows.filter((r) => r.health === 'working').length;
   const on = codecheck.useMicrosoft();
+  const accs = ms.accountSummary();
+  const expiredManual = rows.some((r) => r.health === 'expired' && r.n != null);
+  const expiredAcct = rows.some((r) => r.health === 'expired' && r.n == null);
+  const tip = expiredManual
+    ? '-# Swap the expired manual ones: `/tokens add` with fresh tokens, then `/tokens remove which:expired`.'
+    : expiredAcct
+      ? '-# An account token expired. Account tokens renew on the server every 6 hours, or run `sudo systemctl start capeify-ms-renew`.'
+      : '-# Account tokens renew on the server every 6 hours. Tokens added by hand last about a day. The staff log gets a post when one stops working.';
+  if (ansi.enabled()) {
+    const tokState = (h) => (h === 'working' ? ansi.green(h) : h === 'expired' || h === 'error' ? ansi.red(h) : ansi.yellow(h));
+    const workingStr = !rows.length ? ansi.red('none loaded')
+      : working === rows.length ? ansi.green(`${working} of ${rows.length} working`)
+        : working > 0 ? ansi.yellow(`${working} of ${rows.length} working`)
+          : ansi.red(`0 of ${rows.length} working`);
+    const headBlock = ansi.block([
+      top ? ansi.cyan(top) : null,
+      `${ansi.white('Microsoft checker:')} ${on ? ansi.green('on') : ansi.red('off (codeCheck.microsoft.enabled in config.json)')}`,
+      `${ansi.white('Tokens:')}            ${workingStr}`,
+    ]);
+    const listBlock = rows.length
+      ? ansi.block(rows.map((r) => {
+        const tag = r.n != null ? `#${r.n}` : (r.label || 'account');
+        const http = r.http ? ` ${r.http >= 400 ? ansi.red(`(${r.http})`) : ansi.gray(`(${r.http})`)}` : '';
+        const when = tested ? '' : ansi.gray(`, checked ${ago(r.checkedAt)}`);
+        return `${ansi.white(tag)} ${ansi.cyan(r.masked)} ${tokState(r.health)}${http}${when}`;
+      }))
+      : 'None yet. Add checker accounts on the server (MS-TOKENS.md), or tokens by hand with `/tokens add`.';
+    const accBlock = accs.length
+      ? ansi.block(accs.flatMap((a) => {
+        const badge = a.state === 'ok' ? (a.fresh ? ansi.green('[ok]') : ansi.yellow('[stale]')) : ansi.red('[down]');
+        const st = a.state === 'ok' ? ansi.green(a.state) : ansi.red(a.state);
+        const line = `${badge} ${ansi.white(a.name)} ${st}, token ${a.hasToken ? ago(a.tokenAt) : ansi.red('none')}`;
+        return a.state !== 'ok' && a.note ? [line, `  ${ansi.red(a.note)}`] : [line];
+      }))
+      : '-# No checker accounts yet. Add them on the server: `sudo bash scripts/ms-accounts.sh add`';
+    return new Card().text('### Code checker tokens').text(headBlock).divider().text(listBlock).divider().text(`**Checker accounts** (renewed every 6 hours)\n${accBlock}`).text(tip)
+      .row(button('tokens:test', 'Test all now', ButtonStyle.Secondary), button('tokens:add', 'Add tokens', ButtonStyle.Primary))
+      .payload({ ephemeral: true });
+  }
   const head = [
     top,
     `**Microsoft checker:** ${on ? 'on' : 'off (codeCheck.microsoft.enabled in config.json)'}`,
@@ -25,17 +65,9 @@ function statusCard(rows, { tested = true, top = '' } = {}) {
   const list = rows.length
     ? rows.map((r) => `${r.n != null ? `#${r.n}` : `**${r.label || 'account'}**`} \`${r.masked}\` ${r.health}${r.http ? ` (${r.http})` : ''}${tested ? '' : `, checked ${ago(r.checkedAt)}`}`).join('\n')
     : 'None yet. Add checker accounts on the server (MS-TOKENS.md), or tokens by hand with `/tokens add`.';
-  const accs = ms.accountSummary();
   const accList = accs.length
     ? accs.map((a) => `${a.state === 'ok' ? (a.fresh ? '[ok]' : '[stale]') : '[down]'} **${a.name}** ${a.state}, token ${a.hasToken ? ago(a.tokenAt) : 'none'}${a.state !== 'ok' && a.note ? `\n-# ${a.note}` : ''}`).join('\n')
     : '-# No checker accounts yet. Add them on the server: `sudo bash scripts/ms-accounts.sh add`';
-  const expiredManual = rows.some((r) => r.health === 'expired' && r.n != null);
-  const expiredAcct = rows.some((r) => r.health === 'expired' && r.n == null);
-  const tip = expiredManual
-    ? '-# Swap the expired manual ones: `/tokens add` with fresh tokens, then `/tokens remove which:expired`.'
-    : expiredAcct
-      ? '-# An account token expired. Account tokens renew on the server every 6 hours, or run `sudo systemctl start capeify-ms-renew`.'
-      : '-# Account tokens renew on the server every 6 hours. Tokens added by hand last about a day. The staff log gets a post when one stops working.';
   return new Card().text('### Code checker tokens').text(head).divider().text(list).divider().text(`**Checker accounts** (renewed every 6 hours)\n${accList}`).text(tip)
     .row(button('tokens:test', 'Test all now', ButtonStyle.Secondary), button('tokens:add', 'Add tokens', ButtonStyle.Primary))
     .payload({ ephemeral: true });
@@ -79,11 +111,38 @@ async function command(interaction) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const r = await codecheck.liveCheck(code);
     const masked = code.length > 6 ? `…${code.slice(-5)}` : code;
+    const resultLabel = { ok: 'unused', bad: 'used or invalid', unknown: 'no answer', skipped: 'checker is off' }[r.state];
+    const ids = r.ids ? `${r.ids.productId}${r.ids.skuId ? ` / sku ${r.ids.skuId}` : ''}` : null;
+    if (ansi.enabled()) {
+      const stColor = r.state === 'ok' ? ansi.green : r.state === 'bad' ? ansi.red : ansi.yellow;
+      const aLines = [
+        `${ansi.white('Code:')}       ${ansi.cyan(masked)}`,
+        `${ansi.white('Result:')}     ${stColor(resultLabel)}${r.reason ? ` (${r.reason})` : ''}`,
+        ids ? `${ansi.white('Product id:')} ${ansi.cyan(ids)}` : null,
+      ];
+      if (sub === 'learn') {
+        if (!r.ids) aLines.push(ansi.red("Microsoft's reply has no product id, so there's nothing to learn from."));
+        else {
+          codecheck.learn(r.ids, p.id);
+          aLines.push(`${ansi.green('Learned:')}    ${p.label}`);
+        }
+      } else if (r.state === 'ok' || r.raw) {
+        const who = codecheck.identify(r);
+        if (who.product) aLines.push(`${ansi.white('Cape:')}       ${ansi.green(who.product.label)} ${ansi.gray(`(from ${who.how})`)}`);
+        else if (who.capeName) aLines.push(`${ansi.white('Cape:')}       ${ansi.yellow(`"${who.capeName}" (not a cape the shop sells)`)}`);
+        else aLines.push(`${ansi.white('Cape:')}       ${ansi.yellow("couldn't tell")} ${ansi.gray(`(teach with /tokens learn)`)}`);
+      }
+      const card = new Card().text(ansi.block(aLines));
+      if (r.raw) {
+        const raw = JSON.stringify(r.raw, null, 2).split(code).join('XXXXX').slice(0, 1500);
+        card.divider().text(`**Microsoft's reply**\n\`\`\`json\n${raw}\n\`\`\``);
+      }
+      return interaction.editReply(asEdit(card.payload()));
+    }
     const lines = [
       `**Code:** \`${masked}\``,
-      `**Result:** ${{ ok: 'unused', bad: 'used or invalid', unknown: 'no answer', skipped: 'checker is off' }[r.state]}${r.reason ? ` (${r.reason})` : ''}`,
+      `**Result:** ${resultLabel}${r.reason ? ` (${r.reason})` : ''}`,
     ];
-    const ids = r.ids ? `${r.ids.productId}${r.ids.skuId ? ` / sku ${r.ids.skuId}` : ''}` : null;
     if (ids) lines.push(`**Product id:** \`${ids}\``);
 
     if (sub === 'learn') {

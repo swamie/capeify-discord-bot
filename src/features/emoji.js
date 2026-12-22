@@ -4,6 +4,7 @@ const dns = require('node:dns').promises;
 const net = require('node:net');
 const { PermissionFlagsBits, MessageFlags } = require('discord.js');
 const { note, Card, asEdit } = require('../ui');
+const ansi = require('../ansi');
 const guild = require('../guild');
 
 const MAX_BYTES = 256 * 1024; // Discord's emoji file limit
@@ -162,7 +163,10 @@ async function command(interaction) {
   }
   if (added) await require('../capes').sync(interaction.client).catch(() => {});
   const left = `-# Slots left: ${limit - used.false} static, ${limit - used.true} animated`;
-  return interaction.editReply(asEdit(new Card().text('### Emojis').text(lines.join('\n')).text(left).payload()));
+  const body = ansi.enabled()
+    ? ansi.block(lines.map((l) => (l.startsWith('Failed:') ? ansi.red(l) : ansi.green(l.replace(/<a?:(\w+):\d+>\s*/g, '')))))
+    : lines.join('\n');
+  return interaction.editReply(asEdit(new Card().text('### Emojis').text(body).text(left).payload()));
 }
 
 module.exports = { command, parse, cleanName, getImage, _test: { setFetch: (f) => { fetchImpl = f; customFetch = true; }, isPrivateIp, assertPublicUrl } };

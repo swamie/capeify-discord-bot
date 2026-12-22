@@ -13,6 +13,7 @@ const {
 } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, ButtonStyle, t, asEdit } = require('../ui');
+const ansi = require('../ansi');
 const { db, trust, suppliers, orders, products, funds, codes } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
@@ -399,6 +400,18 @@ async function command(interaction) {
   if (sub === 'info') {
     const live = trust.liveCount(user.id);
     const reports = db.prepare(`SELECT status, COUNT(*) n FROM reports WHERE supplier_id = ? GROUP BY status`).all(user.id).map((x) => `${x.status} ${x.n}`).join(', ') || 'none';
+    if (ansi.enabled()) {
+      const stColor = s.status === 'approved' ? ansi.green : s.status === 'pending' ? ansi.yellow : ansi.red;
+      const bal = s.balance_cents < 0 ? ansi.red(usd(s.balance_cents)) : s.balance_cents > 0 ? ansi.green(usd(s.balance_cents)) : ansi.gray(usd(0));
+      const strikes = (s.strikes || 0) > 0 ? ansi.red(`${s.strikes} strikes`) : ansi.green('0 strikes');
+      const rows = [
+        `${ansi.white('Status:')}   ${stColor(s.status)}${s.frozen ? ` ${ansi.red('frozen')}` : ''}`,
+        `${ansi.white('Trust:')}    ${s.trusted ? ansi.green('Trusted') : ansi.yellow('Not trusted')}  ${strikes}  ${trust.cleanSales(user.id)} clean  ${s.sold_count} sold`,
+        `${ansi.white('Stock:')}    ${live} live  hold ${usd(suppliers.pendingCents(user.id))}  balance ${bal}  (${trust.holdHours(user.id)}h)`,
+        `${ansi.white('Reports:')}  ${reports === 'none' ? ansi.gray('none') : ansi.yellow(reports)}`,
+      ];
+      return interaction.reply(note(`**<@${user.id}>**\n${ansi.block(rows)}`));
+    }
     return interaction.reply(note([
       `**<@${user.id}>**, ${s.status}${s.frozen ? ', frozen' : ''}`,
       `${s.trusted ? 'Trusted' : 'Not trusted'}, ${s.strikes || 0} strikes, ${trust.cleanSales(user.id)} clean sales, ${s.sold_count} sold`,

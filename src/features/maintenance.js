@@ -5,6 +5,7 @@
 // Both steps can be re-run safely if they stop halfway (eg the bot restarts).
 const { SlashCommandBuilder, ChannelType, PermissionFlagsBits: P, ComponentType } = require('discord.js');
 const { Card, button, note, ButtonStyle, asEdit } = require('../ui');
+const ansi = require('../ansi');
 const content = require('../content');
 const { setting, db } = require('../db');
 const guildCfg = require('../guild');
@@ -521,6 +522,18 @@ async function command(interaction) {
     await g.channels.fetch();
     const arcs = S.json('archives', []);
     const inArchive = g.channels.cache.filter((c) => arcs.includes(c.parentId)).size;
+    if (ansi.enabled()) {
+      const rows = [
+        `${ansi.white('Maintenance:')} ${state === 'off' ? ansi.green('off') : ansi.yellow('on')}`,
+        `${ansi.white('Archived:')}    ${inArchive} channels in ${arcs.length} hidden categor${arcs.length === 1 ? 'y' : 'ies'}`,
+        state === 'on' ? `${ansi.white('Unarchived:')}  ${ansi.yellow(String(toArchive(g).length))}` : null,
+      ];
+      return interaction.reply(note([
+        '### Maintenance mode',
+        S.get('channel') ? `Maintenance channel: <#${S.get('channel')}>` : '',
+        ansi.block(rows),
+      ].filter(Boolean).join('\n')));
+    }
     return interaction.reply(note([
       `### Maintenance mode is **${state}**`,
       S.get('channel') ? `Maintenance channel: <#${S.get('channel')}>` : '',

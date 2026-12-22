@@ -336,6 +336,52 @@ test('web email.sendCodes({ force: true }) resends after replacement and replace
   assert.equal(await email.sendCodes(o.id, { force: true }), true, 'force resends updated codes');
   assert.equal(sent.length, 2);
   delete process.env.RESEND_API_KEY;
+});
+
+test('/new debug formatting toggles Discord ANSI colors on and off (off by default, admin only)', async () => {
+  const ansi = require('../src/ansi');
+  const tokensFeat = require('../src/features/tokens');
+  const c = fakeClient();
+  const nonAdmin = { permissions: { has: () => false }, roles: { cache: new Map() } };
+  const toggleCmd = (enabled, member = admin) => strictInteraction(c, PAYER, {
+    commandName: 'new', member, memberPermissions: member.permissions,
+    options: { getSubcommandGroup: () => 'debug', getSubcommand: () => 'formatting', getBoolean: (k) => (k === 'enabled' ? enabled : null) },
+  });
+
+  assert.equal(ansi.enabled(), false, 'off by default for Discord Phoenix');
+  const denied = toggleCmd(true, nonAdmin);
+  await commands.run(denied);
+  assert.equal(ansi.enabled(), false, 'non-admin cannot toggle');
+
+  const offCard = text(tokensFeat.statusCard([
+    { n: 1, masked: '…1111', health: 'working', http: 404 },
+    { n: 2, masked: '…2222', health: 'expired', http: 401 },
+  ]));
+  assert.doesNotMatch(offCard, /```ansi|\u001b\[/);
+
+  const on = toggleCmd(true);
+  await commands.run(on);
+  assert.equal(ansi.enabled(), true);
+  assert.match(on.said[0], /```ansi/);
+  assert.match(on.said[0], /\\u001b\[1;32mOK/);
+  assert.match(on.said[0], /\\u001b\[1;31mERROR/);
+
+  const onCard = text(tokensFeat.statusCard([
+    { n: 1, masked: '…1111', health: 'working', http: 404 },
+    { n: 2, masked: '…2222', health: 'expired', http: 401 },
+    { n: null, label: 'acct1', health: 'rate limited', masked: '…3333' },
+  ]));
+  assert.match(onCard, /```ansi/);
+  assert.match(onCard, /\\u001b\[1;32mworking/);
+  assert.match(onCard, /\\u001b\[1;31mexpired/);
+  assert.match(onCard, /\\u001b\[1;33mrate limited/);
+  assert.match(text(fundsFeat.statusCard()), /```ansi/);
+
+  const backOff = toggleCmd(false);
+  await commands.run(backOff);
+  assert.equal(ansi.enabled(), false);
+  assert.doesNotMatch(text(fundsFeat.statusCard()), /```ansi/);
+
   await new Promise((res) => setTimeout(res, 3500));
   db.close();
 });
