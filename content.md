@@ -591,7 +591,7 @@ Added **{added}** codes at **{price}** each.{skipped}
  Skipped {count} that were duplicates or already listed.
 
 ## supply.bad_price
-Price has to be a number between {min} and {max}.
+Price has to be a number between {min} and {max}, like 3.99.
 
 ## supply.list_title
 ### Your listings

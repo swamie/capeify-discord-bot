@@ -1,7 +1,7 @@
 // Info panels, middleman, trading and giveaways.
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder, TextDisplayBuilder, PermissionFlagsBits } = require('discord.js');
 const config = require('../../config.json');
-const { Card, button, note, usd, ButtonStyle, t, asEdit, coinById } = require('../ui');
+const { Card, button, note, usd, parseUsd, ButtonStyle, t, asEdit, coinById } = require('../ui');
 const transcripts = require('./transcripts');
 const { tickets, giveaways, setting, products } = require('../db');
 const tag = require('./tag');
@@ -259,10 +259,9 @@ async function handle(interaction) {
     if (!guild.ready()) return interaction.reply(note(t('common.not_setup')));
     const coin = coinById(id.split(':')[2]);
     const other = interaction.fields.getSelectedUsers('other')?.first();
-    const amount = Number(interaction.fields.getTextInputValue('amount').replace(/[$,\s]/g, ''));
-    if (!other || other.bot || other.id === uid || !Number.isFinite(amount) || amount <= 0) return interaction.reply(note(t('common.error')));
+    const cents = parseUsd(interaction.fields.getTextInputValue('amount'));
+    if (!other || other.bot || other.id === uid || !cents) return interaction.reply(note(t('common.error')));
     await interaction.deferReply({ flags: 64 });
-    const cents = Math.round(amount * 100);
     const item = interaction.fields.getTextInputValue('item');
     const tid = tickets.add('middleman', uid, { other: other.id, coin: coin.id, cents, item });
     const ch = await guild.openTicket(interaction.guild, `deal-${tid}-${interaction.user.username}`, [uid, other.id]);

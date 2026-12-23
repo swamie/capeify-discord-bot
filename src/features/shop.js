@@ -20,7 +20,7 @@ const picks = new Map(); // userId -> { pid, coin, qty }
 function shopPanel() {
   const stock = products.stock();
   const card = new Card().banner('shop').text(t('shop.body')).divider().text(t('shop.howitworks')).divider();
-  const inStock = stock.filter((p) => p.stock > 0);
+  const inStock = stock.filter((p) => p.stock > 0).sort((a, b) => a.min_price - b.min_price);
   if (inStock.length) {
     card.text([t('shop.stock_header', { fee: feePercent() }), ...inStock.map((p) => t('shop.stock_line', { emoji: p.emoji, name: p.name, price: usdExact(withFee(p.min_price)), stock: p.stock }))].join('\n'));
   } else {
