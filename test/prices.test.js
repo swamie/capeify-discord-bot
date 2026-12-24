@@ -174,6 +174,28 @@ test('a cape price change pings that cape role in price-changes, and only that o
   setting.set(`caperole.${pid}`, '');
 });
 
+test('every cape gets a ping role when the bot starts, Home Cape included, and a deleted role is made again', async () => {
+  const panels = require('../src/features/panels');
+  const made = [];
+  const live = new Map([['777', { id: '777' }]]);
+  const g = { roles: { cache: live, fetch: async (id) => (id ? live.get(id) || null : live), create: async ({ name, mentionable }) => { const role = { id: `r${made.length + 1}`, name, mentionable }; made.push(role); live.set(role.id, role); return role; } } };
+  const client = { guilds: { cache: { first: () => ({ id: 'g' }) }, fetch: async () => g } };
+  setting.set(`caperole.${pid}`, '777');
+  const all = products.all();
+  const home = all.find((p) => p.name === 'Home Cape');
+  assert.ok(home, 'Home Cape is a default product');
+  assert.equal(setting.get(`caperole.${home.id}`), null, 'no role yet: nobody pressed its button');
+  const names = await panels.ensureCapeRoles(client);
+  assert.equal(names.length, all.length - 1, 'every cape but the one that already had a role');
+  assert.ok(made.some((r) => r.name === 'Home Cape pings' && r.mentionable === false));
+  assert.equal(live.get(setting.get(`caperole.${home.id}`)).name, 'Home Cape pings');
+  for (const p of all) assert.ok(setting.get(`caperole.${p.id}`), `${p.name} has a role`);
+  assert.deepEqual(await panels.ensureCapeRoles(client), [], 'nothing to make the second time');
+  live.delete(setting.get(`caperole.${home.id}`));
+  assert.deepEqual(await panels.ensureCapeRoles(client), ['Home Cape']);
+  setting.set(`caperole.${pid}`, '');
+});
+
 test('every staff-actions post pings the staff ping role; other logs do not', async () => {
   guild.set('logActions', 'actions');
   guild.set('logOrders', 'orders');

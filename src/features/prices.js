@@ -95,7 +95,10 @@ async function check(client) {
     const pinged = [];
     const pingOf = (id) => {
       const role = setting.get(`caperole.${id}`);
-      if (!role) return '';
+      if (!role) {
+        console.warn(`Price pings: ${products.get(id)?.name || `cape ${id}`} has no ping role, so nobody was pinged`);
+        return '';
+      }
       pinged.push(role);
       return `<@&${role}>`;
     };

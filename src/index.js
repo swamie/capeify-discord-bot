@@ -49,6 +49,7 @@ client.once(Events.ClientReady, async (c) => {
   const syncEmojis = () => capes.sync(client).then((n) => n).catch((e) => console.warn('Cape emojis:', e.message));
   await syncEmojis().then((n) => console.log(`Cape emojis: ${n ?? 0} server emojis loaded`));
   setInterval(syncEmojis, 10 * 60 * 1000);
+  await panels.ensureCapeRoles(client).catch((e) => console.warn('Cape ping roles:', e.message));
 
   const codecheck = require('./codecheck');
   if (codecheck.useMicrosoft()) {

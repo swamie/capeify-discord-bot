@@ -337,6 +337,7 @@ async function run(interaction) {
       if (same) products.setActive(same.id, true); // removed or hidden before: bring it back
       else products.add(newName, interaction.options.getString('emoji'), '');
       shop.refreshShop(interaction.client);
+      panels.ensureCapeRoles(interaction.client).catch((e) => console.warn('Cape ping roles:', e.message));
       return interaction.reply(note(same ? `**${same.name}** is back in the shop.` : `Added **${newName}** to the shop.`));
     }
     if (sub === 'remove') {
