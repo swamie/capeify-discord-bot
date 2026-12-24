@@ -1,5 +1,5 @@
 const { Card, note, usd, coinById, capLines } = require('../ui');
-const { sales, products, setting } = require('../db');
+const { sales, products, setting, payoutMath } = require('../db');
 const guild = require('../guild');
 
 const DAY = 86400000;
@@ -49,9 +49,37 @@ function csv(rows) {
   return [head.join(','), ...out].join('\n');
 }
 
+/** Owner view of supplier money: sold, kept by Capeify, paid out and still owed, for all time and the last 30 days. */
+function moneyText(at = Date.now()) {
+  const block = (m, title) => {
+    const lines = [
+      `**${title}**`,
+      `Total sold ${usd(m.total.sold)} (${m.total.n} codes) · Capeify kept ${usd(m.total.kept)} · paid out ${usd(m.paid_out ?? m.total.paid_out)}`,
+      ...m.per.filter((x) => x.n || x.paid_out).map((x) => `${who(x.supplier_id)} · sold ${usd(x.sold)} (${x.n}) · kept ${usd(x.kept)} · paid out ${usd(x.paid_out)}`),
+      `-# Buyer service fees, charged on top of the listed price and not part of the cut: ${usd(m.buyerFees)}`,
+    ];
+    if (m.house.n) lines.push(`-# House stock, all Capeify's: ${usd(m.house.sold)} (${m.house.n} codes)`);
+    return lines;
+  };
+  const all = payoutMath.summary(0, at);
+  const owing = all.per.filter((x) => x.owed);
+  return capLines([
+    '### Supplier money',
+    '-# Sold is at the supplier\'s listed price. Capeify\'s cut comes off that when a code sells.',
+    ...block(all, 'All time'),
+    '',
+    ...block(payoutMath.summary(at - 30 * DAY, at), 'Last 30 days'),
+    '',
+    `**Still owed right now** ${usd(all.total.owed)}`,
+    ...(owing.length ? owing.map((x) => `${who(x.supplier_id)} · ${usd(x.owed)}`) : ['Nothing is owed.']),
+    '-# Owed is the balance ready to cash out, money on hold and open payout requests.',
+  ]);
+}
+
 async function command(interaction) {
   if (!guild.isStaff(interaction.member)) return interaction.reply(note('Staff only.'));
   const sub = interaction.options.getSubcommand();
+  if (sub === 'money') return interaction.reply(note(moneyText()));
   const key = interaction.options.getString('period') || (sub === 'export' ? 'all' : '7d');
   const period = PERIODS[key] || PERIODS['7d'];
   const from = period.from();
@@ -83,4 +111,4 @@ async function dailyRecap(client) {
   }
 }
 
-module.exports = { command, dailyRecap, PERIODS, _test: { summaryText, csv } };
+module.exports = { command, dailyRecap, PERIODS, _test: { summaryText, csv, moneyText } };

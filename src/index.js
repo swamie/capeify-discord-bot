@@ -49,6 +49,7 @@ client.once(Events.ClientReady, async (c) => {
   const syncEmojis = () => capes.sync(client).then((n) => n).catch((e) => console.warn('Cape emojis:', e.message));
   await syncEmojis().then((n) => console.log(`Cape emojis: ${n ?? 0} server emojis loaded`));
   setInterval(syncEmojis, 10 * 60 * 1000);
+  await panels.ensureCapeRoles(client).catch((e) => console.warn('Cape ping roles:', e.message));
 
   const codecheck = require('./codecheck');
   if (codecheck.useMicrosoft()) {
@@ -64,6 +65,7 @@ client.once(Events.ClientReady, async (c) => {
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
+  setInterval(safe(() => require('./features/prices').flush(client)), 30 * 1000);
   setInterval(safe(() => shop.clearDeadTickets(client)), 5 * 60 * 1000);
   setInterval(safe(() => require('./features/trust').recheckHeld(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
@@ -81,6 +83,8 @@ client.once(Events.ClientReady, async (c) => {
   await shop.finishDeliveries(client, unfinished.deliveries).catch((e) => console.error('finishDeliveries', e));
   await require('./features/trust').recoverReports(client, unfinished.reports).catch((e) => console.error('recoverReports', e));
   shop.refreshShop(client);
+  shop.redoVouchCards(client).catch((e) => console.warn('Vouch cards:', e.message));
+  supplierFeature.refreshRulesCards(client).catch((e) => console.warn('Supplier rules:', e.message));
 
   try {
     require('./store/server').start({

@@ -1,0 +1,61 @@
+# Website store
+
+## What it does
+
+The website store is a buy-only shop that runs inside the bot. It sells the same codes as the Discord shop, from the same database, at the same prices.
+
+- Buyers pick a cape, a quantity and a coin, then pay in crypto.
+- Orders use the same `orders.reserve()` as Discord, so a code can never be sold twice.
+- Buyers don't log in. Each order gets a private link (`/order#<token>`). Codes only show on that page.
+- The bot's payment loop (`pollPayments` in `src/features/shop.js`) spots the payment and delivers the codes. The store only shows the result.
+- If `RESEND_API_KEY` is set, buyers also get their codes by email.
+
+## Main files
+
+| File | What it is |
+|---|---|
+| `src/store/server.js` | The web server: pages, `/api/catalog`, `/api/checkout`, `/api/order`, rate limits and the maintenance switch. |
+| `src/store/email.js` | Emails the codes after delivery. |
+| `src/store/public/` | The pages (`index.html`, `checkout.html`, `order.html`, `maintenance.html`), their scripts and CSS. |
+| `content.md` | All website text, under the `web.` keys. |
+| `config.json` | Settings under `store`. |
+| `test/store.test.js` | The store tests. |
+| `scripts/store-preview.js` | `npm run store:preview` runs the store with fake stock on a throwaway database. |
+| `DEPLOY-STORE.md` | How to put the store on capeify.com. |
+
+## Maintenance mode
+
+`store.maintenance` in `config.json` puts the website behind a maintenance page. It is on right now.
+
+It is separate from the Discord `/maintenance` command. The Discord shop stays open.
+
+When it is on:
+
+- Every page shows the maintenance page with HTTP 503 and `Retry-After`.
+- `/api/checkout` and `/api/catalog` return 503 with `{ "error": "maintenance" }`. No new website orders can be made.
+- Orders opened before it was turned on still work. The private order page, `/api/order`, `/api/order/cancel` and the files they load stay open. The bot still detects the payment and delivers the codes.
+
+The page text is in `content.md` under `web.maintenance_title`, `web.maintenance_heading`, `web.maintenance_body` and `web.maintenance_button`. The button links to `web.discord_url`.
+
+`npm run store:preview` also follows the switch.
+
+## The code before this change
+
+The git tag `website-before-maintenance` marks the store code from before maintenance mode was added.
+
+## Turning the site back on
+
+1. Set `"maintenance": false` under `store` in `config.json`.
+2. Restart the bot. `config.json` is only read when the bot starts.
+
+Note that `store.enabled` is `false` in `config.json` right now. That means this store is not being served at all, whatever the maintenance switch says. capeify.com is served by a separate Next.js app outside this repo. To serve this store, set `store.enabled` to `true` (or set `STORE_PORT` in `.env`) and follow `DEPLOY-STORE.md`.
+
+## capeify.com itself
+
+capeify.com is not this store. It is a separate Next.js app on the same server, in `~/enderwebsite123/capeify-preview` (service `capeify-preview`). It is not in this repo and it is not a git repo, so the tag above does not cover it.
+
+A maintenance switch for it was written and tested on a copy, and is waiting as a patch on the server:
+
+`~/enderwebsite123/backups/capeify-site-maintenance-2026-12-24.patch`
+
+The patch adds two files (`proxy.js` and `MAINTENANCE.md`) and changes none. Once applied, `MAINTENANCE_MODE=1` in that app's `.env.local` plus a restart closes the site. Payment webhooks, the page buyers land on after paying and the admin panel stay open, so orders already paid still finish. The steps are in `MAINTENANCE.md` inside the patch.

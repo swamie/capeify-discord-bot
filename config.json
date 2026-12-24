@@ -36,6 +36,12 @@
       }
     }
   },
+  "prices": {
+    "announceWaitMinutes": 10,
+    "announceMaxWaitMinutes": 30,
+    "pingEveryMinutes": 60,
+    "repriceEveryMinutes": 5
+  },
   "payments": {
     "provider": "wallet",
     "pollSeconds": 20,
@@ -224,6 +230,7 @@
       "eth": 12
     },
     "underpayTolerancePercent": 0.5,
+    "slowConfirmMinutes": 20,
     "startIndex": {
       "btc": 0,
       "ltc": 0
@@ -239,6 +246,7 @@
   },
   "store": {
     "enabled": false,
+    "maintenance": true,
     "port": 8080,
     "host": "127.0.0.1",
     "maxOpenPerIp": 2,

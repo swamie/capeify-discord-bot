@@ -199,6 +199,21 @@ function page(name) {
   return fs.readFileSync(path.join(PUBLIC, name), 'utf8').replace(/\{\{([a-z0-9_.]+)\}\}/g, (_, k) => esc(content.t(k)));
 }
 const STATIC = { '/app.js': 'application/javascript', '/checkout.js': 'application/javascript', '/order.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/base.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
+
+// ---------- maintenance (config.store.maintenance) ----------
+// Separate from the Discord /maintenance command. Read on every request so it can be flipped without a new server.
+const inMaintenance = () => config.store?.maintenance === true;
+const RETRY_AFTER_SECONDS = 3600;
+/** What an order opened before maintenance still needs to finish: its private page, the files it loads and its own API. */
+function openInMaintenance(method, p) {
+  if (method === 'POST') return p === '/api/order/cancel';
+  return method === 'GET' && (p === '/order' || p === '/api/order' || p === '/api/copy' || p === '/healthz' || Boolean(STATIC[p]) || p.startsWith('/fonts/'));
+}
+function sendMaintenance(res, p) {
+  const extra = { 'cache-control': 'no-store', 'retry-after': String(RETRY_AFTER_SECONDS) };
+  if (p.startsWith('/api/')) return send(res, 503, { error: 'maintenance', message: content.t('web.maintenance_body') }, 'application/json; charset=utf-8', extra);
+  return send(res, 503, page('maintenance.html'), 'text/html; charset=utf-8', extra);
+}
 const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i;
 
 function copyStrings() {
@@ -298,6 +313,7 @@ function createStore(hooks) {
     const p = url.pathname;
 
     if (limited(ip, 'all', 240, 60000)) return json(res, 429, { error: 'slow_down' });
+    if (inMaintenance() && !openInMaintenance(req.method, p)) return sendMaintenance(res, p);
 
     if (req.method === 'GET') {
       if (p === '/' || p === '/index.html') return send(res, 200, page('index.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-cache' });

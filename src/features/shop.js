@@ -20,7 +20,7 @@ const picks = new Map(); // userId -> { pid, coin, qty }
 function shopPanel() {
   const stock = products.stock();
   const card = new Card().banner('shop').text(t('shop.body')).divider().text(t('shop.howitworks')).divider();
-  const inStock = stock.filter((p) => p.stock > 0).sort((a, b) => a.min_price - b.min_price);
+  const inStock = stock.filter((p) => p.stock > 0).sort((a, b) => b.min_price - a.min_price || a.name.localeCompare(b.name));
   if (inStock.length) {
     card.text([t('shop.stock_header', { fee: feePercent() }), ...inStock.map((p) => t('shop.stock_line', { emoji: p.emoji, name: p.name, price: usdExact(withFee(p.min_price)), stock: p.stock }))].join('\n'));
   } else {
@@ -118,7 +118,7 @@ function orderCard(o, statusKey) {
     if (o.pay_seen_at) card.text(t('order.timer_stopped'));
     else card.text(t(o.provider === 'manual' ? 'order.manual_note' : 'order.pay_note', { expires: `<t:${Math.floor(o.expires_at / 1000)}:R>` }));
   }
-  card.divider().text(`**${t(statusKey)}**`);
+  card.divider().text(`**${t(statusKey, { n: payments.providers.wallet.confirmationsNeeded(coin) })}**`);
   const btns = [];
   if (o.status === 'pending') {
     if (o.pay_address) card.row(
@@ -508,11 +508,53 @@ async function paymentSeenNote(client, o, status) {
   if (status === 'partial') {
     await guild.log(client, new Card().text(`Order #${o.id} is only part paid. The timer is stopped and its codes are held until it's sorted: the buyer can send the rest, or use \`/order deliver\` or \`/order cancel\`.${whereIs(o)}`).payload(), 'actions');
   }
+  const coin = coinById(o.coin);
+  if (status !== 'partial') {
+    // Staff see it arrive with a link, so nobody has to open a wallet app to know.
+    const info = await payInfo(o);
+    await guild.log(client, new Card().text(t('order.payment_seen_staff', { id: o.id, coin: coin?.label || o.coin, n: payments.providers.wallet.confirmationsNeeded(coin), link: txLinkText(coin, info), user: o.user_id, where: whereIs(o) })).payload(), 'orders');
+  }
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   if (!ch) return;
-  const coin = coinById(o.coin);
   const text = t(status === 'partial' ? 'order.payment_partial_msg' : 'order.payment_seen_msg', { user: `<@${o.user_id}>`, id: o.id, coin: coin?.label || o.coin });
   await ch.send({ ...new Card().text(text).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('payment note', e.message));
+}
+
+/** The order's payment as the chain shows it, saved on the order the first time it is read. Null when it can't be read. */
+async function payInfo(o) {
+  const info = await payments.providers.wallet.paymentInfo(o).catch(() => null);
+  if (info?.tx && (o.pay_tx !== info.tx || (info.confirmedAt && !o.pay_confirmed_at))) orders.update(o.id, { pay_tx: info.tx, pay_confirmed_at: info.confirmedAt || o.pay_confirmed_at || null });
+  return info;
+}
+const txLinkText = (coin, info) => (info?.tx && coin ? ` [View the transaction](${require('../payments/payouts').txLink(coin, info.tx)})` : '');
+
+/** A payment seen but still unconfirmed after wallet.slowConfirmMinutes: one note in the ticket, and staff are told why if it can be seen. The order is never cancelled. */
+const SLOW_MS = (Number(config.wallet?.slowConfirmMinutes) || 20) * 60000;
+async function slowPaymentNote(client, o, at = Date.now()) {
+  if (!o.pay_seen_at || at - o.pay_seen_at < SLOW_MS) return false;
+  const key = `payslow.${o.id}`;
+  if (setting.get(key)) return false;
+  setting.set(key, '1');
+  const coin = coinById(o.coin);
+  const info = await payInfo(o);
+  const why = !info || info.feeRate == null || info.usualFeeRate == null ? t('order.payment_slow_unknown')
+    : info.feeRate < info.usualFeeRate ? t('order.payment_slow_fee', { rate: info.feeRate.toFixed(1), usual: info.usualFeeRate })
+      : t('order.payment_slow_network');
+  await guild.log(client, new Card().text(t('order.payment_slow_staff', { id: o.id, coin: coin?.label || o.coin, minutes: Math.round((at - o.pay_seen_at) / 60000), why, link: txLinkText(coin, info), user: o.user_id, where: whereIs(o) })).payload(), 'orders');
+  const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+  if (ch) await ch.send({ ...new Card().text(t('order.payment_slow_msg', { user: `<@${o.user_id}>`, id: o.id, coin: coin?.label || o.coin })).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('slow payment note', e.message));
+  return true;
+}
+
+/** One log line per delivered crypto order with every time on it, so a slow one is easy to explain later. */
+async function logTimeline(orderId) {
+  const o = orders.get(orderId);
+  if (!o || o.status !== 'delivered' || o.provider !== 'wallet') return null;
+  const info = await payInfo(o);
+  const after = (ms) => (ms ? `+${Math.round((ms - o.created_at) / 1000)}s` : 'unknown');
+  const line = `Order #${o.id} timeline (${o.coin}): opened ${new Date(o.created_at).toISOString()}, payment seen ${after(o.pay_seen_at)}, confirmed on chain ${after(info?.confirmedAt || o.pay_confirmed_at)}, delivered ${after(o.paid_at)}, buyer told ${after(o.told_at)}${info?.tx ? `, tx ${info.tx}` : ''}`;
+  console.log(line);
+  return line;
 }
 
 
@@ -578,12 +620,15 @@ async function pollPayments(client) {
             holdRetry.set(o.id, Date.now());
           }
           await deliver(client, o.id);
+          await logTimeline(o.id).catch(() => {});
         } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
           await expire(client, o);
         } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status] && o.last_status !== 'check_hold') {
           orders.update(o.id, { last_status: status });
           await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
           if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
+        } else if (o.status === 'pending' && status === 'confirming') {
+          await slowPaymentNote(client, o);
         }
       } catch (e) {
         console.error(`poll #${snap.id}`, e);
@@ -687,12 +732,43 @@ function vouchCard(v) {
   return new Card().banner('strip-vouch')
     .section([
       t('vouch.card_header', { brand: t('brand.name'), number: v.number }),
-      t('vouch.card_amount', { amount: usdExact(v.amount), qty: v.qty, product: v.product }),
+      t('vouch.card_item', { qty: v.qty, product: v.product }),
       t('vouch.card_user', { mention: `<@${v.userId}>`, username: v.username }),
     ].join('\n'), v.avatar)
     .divider()
     .text(t('vouch.card_comment', { comment: v.comment.replace(/\n/g, ' ') }))
     .text(t('vouch.card_footer', { date: `<t:${Math.floor(v.when / 1000)}:D>` }));
+}
+
+/**
+ * Vouch cards posted before the amount paid was taken off them are edited to the new card, a few seconds apart.
+ * Only messages the bot posted and saved against a vouch are touched. Returns how many it edited.
+ */
+async function redoVouchCards(client, gapMs = 2500) {
+  const old = vouches.oldCards();
+  const chId = old.length && guild.get('vouches');
+  const ch = chId && (await client.channels.fetch(chId).catch(() => null));
+  if (!ch) return 0;
+  let edited = 0;
+  for (const v of old) {
+    try {
+      const msg = await ch.messages.fetch(v.message_id).catch((e) => (e?.code === 10008 ? 'gone' : null));
+      if (msg === 'gone') { vouches.markCard(v.number); continue; }
+      if (!msg || msg.author?.id !== client.user.id) continue;
+      const o = orders.get(v.order_id);
+      const u = await client.users.fetch(v.user_id).catch(() => null);
+      const card = vouchCard({ number: v.number, qty: o?.quantity || 1, product: products.get(o?.product_id)?.label || 'cape', userId: v.user_id, username: u?.username || 'buyer',
+        avatar: u?.displayAvatarURL({ extension: 'png', size: 256 }), comment: v.comment || '', when: v.created_at });
+      await msg.edit({ ...asEdit(card.payload()), attachments: [] });
+      vouches.markCard(v.number);
+      edited++;
+      await new Promise((res) => setTimeout(res, gapMs));
+    } catch (e) {
+      console.warn(`Vouch #${v.number} card: ${e.message}`);
+    }
+  }
+  if (edited) console.log(`Vouches: took the amount off ${edited} posted vouch(es)`);
+  return edited;
 }
 
 function vouchModal(orderId) {
@@ -714,10 +790,11 @@ async function postVouch(interaction, orderId, comment) {
   const number = vouches.add(o.id, o.user_id, o.total_cents, comment);
   const p = products.get(o.product_id);
   const u = interaction.user;
-  const card = vouchCard({ number, amount: o.total_cents, qty: o.quantity, product: p?.label, userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }), comment, when: Date.now() });
+  const card = vouchCard({ number, qty: o.quantity, product: p?.label, userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }), comment, when: Date.now() });
   const msg = await ch.send(card.payload());
   vouches.setMessage(number, msg.id);
-  return interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));
+  await interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));
+  await guild.log(interaction.client, new Card().text(`Vouch #${number} from <@${u.id}> for order #${o.id} (${o.quantity}x ${p?.label || 'cape'}, paid ${usdExact(o.total_cents)}).`).payload(), 'orders');
 }
 
 // ---------- staff: replace a bad code ----------
@@ -885,4 +962,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown } };
+module.exports = { redoVouchCards, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };

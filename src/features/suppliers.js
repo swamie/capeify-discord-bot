@@ -2,7 +2,7 @@ const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSele
 const config = require('../../config.json');
 const { Card, button, note, usd, parseUsd, usdExact, ButtonStyle, t, asEdit, coinById, capLines, TEXT_LIMIT } = require('../ui');
 const { buyerFee, withFee, feePercent } = require('../fees');
-const { db, products, codes, suppliers, setting, funds, tickets, trust } = require('../db');
+const { db, products, codes, suppliers, setting, funds, tickets, trust, payoutMath } = require('../db');
 const guild = require('../guild');
 const { refreshShop } = require('./shop');
 const vet = require('./trust');
@@ -138,7 +138,7 @@ async function command(interaction) {
   }
   if (sub === 'payout') {
     const coin = coinById(interaction.options.getString('coin'));
-    return interaction.reply(note(await payout(interaction.client, uid, coin, interaction.options.getString('address').trim())));
+    return interaction.reply(cashoutCard(uid, coin, interaction.options.getString('address').trim()));
   }
 }
 
@@ -146,8 +146,13 @@ async function command(interaction) {
 async function setPrice(interaction, uid, p, cents) {
   if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
   const from = codes.lowestOf(uid, p.id);
+  const wait = from === cents ? 0 : prices.repriceWait(uid, p.id);
+  if (wait) return interaction.reply(note(t('supply.price_wait', { product: p.label, time: humanTime(wait / 1000) })));
   const n = codes.reprice(uid, p.id, cents);
-  if (n && from !== cents) prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
+  if (n && from !== cents) {
+    prices.repriced(uid, p.id);
+    prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
+  }
   refreshShop(interaction.client);
   const busy = codes.reservedFor(uid, p.id);
   await interaction.reply(note([t('supply.price_updated', { count: n, product: p.label, price: usd(cents) }), n ? priceBreakdown(uid, p.id, cents) : '', busy ? t('supply.price_reserved', { count: busy }) : ''].filter(Boolean).join('\n')));
@@ -155,15 +160,63 @@ async function setPrice(interaction, uid, p, cents) {
   if (n) await pingUndercut(interaction.client, p.id, cents, uid).catch((e) => console.warn('undercut', e.message));
 }
 
-/** byStaff: a payout owner is paying out someone who is no longer a supplier, so the minimum doesn't apply. */
-async function payout(client, uid, coin, address, { byStaff = false } = {}) {
+/** What a payout is made of, as one line: sales covered, total sold, what Capeify kept and what the supplier gets. q is a quote or a saved payout. */
+function breakdownLine(q, staff = false) {
+  const pct = q.sold ? Math.round((q.kept * 1000) / q.sold) / 10 : SHOP.houseCutPercent;
+  return t(staff ? 'supply.cashout_breakdown_staff' : 'supply.cashout_breakdown', { n: q.n, sales: q.n === 1 ? 'sale' : 'sales', sold: usdExact(q.sold), kept: usdExact(q.kept), pct, receive: usdExact(q.receive) });
+}
+const savedQuote = (p) => ({ n: p.sales_n, sold: p.sold_cents, kept: p.kept_cents, other: p.other_cents, receive: p.amount_cents });
+
+/** Why this supplier can't cash out right now, or null. */
+function payoutBlock(uid, coin, address, byStaff = false) {
   if (!coin || !address) return t('common.error');
   if (funds.blocked(uid)) return byStaff ? (funds.paused() ? 'Payouts are paused. Run `/funds resume` first.' : `<@${uid}>'s money is frozen. Run \`/funds unfreeze\` first.`) : t('supply.payout_paused');
   if (funds.payoutStop(uid) === 'report') return byStaff ? `<@${uid}> has an open buyer report. Settle it before paying them out.` : t('supply.payout_reported');
   const s = suppliers.get(uid);
   const min = byStaff ? 1 : SHOP.minPayoutUsd * 100;
-  if (s.balance_cents < min) return t('supply.payout_low', { min: usd(min), available: usd(s.balance_cents) });
-  const amount = s.balance_cents;
+  if (!s || s.balance_cents < min) return t('supply.payout_low', { min: usd(min), available: usd(s?.balance_cents || 0) });
+  return null;
+}
+
+const pendingCashouts = new Map(); // uid -> { coin, address, at }
+const SALES_PER_PAGE = 12;
+
+/** The private "check before you cash out" card: the breakdown from their real sales, with Confirm, View sales and Cancel. */
+function cashoutCard(uid, coin, address) {
+  const block = payoutBlock(uid, coin, address);
+  if (block) return note(block);
+  const amount = suppliers.get(uid).balance_cents;
+  const q = payoutMath.quote(uid, amount);
+  pendingCashouts.set(uid, { coin: coin.id, address, at: Date.now() });
+  const pct = q.sold ? Math.round((q.kept * 1000) / q.sold) / 10 : SHOP.houseCutPercent;
+  const c = new Card().text(t('supply.cashout_title', { amount: usdExact(amount) })).text(breakdownLine(q)).text(t('supply.cashout_once', { pct }));
+  if (q.held) c.text(t('supply.cashout_held', { held: usdExact(q.held) }));
+  if (q.other) c.text(t('supply.cashout_other', { other: usdExact(q.other) }));
+  return c.text(t('supply.cashout_to', { coin: coin.label, address }))
+    .row(button(`sup:co:go:${uid}`, t('supply.cashout_go'), ButtonStyle.Success), button(`sup:co:sales:${uid}:0`, t('supply.cashout_sales'), ButtonStyle.Secondary), button(`sup:co:no:${uid}`, t('supply.cashout_cancel'), ButtonStyle.Secondary))
+    .payload({ ephemeral: true });
+}
+
+/** One page of the sales behind a payout: date, cape, sold price, what Capeify kept and the supplier's share. Never codes or buyers. */
+function salesPage(rows, page, navId) {
+  if (!rows.length) return note(t('supply.payout_sales_none'));
+  const pages = Math.ceil(rows.length / SALES_PER_PAGE);
+  const at = Math.min(Math.max(0, page), pages - 1);
+  const lines = rows.slice().reverse().slice(at * SALES_PER_PAGE, (at + 1) * SALES_PER_PAGE).map((x) => t('supply.payout_sale_line', {
+    date: `<t:${Math.floor((x.sold_at || 0) / 1000)}:d>`, cape: products.get(x.product_id)?.label || x.product || 'Cape', price: usdExact(x.price), kept: usdExact(x.kept), share: usdExact(x.share),
+    part: x.part < x.share ? t('supply.payout_sale_part', { part: usdExact(x.part) }) : '',
+  }));
+  const c = new Card().text(t('supply.payout_sales_title', { page: at + 1, pages, n: rows.length, sales: rows.length === 1 ? 'sale' : 'sales' })).text(lines.join('\n'));
+  if (pages > 1) c.row(button(navId(at - 1), t('supply.payout_sales_prev'), ButtonStyle.Secondary).setDisabled(at === 0), button(navId(at + 1), t('supply.payout_sales_next'), ButtonStyle.Secondary).setDisabled(at >= pages - 1));
+  return c.payload({ ephemeral: true });
+}
+const savedRows = (pid) => payoutMath.rows(pid).map((x) => ({ ...x, price: x.price_cents, kept: x.kept_cents, share: x.share_cents, part: x.part_cents }));
+
+/** byStaff: a payout owner is paying out someone who is no longer a supplier, so the minimum doesn't apply. */
+async function payout(client, uid, coin, address, { byStaff = false } = {}) {
+  const block = payoutBlock(uid, coin, address, byStaff);
+  if (block) return block;
+  const amount = suppliers.get(uid).balance_cents;
   const pid = suppliers.requestPayout(uid, amount, coin.id, address);
   if (!pid) return t('common.error');
   const msg = await guild.log(client, guild.pingPayers(payoutCard(suppliers.payout(pid)).payload()), 'actions');
@@ -175,7 +228,7 @@ async function payout(client, uid, coin, address, { byStaff = false } = {}) {
   }
   suppliers.setPayoutMsg(pid, `${msg.channelId}:${msg.id}`);
   refreshPanel(client, uid);
-  return t('supply.payout_sent', { amount: usd(amount), coin: coin.label });
+  return t('supply.payout_sent', { amount: usd(amount), coin: coin.label, breakdown: breakdownLine(savedQuote(suppliers.payout(pid))) }).trim();
 }
 
 const appKey = (uid) => `supapp.${uid}`;
@@ -199,6 +252,36 @@ function rulesCard(uid, readAt) {
   const c = new Card().text(t('apply.rules_title')).text(t('apply.rules', vars()));
   if (readAt) return c.divider().text(t('apply.rules_read', { mention: `<@${uid}>`, time: stamp(readAt) }));
   return c.row(button(`sup:t:read:${uid}`, t('apply.rules_button'), ButtonStyle.Success), closeButton(uid));
+}
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * After the rules text changes, edits the rules message in every open supplier ticket to the new text.
+ * Whoever already agreed stays agreed. Runs once per rules text. Returns how many messages it edited.
+ */
+async function refreshRulesCards(client, gapMs = 1500) {
+  const sig = require('node:crypto').createHash('sha256').update(t('apply.rules', vars())).digest('hex').slice(0, 16);
+  if (setting.get('suprules.text') === sig) return 0;
+  const title = t('apply.rules_title').split('\n')[0];
+  let edited = 0;
+  for (const { key, value } of db.prepare(`SELECT key, value FROM settings WHERE key LIKE 'supch.%' AND value IS NOT NULL`).all()) {
+    const uid = key.slice('supch.'.length);
+    try {
+      const ch = await client.channels.fetch(value).catch(() => null);
+      const recent = ch && (await ch.messages.fetch({ limit: 100 }));
+      const mine = recent && [...recent.values()].filter((m) => m.author?.id === client.user.id && JSON.stringify(m.components || []).includes(title));
+      for (const m of mine || []) {
+        await m.edit({ ...asEdit(rulesCard(uid, agreedAt(uid)).payload()), attachments: [] });
+        edited++;
+        await pause(gapMs);
+      }
+    } catch (e) {
+      console.warn(`Supplier rules in ticket of ${uid}: ${e.message}`);
+    }
+  }
+  setting.set('suprules.text', sig);
+  if (edited) console.log(`Supplier rules: updated ${edited} posted rules message(s)`);
+  return edited;
 }
 
 async function applyToStaffLog(interaction, uid, a) {
@@ -452,6 +535,10 @@ async function pullPicked(interaction, uid, pid) {
 function payoutCard(p, { warn = '', seen = null } = {}) {
   const coin = coinById(p.coin);
   const c = new Card().text(t('supply.payout_staff', { id: p.id, mention: `<@${p.supplier_id}>`, amount: usd(p.amount_cents), coin: coin?.label || p.coin, address: p.address }));
+  if (p.sales_n != null) {
+    c.text(breakdownLine(savedQuote(p), true));
+    if (p.other_cents) c.text(t('supply.cashout_other', { other: usdExact(p.other_cents) }));
+  }
   const approved = p.status === 'approved' && coin && p.coin_units;
   if (approved && seen) c.text(t('supply.payout_seen', { link: payouts.txLink(coin, seen) }));
   else if (approved) {
@@ -466,6 +553,7 @@ function payoutCard(p, { warn = '', seen = null } = {}) {
   if (!seen) row.push(button(`sup:payok:${p.id}`, t(approved ? 'supply.payout_requote_button' : 'supply.payout_approve_button'), approved ? ButtonStyle.Secondary : ButtonStyle.Success));
   row.push(button(`sup:paid:${p.id}`, t('supply.payout_paid_button'), seen ? ButtonStyle.Success : ButtonStyle.Secondary));
   if (!seen) row.push(button(`sup:reject:${p.id}`, t('supply.payout_reject_button'), ButtonStyle.Danger));
+  if (p.sales_n) row.push(button(`sup:ps:${p.id}:0`, t('supply.cashout_sales'), ButtonStyle.Secondary));
   return c.row(...row);
 }
 
@@ -599,7 +687,7 @@ async function handleDesk(interaction) {
     if (what === 'cashout') {
       const coin = coinById(interaction.fields.getStringSelectValues('coin')[0]);
       const w = coin && suppliers.addresses(uid).find((x) => x.coin === coin.id);
-      return interaction.reply(note(w ? await payout(client, uid, coin, w.address) : t('desk.no_wallets')));
+      return interaction.reply(w ? cashoutCard(uid, coin, w.address) : note(t('desk.no_wallets')));
     }
     return;
   }
@@ -910,6 +998,27 @@ async function handle(interaction) {
       console.log(`Listing: ${uid} done in ${Math.round((Date.now() - started) / 1000)}s`);
     }
   }
+  if (id.startsWith('sup:co:')) {
+    const [, , action, owner, page, nav] = id.split(':');
+    if (owner !== uid) return interaction.reply(note(t('desk.not_yours')));
+    if (action === 'sales') {
+      const view = salesPage(payoutMath.quote(uid, suppliers.get(uid)?.balance_cents || 0).rows, Number(page) || 0, (n) => `sup:co:sales:${uid}:${n}:n`);
+      return nav ? interaction.update(asEdit(view)) : interaction.reply(view);
+    }
+    const pending = pendingCashouts.get(uid);
+    pendingCashouts.delete(uid);
+    if (action === 'no') return interaction.update(asEdit(note(t('supply.cashout_cancelled'))));
+    if (!pending || Date.now() - pending.at > PENDING_MS) return interaction.update(asEdit(note(t('supply.cashout_expired'))));
+    await interaction.deferUpdate();
+    return interaction.editReply(asEdit(note(await payout(interaction.client, uid, coinById(pending.coin), pending.address))));
+  }
+  if (id.startsWith('sup:ps:')) {
+    const [, , pid, page, nav] = id.split(':');
+    const p = suppliers.payout(Number(pid));
+    if (!p || (p.supplier_id !== uid && !guild.isStaff(interaction.member))) return interaction.reply(note(t('desk.not_yours')));
+    const view = salesPage(savedRows(p.id), Number(page) || 0, (n) => `sup:ps:${p.id}:${n}:n`);
+    return nav ? interaction.update(asEdit(view)) : interaction.reply(view);
+  }
   if (id.startsWith('sup:payok:')) {
     if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
     const pid = Number(id.split(':')[2]);
@@ -1045,4 +1154,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { refreshRulesCards, refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { cashoutCard, salesPage, breakdownLine, panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };

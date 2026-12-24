@@ -159,7 +159,13 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
 
   const cash = press('x', A, { options: { getSubcommand: () => 'payout', getString: (k) => (k === 'coin' ? 'usdt' : SUP_ETH) } });
   await sup.command(cash.i);
-  assert.match(text(cash.out.replies[0]), /Payout request for \*\*\$18/);
+  const cashCheck = text(cash.out.replies[0]);
+  assert.match(cashCheck, /Cash out \$18\.00/);
+  assert.match(cashCheck, /sold\. Capeify keeps \$2\.00 \(10%\)\. You receive \*\*\$18\.00\*\*/);
+  assert.equal(suppliers.get(A).balance_cents, 1800, 'nothing moves until they confirm');
+  const confirm = press(`sup:co:go:${A}`, A);
+  await sup.handle(confirm.i);
+  assert.match(text(confirm.out.updates[0]), /Payout request for \*\*\$18/);
   assert.equal(suppliers.get(A).balance_cents, 0);
   const po = db.prepare('SELECT * FROM payouts WHERE supplier_id = ?').get(A);
   assert.ok(po.msg, 'the staff card location is saved');

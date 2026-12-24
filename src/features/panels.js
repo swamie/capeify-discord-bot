@@ -67,8 +67,8 @@ function pingRoles() {
     .map(([id, label, emoji]) => ({ id, label: label || 'Role', emoji: emoji || undefined }));
 }
 
-// One ping role per cape, made the first time someone asks for it and kept in setting caperole.<product id>.
-// The price-changes post mentions it whenever that cape's lowest price changes, sells out or comes back.
+// One ping role per cape, kept in setting caperole.<product id>. Made when the bot starts and when a cape is added,
+// so a cape is never without one. The price-changes post mentions it when that cape's lowest price changes.
 const capeRole = (pid) => setting.get(`caperole.${pid}`);
 
 const creatingCapeRole = new Map();
@@ -85,6 +85,25 @@ async function ensureCapeRole(g, p) {
   })();
   creatingCapeRole.set(p.id, job);
   try { return await job; } finally { creatingCapeRole.delete(p.id); }
+}
+
+/** Makes the ping role of every cape that has none (or whose role was deleted). Returns the names it made roles for. */
+async function ensureCapeRoles(client) {
+  const gid = process.env.GUILD_ID || client.guilds.cache.first()?.id;
+  const g = gid && (await client.guilds.fetch(gid).catch(() => null));
+  if (!g) return [];
+  await g.roles.fetch().catch(() => null);
+  const made = [];
+  for (const p of products.all()) {
+    const had = capeRole(p.id);
+    try {
+      if ((await ensureCapeRole(g, p)) !== had) made.push(p.name);
+    } catch (e) {
+      console.warn(`Cape ping role: couldn't make one for ${p.name}: ${e.message}`);
+    }
+  }
+  if (made.length) console.log(`Cape ping roles: made ${made.length} (${made.join(', ')})`);
+  return made;
 }
 
 function rolesPanel() {
@@ -348,7 +367,7 @@ async function handle(interaction) {
   }
 }
 
-module.exports = {
+module.exports = { ensureCapeRoles,
   welcomePanel, rolesPanel, capeRole, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel,
   middlemanFee, startGiveaway, endGiveaways, checkTagEntries, handle, giveawayCard, ticketButtons,
 };

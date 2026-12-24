@@ -195,7 +195,25 @@ Or pay on the invoice page: {link}
 Waiting for payment
 
 ## order.status_confirming
-Payment seen, waiting for confirmations
+Payment seen, waiting for confirmation (0/{n})
+
+## order.payment_slow_msg
+{user} your **{coin}** payment for order #{id} hasn't been confirmed by the network yet. Your order is safe and stays open. Your code is sent as soon as it confirms.
+
+## order.payment_seen_staff
+Payment seen for order #{id} ({coin}), waiting for confirmation (0/{n}).{link} <@{user}>{where}
+
+## order.payment_slow_staff
+Order #{id}'s {coin} payment is still unconfirmed after {minutes} minutes. {why}{link} The order stays open and delivers by itself once it confirms. <@{user}>{where}
+
+## order.payment_slow_fee
+The buyer paid a low network fee ({rate} sat/vB, the usual is {usual}), so miners are slow to pick it up.
+
+## order.payment_slow_network
+The fee looks normal, so the network is just slow to make the next block.
+
+## order.payment_slow_unknown
+The bot couldn't read why.
 
 ## order.timer_stopped
 -# We've seen your payment, so the timer is stopped. This ticket stays open until you get your codes.
@@ -380,8 +398,8 @@ You've already vouched for this order.
 ## vouch.card_header
 **{brand}** · Vouch #{number}
 
-## vouch.card_amount
-**{amount}** · {qty}x {product}
+## vouch.card_item
+**{qty}x** {product}
 
 ## vouch.card_user
 {mention}
@@ -618,11 +636,70 @@ House stock is gone. List your codes from your own supplier desk with **Add code
 ## supply.price_updated
 Updated {count} of your {product} codes to **{price}**.
 
+## supply.price_wait
+You changed your {product} price a moment ago. You can change it again in {time}.
+
 ## supply.removed
 Pulled {count} of your {product} codes from the shop.
 
 ## supply.payout_sent
 Payout request for **{amount}** in {coin} sent. Staff will pay it shortly.
+{breakdown}
+
+## supply.cashout_title
+### Cash out {amount}
+
+## supply.cashout_breakdown
+{n} {sales}, {sold} sold. Capeify keeps {kept} ({pct}%). You receive **{receive}**.
+
+## supply.cashout_breakdown_staff
+{n} {sales}, {sold} sold. Capeify keeps {kept} ({pct}%). They receive **{receive}**.
+
+## supply.cashout_once
+-# The {pct}% came off each sale when it sold, so your balance already has it removed. Nothing more is taken here.
+
+## supply.cashout_held
+-# {held} is still on hold. It is not part of this payout.
+
+## supply.cashout_other
+-# {other} of this is from a balance change that isn't tied to a sale.
+
+## supply.cashout_to
+Paid in **{coin}** to `{address}`
+
+## supply.cashout_go
+Confirm cash out
+
+## supply.cashout_sales
+View sales
+
+## supply.cashout_cancel
+Cancel
+
+## supply.cashout_cancelled
+Nothing was cashed out.
+
+## supply.cashout_expired
+That cash out timed out. Press **Cash out** again.
+
+## supply.payout_sales_title
+### Sales in this payout
+-# Page {page} of {pages} · {n} {sales}
+
+## supply.payout_sales_none
+No sales are tied to this payout.
+
+## supply.payout_sale_line
+{date} · {cape} · sold {price} · Capeify kept {kept} · supplier's share {share}{part}
+
+## supply.payout_sale_part
+ ({part} of it in this payout)
+
+## supply.payout_sales_prev
+Newer
+
+## supply.payout_sales_next
+Older
 
 ## supply.check_held
 **{count}** code(s) couldn't be checked right now (Microsoft was busy). The bot checks them again by itself over the next few minutes and tells you how it went.
@@ -777,7 +854,7 @@ Staff froze your supplier money. Nothing moves to your balance and you can't cas
 Staff unfroze your supplier money. Held money releases as normal again.{reason}
 
 ## supply.trusted_note
-You're now a **trusted supplier**. Your listings skip staff review.{holdnote}
+You're now a **trusted supplier**. Your listings skip staff review. The bot still checks every code.{holdnote}
 
 ## supply.untrusted_note
 You're back on new supplier rules. Your listings need a staff check.{holdnote}
@@ -880,7 +957,7 @@ Read these before you start. Your desk opens once you agree.
 ## apply.rules
 `1` Only list unused codes that you own. Every code is checked when you add it and again before a buyer gets it.
 `2` List each code as the cape it really is. A wrong cape is a strike, and your share for it is taken back.
-`3` You set the price. We keep **{cut}%** of each sale.
+`3` You set the price. We keep **{cut}%** of each sale. It comes off when the code sells, so your balance already has it removed. Nothing more is taken when you withdraw.
 `4` The cheapest code sells first. At the same price, the older listing sells first.
 `5` {holdline}
 `6` **The minimum payout is {minpayout}.** Please don't open a ticket to cash out less.
@@ -1447,7 +1524,7 @@ Lowest price per cape · Posted by the bot
 ## Price changes
 
 ## prices.body
-The bot posts here when a cape's lowest price changes, sells out or comes back. Buy in {shop}.
+The bot posts here when a cape's lowest price changes, sells out or comes back. It waits a few minutes first, so a price that moves twice is one post. Buy in {shop}.
 
 ## prices.down
 {cape} dropped to **{price}** ~~{old}~~ (-{pct}%), listed at {listed}
@@ -1866,6 +1943,18 @@ https://discord.gg/capeify
 
 ## web.support_email
 support@capeify.com
+
+## web.maintenance_title
+Capeify | Back soon
+
+## web.maintenance_heading
+We're working on the new site
+
+## web.maintenance_body
+The website shop is closed while we build it. You can still buy capes in our Discord.
+
+## web.maintenance_button
+Join the Discord
 
 ## web.nav_checkout
 Buy a cape
