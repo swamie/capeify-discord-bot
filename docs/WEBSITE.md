@@ -49,3 +49,13 @@ The git tag `website-before-maintenance` marks the store code from before mainte
 2. Restart the bot. `config.json` is only read when the bot starts.
 
 Note that `store.enabled` is `false` in `config.json` right now. That means this store is not being served at all, whatever the maintenance switch says. capeify.com is served by a separate Next.js app outside this repo. To serve this store, set `store.enabled` to `true` (or set `STORE_PORT` in `.env`) and follow `DEPLOY-STORE.md`.
+
+## capeify.com itself
+
+capeify.com is not this store. It is a separate Next.js app on the same server, in `~/enderwebsite123/capeify-preview` (service `capeify-preview`). It is not in this repo and it is not a git repo, so the tag above does not cover it.
+
+A maintenance switch for it was written and tested on a copy, and is waiting as a patch on the server:
+
+`~/enderwebsite123/backups/capeify-site-maintenance-2026-12-24.patch`
+
+The patch adds two files (`proxy.js` and `MAINTENANCE.md`) and changes none. Once applied, `MAINTENANCE_MODE=1` in that app's `.env.local` plus a restart closes the site. Payment webhooks, the page buyers land on after paying and the admin panel stay open, so orders already paid still finish. The steps are in `MAINTENANCE.md` inside the patch.
