@@ -129,6 +129,7 @@ const defs = [
   new SlashCommandBuilder().setName('stats').setDescription('Staff: sales numbers').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('summary').setDescription('Money, orders, top capes, suppliers and buyers')
       .addStringOption((o) => o.setName('period').setDescription('Which period (default: last 7 days)').addChoices(...STAT_PERIODS)))
+    .addSubcommand((s) => s.setName('money').setDescription('Per supplier: sold, kept by Capeify, paid out and still owed'))
     .addSubcommand((s) => s.setName('export').setDescription('Download every sale as a spreadsheet (CSV)')
       .addStringOption((o) => o.setName('period').setDescription('Which period (default: all time)').addChoices(...STAT_PERIODS))),
   new SlashCommandBuilder().setName('vet').setDescription('Staff: supplier trust, strikes and bans').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)

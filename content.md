@@ -626,6 +626,62 @@ Pulled {count} of your {product} codes from the shop.
 
 ## supply.payout_sent
 Payout request for **{amount}** in {coin} sent. Staff will pay it shortly.
+{breakdown}
+
+## supply.cashout_title
+### Cash out {amount}
+
+## supply.cashout_breakdown
+{n} {sales}, {sold} sold. Capeify keeps {kept} ({pct}%). You receive **{receive}**.
+
+## supply.cashout_breakdown_staff
+{n} {sales}, {sold} sold. Capeify keeps {kept} ({pct}%). They receive **{receive}**.
+
+## supply.cashout_once
+-# The {pct}% came off each sale when it sold, so your balance already has it removed. Nothing more is taken here.
+
+## supply.cashout_held
+-# {held} is still on hold. It is not part of this payout.
+
+## supply.cashout_other
+-# {other} of this is from a balance change that isn't tied to a sale.
+
+## supply.cashout_to
+Paid in **{coin}** to `{address}`
+
+## supply.cashout_go
+Confirm cash out
+
+## supply.cashout_sales
+View sales
+
+## supply.cashout_cancel
+Cancel
+
+## supply.cashout_cancelled
+Nothing was cashed out.
+
+## supply.cashout_expired
+That cash out timed out. Press **Cash out** again.
+
+## supply.payout_sales_title
+### Sales in this payout
+-# Page {page} of {pages} · {n} {sales}
+
+## supply.payout_sales_none
+No sales are tied to this payout.
+
+## supply.payout_sale_line
+{date} · {cape} · sold {price} · Capeify kept {kept} · supplier's share {share}{part}
+
+## supply.payout_sale_part
+ ({part} of it in this payout)
+
+## supply.payout_sales_prev
+Newer
+
+## supply.payout_sales_next
+Older
 
 ## supply.check_held
 **{count}** code(s) couldn't be checked right now (Microsoft was busy). The bot checks them again by itself over the next few minutes and tells you how it went.

@@ -423,9 +423,11 @@ const suppliers = {
   requestPayout(id, cents, coin, address) {
     return tx(() => {
       const s = suppliers.get(id);
-      if (!s || s.balance_cents < cents) return null;
+      if (!s || cents <= 0 || s.balance_cents < cents) return null;
       db.prepare('UPDATE suppliers SET balance_cents = balance_cents - ? WHERE user_id = ?').run(cents, id);
-      return db.prepare(`INSERT INTO payouts (supplier_id, amount_cents, coin, address, created_at) VALUES (?, ?, ?, ?, ?)`).run(id, cents, coin, address, now()).lastInsertRowid;
+      const pid = db.prepare(`INSERT INTO payouts (supplier_id, amount_cents, coin, address, created_at) VALUES (?, ?, ?, ?, ?)`).run(id, cents, coin, address, now()).lastInsertRowid;
+      payoutMath.record(pid, payoutMath.quote(id, cents));
+      return pid;
     });
   },
   payout: (pid) => db.prepare('SELECT * FROM payouts WHERE id = ?').get(pid),
@@ -681,6 +683,86 @@ const sales = {
   rows: (from, to = now()) => db.prepare('SELECT * FROM sales WHERE sold_at >= ? AND sold_at < ? ORDER BY sold_at').all(from, to),
 };
 
+// ---------- what a payout is made of ----------
+// Capeify's cut is taken once, when a code sells: the supplier's share (ledger.amount_cents) is the listed price minus
+// the cut, and sales.house_cents is the cut. A payout only moves shares that are already in the balance, so nothing
+// is deducted here. This section works out which sales a payout covers and keeps that on the payout for good.
+db.exec(`CREATE TABLE IF NOT EXISTS payout_sales (
+  payout_id INTEGER NOT NULL, code_id INTEGER NOT NULL, order_id INTEGER, product_id INTEGER, product TEXT, sold_at INTEGER,
+  price_cents INTEGER NOT NULL, kept_cents INTEGER NOT NULL, share_cents INTEGER NOT NULL,
+  part_cents INTEGER NOT NULL, part_kept_cents INTEGER NOT NULL, PRIMARY KEY (payout_id, code_id));
+CREATE INDEX IF NOT EXISTS payout_sales_code ON payout_sales (code_id);`);
+for (const c of ['sales_n', 'sold_cents', 'kept_cents', 'other_cents']) addColumn(`ALTER TABLE payouts ADD COLUMN ${c} INTEGER`);
+// A payout that was refunded to the balance (or never got posted) no longer covers its sales.
+const LIVE_PAYOUT = `p.status != 'failed' AND NOT (p.status = 'rejected' AND COALESCE(p.refunded, 0) = 1)`;
+const payoutMath = {
+  /** A supplier's released sales that no payout fully covers yet, oldest first. Refunded, frozen and held sales are not here. */
+  unpaid(supplierId) {
+    return db.prepare(`SELECT l.code_id, l.order_id, l.amount_cents AS share, s.product_id, s.product, s.sold_at, s.price_cents AS price, s.house_cents AS kept,
+        COALESCE((SELECT SUM(ps.part_cents) FROM payout_sales ps JOIN payouts p ON p.id = ps.payout_id WHERE ps.code_id = l.code_id AND ${LIVE_PAYOUT}), 0) AS paid,
+        COALESCE((SELECT SUM(ps.part_kept_cents) FROM payout_sales ps JOIN payouts p ON p.id = ps.payout_id WHERE ps.code_id = l.code_id AND ${LIVE_PAYOUT}), 0) AS paid_kept
+      FROM ledger l LEFT JOIN sales s ON s.code_id = l.code_id
+      WHERE l.supplier_id = ? AND l.state = 'released' ORDER BY COALESCE(s.sold_at, l.release_at), l.id`).all(supplierId).filter((r) => r.share - r.paid > 0);
+  },
+  /**
+   * Which sales a payout of `cents` covers: the oldest unpaid ones first, the last one split if it doesn't fit.
+   * All in whole cents, with the cut saved on each sale. `other` is money in the payout that no sale explains
+   * (0 unless a balance was changed by hand); `unknown` lists sales with no saved price, which are never guessed.
+   */
+  quote(supplierId, cents) {
+    let left = Math.max(0, cents);
+    const rows = [];
+    const unknown = [];
+    for (const u of payoutMath.unpaid(supplierId)) {
+      if (left <= 0) break;
+      if (u.price == null || u.kept == null || u.share + u.kept !== u.price) { unknown.push(u.code_id); continue; }
+      const open = u.share - u.paid;
+      const part = Math.min(open, left);
+      const partKept = part === open ? u.kept - u.paid_kept : Math.floor((u.kept * part) / u.share);
+      rows.push({ ...u, part, partKept });
+      left -= part;
+    }
+    const kept = rows.reduce((s, x) => s + x.partKept, 0);
+    const receive = rows.reduce((s, x) => s + x.part, 0);
+    return { rows, n: rows.length, sold: receive + kept, kept, receive: cents, other: left, unknown, held: suppliers.pendingCents(supplierId) };
+  },
+  record(pid, q) {
+    const ins = db.prepare(`INSERT INTO payout_sales (payout_id, code_id, order_id, product_id, product, sold_at, price_cents, kept_cents, share_cents, part_cents, part_kept_cents)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const x of q.rows) ins.run(pid, x.code_id, x.order_id, x.product_id, x.product, x.sold_at, x.price, x.kept, x.share, x.part, x.partKept);
+    db.prepare('UPDATE payouts SET sales_n = ?, sold_cents = ?, kept_cents = ?, other_cents = ? WHERE id = ?').run(q.n, q.sold, q.kept, q.other, pid);
+  },
+  rows: (pid) => db.prepare('SELECT * FROM payout_sales WHERE payout_id = ? ORDER BY sold_at, code_id').all(pid),
+  /** Payouts from before this table existed get their sales worked out once, oldest payout first. Balances are not touched. */
+  backfill() {
+    return tx(() => {
+      const old = db.prepare(`SELECT p.* FROM payouts p WHERE p.sales_n IS NULL AND ${LIVE_PAYOUT} ORDER BY p.id`).all();
+      for (const p of old) payoutMath.record(p.id, payoutMath.quote(p.supplier_id, p.amount_cents));
+      return old.length;
+    });
+  },
+  /** For the owner: per supplier and overall, what was sold, what Capeify kept, what was paid out and what is still owed. */
+  summary(from = 0, to = now()) {
+    const per = db.prepare(`SELECT s.user_id AS supplier_id,
+        (SELECT COUNT(*) FROM sales x WHERE x.supplier_id = s.user_id AND x.bad = 0 AND x.sold_at >= ? AND x.sold_at < ?) AS n,
+        (SELECT COALESCE(SUM(x.price_cents), 0) FROM sales x WHERE x.supplier_id = s.user_id AND x.bad = 0 AND x.sold_at >= ? AND x.sold_at < ?) AS sold,
+        (SELECT COALESCE(SUM(x.house_cents), 0) FROM sales x WHERE x.supplier_id = s.user_id AND x.bad = 0 AND x.sold_at >= ? AND x.sold_at < ?) AS kept,
+        (SELECT COALESCE(SUM(p.amount_cents), 0) FROM payouts p WHERE p.supplier_id = s.user_id AND p.status = 'paid'
+          AND COALESCE(p.resolved_at, p.created_at) >= ? AND COALESCE(p.resolved_at, p.created_at) < ?) AS paid_out,
+        s.balance_cents + (SELECT COALESCE(SUM(l.amount_cents), 0) FROM ledger l WHERE l.supplier_id = s.user_id AND l.state IN ('held', 'frozen'))
+          + (SELECT COALESCE(SUM(p.amount_cents), 0) FROM payouts p WHERE p.supplier_id = s.user_id AND p.status IN ('requested', 'approved')) AS owed
+      FROM suppliers s`).all(from, to, from, to, from, to, from, to).filter((x) => x.n || x.paid_out || x.owed);
+    const sum = (k) => per.reduce((a, x) => a + x[k], 0);
+    return {
+      from, to, per,
+      total: { n: sum('n'), sold: sum('sold'), kept: sum('kept'), paid_out: sum('paid_out'), owed: sum('owed') },
+      house: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(price_cents), 0) sold FROM sales WHERE supplier_id = 'house' AND bad = 0 AND sold_at >= ? AND sold_at < ?`).get(from, to),
+      buyerFees: db.prepare(`SELECT COALESCE(SUM(fee_cents), 0) s FROM orders WHERE status = 'delivered' AND paid_at >= ? AND paid_at < ?`).get(from, to).s,
+    };
+  },
+};
+payoutMath.backfill();
+
 // ---------- vouches, customers ----------
 const vouches = {
   add: (orderId, userId, cents, comment) =>
@@ -722,7 +804,7 @@ const giveaways = {
   end: (id) => db.prepare('UPDATE giveaways SET ended = 1 WHERE id = ?').run(id),
 };
 
-module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, products, codes, orders, suppliers, funds, trust, sales, vouches, customers, tickets, giveaways, hashCode };
+module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, products, codes, orders, suppliers, funds, trust, sales, payoutMath, vouches, customers, tickets, giveaways, hashCode };
 
 // Adds server cape emojis to product rows (p.emoji, p.label). Loaded last to avoid a require loop.
 require('./capes');
