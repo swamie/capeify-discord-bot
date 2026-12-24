@@ -127,6 +127,8 @@ if (addColumn('ALTER TABLE orders ADD COLUMN told_at INTEGER')) db.exec(`UPDATE 
 addColumn('ALTER TABLE orders ADD COLUMN ticket_closed INTEGER DEFAULT 0');
 addColumn('ALTER TABLE orders ADD COLUMN ended_at INTEGER');
 addColumn('ALTER TABLE giveaways ADD COLUMN tag_only INTEGER DEFAULT 0');
+// card_v 2: the posted vouch card no longer shows what the buyer paid.
+addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');
 if (addColumn('ALTER TABLE payouts ADD COLUMN refunded INTEGER DEFAULT 0')) db.exec(`UPDATE payouts SET refunded = 1 WHERE status = 'rejected'`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS reviews (
@@ -683,7 +685,10 @@ const sales = {
 const vouches = {
   add: (orderId, userId, cents, comment) =>
     db.prepare('INSERT INTO vouches (order_id, user_id, amount_cents, comment, created_at) VALUES (?, ?, ?, ?, ?)').run(orderId, userId, cents, comment, now()).lastInsertRowid,
-  setMessage: (n, mid) => db.prepare('UPDATE vouches SET message_id = ? WHERE number = ?').run(mid, n),
+  setMessage: (n, mid) => db.prepare('UPDATE vouches SET message_id = ?, card_v = 2 WHERE number = ?').run(mid, n),
+  /** Posted vouches whose card still shows what the buyer paid. */
+  oldCards: () => db.prepare('SELECT * FROM vouches WHERE message_id IS NOT NULL AND COALESCE(card_v, 1) < 2 ORDER BY number').all(),
+  markCard: (n) => db.prepare('UPDATE vouches SET card_v = 2 WHERE number = ?').run(n),
 };
 const customers = {
   get: (id) => db.prepare('SELECT * FROM customers WHERE user_id = ?').get(id) || { user_id: id, spent_cents: 0, orders: 0 },

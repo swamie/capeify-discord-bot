@@ -687,12 +687,43 @@ function vouchCard(v) {
   return new Card().banner('strip-vouch')
     .section([
       t('vouch.card_header', { brand: t('brand.name'), number: v.number }),
-      t('vouch.card_amount', { amount: usdExact(v.amount), qty: v.qty, product: v.product }),
+      t('vouch.card_item', { qty: v.qty, product: v.product }),
       t('vouch.card_user', { mention: `<@${v.userId}>`, username: v.username }),
     ].join('\n'), v.avatar)
     .divider()
     .text(t('vouch.card_comment', { comment: v.comment.replace(/\n/g, ' ') }))
     .text(t('vouch.card_footer', { date: `<t:${Math.floor(v.when / 1000)}:D>` }));
+}
+
+/**
+ * Vouch cards posted before the amount paid was taken off them are edited to the new card, a few seconds apart.
+ * Only messages the bot posted and saved against a vouch are touched. Returns how many it edited.
+ */
+async function redoVouchCards(client, gapMs = 2500) {
+  const old = vouches.oldCards();
+  const chId = old.length && guild.get('vouches');
+  const ch = chId && (await client.channels.fetch(chId).catch(() => null));
+  if (!ch) return 0;
+  let edited = 0;
+  for (const v of old) {
+    try {
+      const msg = await ch.messages.fetch(v.message_id).catch((e) => (e?.code === 10008 ? 'gone' : null));
+      if (msg === 'gone') { vouches.markCard(v.number); continue; }
+      if (!msg || msg.author?.id !== client.user.id) continue;
+      const o = orders.get(v.order_id);
+      const u = await client.users.fetch(v.user_id).catch(() => null);
+      const card = vouchCard({ number: v.number, qty: o?.quantity || 1, product: products.get(o?.product_id)?.label || 'cape', userId: v.user_id, username: u?.username || 'buyer',
+        avatar: u?.displayAvatarURL({ extension: 'png', size: 256 }), comment: v.comment || '', when: v.created_at });
+      await msg.edit({ ...asEdit(card.payload()), attachments: [] });
+      vouches.markCard(v.number);
+      edited++;
+      await new Promise((res) => setTimeout(res, gapMs));
+    } catch (e) {
+      console.warn(`Vouch #${v.number} card: ${e.message}`);
+    }
+  }
+  if (edited) console.log(`Vouches: took the amount off ${edited} posted vouch(es)`);
+  return edited;
 }
 
 function vouchModal(orderId) {
@@ -714,10 +745,11 @@ async function postVouch(interaction, orderId, comment) {
   const number = vouches.add(o.id, o.user_id, o.total_cents, comment);
   const p = products.get(o.product_id);
   const u = interaction.user;
-  const card = vouchCard({ number, amount: o.total_cents, qty: o.quantity, product: p?.label, userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }), comment, when: Date.now() });
+  const card = vouchCard({ number, qty: o.quantity, product: p?.label, userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }), comment, when: Date.now() });
   const msg = await ch.send(card.payload());
   vouches.setMessage(number, msg.id);
-  return interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));
+  await interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));
+  await guild.log(interaction.client, new Card().text(`Vouch #${number} from <@${u.id}> for order #${o.id} (${o.quantity}x ${p?.label || 'cape'}, paid ${usdExact(o.total_cents)}).`).payload(), 'orders');
 }
 
 // ---------- staff: replace a bad code ----------
@@ -885,4 +917,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown } };
+module.exports = { redoVouchCards, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown } };

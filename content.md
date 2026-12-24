@@ -380,8 +380,8 @@ You've already vouched for this order.
 ## vouch.card_header
 **{brand}** · Vouch #{number}
 
-## vouch.card_amount
-**{amount}** · {qty}x {product}
+## vouch.card_item
+**{qty}x** {product}
 
 ## vouch.card_user
 {mention}
