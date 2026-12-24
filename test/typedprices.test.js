@@ -43,15 +43,17 @@ test('a supplier who types 3,99 gets $3.99, and 3 99 is refused', async () => {
   assert.equal(codes.lowestOf(S, p1), 399, 'price left alone');
 });
 
-test('the shop lists capes cheapest first, in the text and the menu', async () => {
+test('the shop lists capes most expensive first, same price by name, in the text and the menu', async () => {
   db.prepare('DELETE FROM codes').run();
-  codes.add(p1, S, 5000, ['ORDER-1']);
-  codes.add(p2, S, 100, ['ORDER-2']);
-  codes.add(p3, S, 1500, ['ORDER-3']);
+  codes.add(p1, S, 900, ['ORDER-1']);
+  codes.add(p2, S, 3800, ['ORDER-2']);
+  codes.add(p3, S, 900, ['ORDER-3']);
+  const byName = [p1, p3].sort((a, b) => products.get(a).name.localeCompare(products.get(b).name));
+  const want = [p2, ...byName];
   const all = JSON.stringify(shop.shopPanel().payload().components.map((c) => c.toJSON()));
   const values = [...all.matchAll(/"value":"(\d+)"/g)].map((m) => Number(m[1]));
-  assert.deepEqual(values, [p2, p3, p1]);
-  const at = [p2, p3, p1].map((id) => all.indexOf(products.get(id).name));
+  assert.deepEqual(values, want, '$38 is above $9: sorted as numbers');
+  const at = want.map((id) => all.indexOf(products.get(id).name));
   assert.ok(at[0] >= 0 && at[0] < at[1] && at[1] < at[2], String(at));
   await new Promise((r) => setTimeout(r, 3500));
   db.close();
