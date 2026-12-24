@@ -71,7 +71,7 @@ test('a trusted supplier skips only the staff review: every code is still checke
   Object.assign(codecheck, real);
 });
 
-test('rule 3 says the 10% is kept upon withdrawal, and posted rules messages are edited without asking anyone to agree again', async () => {
+test('rule 3 says the 10% comes off at the sale and nothing more at withdrawal, and posted rules messages are edited without asking anyone to agree again', async () => {
   const agreed = Number(setting.get(`suprules.${T}`));
   setting.set(`supch.${T}`, 'desk-901');
   setting.set('supch.902', 'desk-902');
@@ -84,7 +84,7 @@ test('rule 3 says the 10% is kept upon withdrawal, and posted rules messages are
   const c = { user: { id: 'bot' }, channels: { fetch: async (id) => ({ id, messages: { fetch: async () => new Map(desks[id].map((m) => [m.id, m])) } }) } };
   assert.equal(await sup.refreshRulesCards(c, 0), 2);
   assert.deepEqual(edits.map((e) => e.id), ['old-rules', 'old-rules-2'], "only the bot's own rules messages");
-  assert.match(edits[0].body, /You set the price\. We keep \*\*10%\*\* of each sale upon withdrawal\./);
+  assert.match(edits[0].body, /You set the price\. We keep \*\*10%\*\* of each sale\. It comes off when the code sells, so your balance already has it removed\. Nothing more is taken when you withdraw\./);
   assert.match(edits[0].body, /agreed to these rules/, 'already agreed: stays agreed, no button');
   assert.doesNotMatch(edits[0].body, /sup:t:read/);
   assert.match(edits[1].body, /sup:t:read:902/, 'not agreed yet: still has the button');

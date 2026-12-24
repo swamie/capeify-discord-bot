@@ -957,7 +957,7 @@ Read these before you start. Your desk opens once you agree.
 ## apply.rules
 `1` Only list unused codes that you own. Every code is checked when you add it and again before a buyer gets it.
 `2` List each code as the cape it really is. A wrong cape is a strike, and your share for it is taken back.
-`3` You set the price. We keep **{cut}%** of each sale upon withdrawal.
+`3` You set the price. We keep **{cut}%** of each sale. It comes off when the code sells, so your balance already has it removed. Nothing more is taken when you withdraw.
 `4` The cheapest code sells first. At the same price, the older listing sells first.
 `5` {holdline}
 `6` **The minimum payout is {minpayout}.** Please don't open a ticket to cash out less.
