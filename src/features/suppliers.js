@@ -206,6 +206,36 @@ function rulesCard(uid, readAt) {
   return c.row(button(`sup:t:read:${uid}`, t('apply.rules_button'), ButtonStyle.Success), closeButton(uid));
 }
 
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+/**
+ * After the rules text changes, edits the rules message in every open supplier ticket to the new text.
+ * Whoever already agreed stays agreed. Runs once per rules text. Returns how many messages it edited.
+ */
+async function refreshRulesCards(client, gapMs = 1500) {
+  const sig = require('node:crypto').createHash('sha256').update(t('apply.rules', vars())).digest('hex').slice(0, 16);
+  if (setting.get('suprules.text') === sig) return 0;
+  const title = t('apply.rules_title').split('\n')[0];
+  let edited = 0;
+  for (const { key, value } of db.prepare(`SELECT key, value FROM settings WHERE key LIKE 'supch.%' AND value IS NOT NULL`).all()) {
+    const uid = key.slice('supch.'.length);
+    try {
+      const ch = await client.channels.fetch(value).catch(() => null);
+      const recent = ch && (await ch.messages.fetch({ limit: 100 }));
+      const mine = recent && [...recent.values()].filter((m) => m.author?.id === client.user.id && JSON.stringify(m.components || []).includes(title));
+      for (const m of mine || []) {
+        await m.edit({ ...asEdit(rulesCard(uid, agreedAt(uid)).payload()), attachments: [] });
+        edited++;
+        await pause(gapMs);
+      }
+    } catch (e) {
+      console.warn(`Supplier rules in ticket of ${uid}: ${e.message}`);
+    }
+  }
+  setting.set('suprules.text', sig);
+  if (edited) console.log(`Supplier rules: updated ${edited} posted rules message(s)`);
+  return edited;
+}
+
 async function applyToStaffLog(interaction, uid, a) {
   await guild.log(interaction.client, new Card().text(t('supplier.app_staff', { mention: `<@${uid}>`, username: interaction.user.username, q1: a.q1, q2: a.q2, q3: a.q3 }))
     .row(button(`sup:approve:${uid}`, t('supplier.approve_button'), ButtonStyle.Success), button(`sup:deny:${uid}`, t('supplier.deny_button'), ButtonStyle.Danger)).payload(), 'actions');
@@ -1050,4 +1080,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { refreshRulesCards, refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };

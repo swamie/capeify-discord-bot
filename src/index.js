@@ -83,6 +83,7 @@ client.once(Events.ClientReady, async (c) => {
   await shop.finishDeliveries(client, unfinished.deliveries).catch((e) => console.error('finishDeliveries', e));
   await require('./features/trust').recoverReports(client, unfinished.reports).catch((e) => console.error('recoverReports', e));
   shop.refreshShop(client);
+  supplierFeature.refreshRulesCards(client).catch((e) => console.warn('Supplier rules:', e.message));
 
   try {
     require('./store/server').start({
