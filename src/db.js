@@ -126,6 +126,9 @@ for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TAB
 if (addColumn('ALTER TABLE orders ADD COLUMN told_at INTEGER')) db.exec(`UPDATE orders SET told_at = COALESCE(paid_at, created_at) WHERE status = 'delivered'`);
 addColumn('ALTER TABLE orders ADD COLUMN ticket_closed INTEGER DEFAULT 0');
 addColumn('ALTER TABLE orders ADD COLUMN ended_at INTEGER');
+// The payment's transaction and when the chain confirmed it, so a slow order can be explained afterwards.
+addColumn('ALTER TABLE orders ADD COLUMN pay_tx TEXT');
+addColumn('ALTER TABLE orders ADD COLUMN pay_confirmed_at INTEGER');
 addColumn('ALTER TABLE giveaways ADD COLUMN tag_only INTEGER DEFAULT 0');
 // card_v 2: the posted vouch card no longer shows what the buyer paid.
 addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');

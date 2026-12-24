@@ -230,6 +230,7 @@
       "eth": 12
     },
     "underpayTolerancePercent": 0.5,
+    "slowConfirmMinutes": 20,
     "startIndex": {
       "btc": 0,
       "ltc": 0

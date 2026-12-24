@@ -195,7 +195,25 @@ Or pay on the invoice page: {link}
 Waiting for payment
 
 ## order.status_confirming
-Payment seen, waiting for confirmations
+Payment seen, waiting for confirmation (0/{n})
+
+## order.payment_slow_msg
+{user} your **{coin}** payment for order #{id} hasn't been confirmed by the network yet. Your order is safe and stays open. Your code is sent as soon as it confirms.
+
+## order.payment_seen_staff
+Payment seen for order #{id} ({coin}), waiting for confirmation (0/{n}).{link} <@{user}>{where}
+
+## order.payment_slow_staff
+Order #{id}'s {coin} payment is still unconfirmed after {minutes} minutes. {why}{link} The order stays open and delivers by itself once it confirms. <@{user}>{where}
+
+## order.payment_slow_fee
+The buyer paid a low network fee ({rate} sat/vB, the usual is {usual}), so miners are slow to pick it up.
+
+## order.payment_slow_network
+The fee looks normal, so the network is just slow to make the next block.
+
+## order.payment_slow_unknown
+The bot couldn't read why.
 
 ## order.timer_stopped
 -# We've seen your payment, so the timer is stopped. This ticket stays open until you get your codes.
