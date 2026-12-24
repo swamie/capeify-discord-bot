@@ -78,12 +78,12 @@ test('rule 3 says the 10% comes off at the sale and nothing more at withdrawal, 
   const edits = [];
   const msg = (id, author, body) => ({ id, author: { id: author }, components: [{ content: body }], edit: async (p) => edits.push({ id, body: text(p) }) });
   const desks = {
-    'desk-901': [msg('old-rules', 'bot', '### Supplier rules ... We keep 10% of each sale.'), msg('by-a-person', T, '### Supplier rules pasted by a person'), msg('desk', 'bot', 'Your desk')],
-    'desk-902': [msg('old-rules-2', 'bot', '### Supplier rules ... We keep 10% of each sale.')],
+    'desk-901': [msg('old-rules', 'bot', '### 📜 Supplier rules\n`1` Only list unused codes\n`3` You set your price. We keep **10%** of each sale and the rest is yours.'), msg('by-a-person', T, '### Supplier rules\n`1` pasted by a person\n`3` x'), msg('desk', 'bot', 'Your desk. You agreed to the Supplier rules.')],
+    'desk-902': [msg('old-rules-2', 'bot', '### Supplier rules\n`1` a\n`3` We keep 10% of each sale.')],
   };
   const c = { user: { id: 'bot' }, channels: { fetch: async (id) => ({ id, messages: { fetch: async () => new Map(desks[id].map((m) => [m.id, m])) } }) } };
   assert.equal(await sup.refreshRulesCards(c, 0), 2);
-  assert.deepEqual(edits.map((e) => e.id), ['old-rules', 'old-rules-2'], "only the bot's own rules messages");
+  assert.deepEqual(edits.map((e) => e.id), ['old-rules', 'old-rules-2'], "only the bot's own rules messages, the old emoji heading included");
   assert.match(edits[0].body, /You set the price\. We keep \*\*10%\*\* of each sale\. It comes off when the code sells, so your balance already has it removed\. Nothing more is taken when you withdraw\./);
   assert.match(edits[0].body, /agreed to these rules/, 'already agreed: stays agreed, no button');
   assert.doesNotMatch(edits[0].body, /sup:t:read/);

@@ -260,16 +260,18 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * Whoever already agreed stays agreed. Runs once per rules text. Returns how many messages it edited.
  */
 async function refreshRulesCards(client, gapMs = 1500) {
-  const sig = require('node:crypto').createHash('sha256').update(t('apply.rules', vars())).digest('hex').slice(0, 16);
+  const sig = require('node:crypto').createHash('sha256').update(`2:${t('apply.rules', vars())}`).digest('hex').slice(0, 16);
   if (setting.get('suprules.text') === sig) return 0;
-  const title = t('apply.rules_title').split('\n')[0];
+  // Older rules messages have a different heading (an emoji in it), so match the words and the numbered rules, not the exact title.
+  const title = t('apply.rules_title').split('\n')[0].replace(/^[#\s]+/, '');
+  const isRules = (m) => { const body = JSON.stringify(m.components || []); return body.includes(title) && body.includes('`1`') && body.includes('`3`'); };
   let edited = 0;
   for (const { key, value } of db.prepare(`SELECT key, value FROM settings WHERE key LIKE 'supch.%' AND value IS NOT NULL`).all()) {
     const uid = key.slice('supch.'.length);
     try {
       const ch = await client.channels.fetch(value).catch(() => null);
       const recent = ch && (await ch.messages.fetch({ limit: 100 }));
-      const mine = recent && [...recent.values()].filter((m) => m.author?.id === client.user.id && JSON.stringify(m.components || []).includes(title));
+      const mine = recent && [...recent.values()].filter((m) => m.author?.id === client.user.id && isRules(m));
       for (const m of mine || []) {
         await m.edit({ ...asEdit(rulesCard(uid, agreedAt(uid)).payload()), attachments: [] });
         edited++;
