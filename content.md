@@ -1944,6 +1944,18 @@ https://discord.gg/capeify
 ## web.support_email
 support@capeify.com
 
+## web.maintenance_title
+Capeify | Back soon
+
+## web.maintenance_heading
+We're working on the new site
+
+## web.maintenance_body
+The website shop is closed while we build it. You can still buy capes in our Discord.
+
+## web.maintenance_button
+Join the Discord
+
 ## web.nav_checkout
 Buy a cape
 

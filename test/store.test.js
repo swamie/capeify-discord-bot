@@ -16,6 +16,10 @@ const dbm = require('../src/db');
 const { withFee } = require('../src/fees');
 const { products, orders, codes, db } = dbm;
 const store = require('../src/store/server');
+const config = require('../config.json');
+
+// config.json ships with the website in maintenance. These tests cover the store itself, so it starts open.
+config.store.maintenance = false;
 
 let server;
 let base;
@@ -274,4 +278,79 @@ test('email delivery: needs a valid email, and sends the codes once after delive
   } finally {
     delete process.env.RESEND_API_KEY;
   }
+});
+
+async function inMaintenance(fn) {
+  config.store.maintenance = true;
+  try {
+    await fn();
+  } finally {
+    config.store.maintenance = false;
+  }
+}
+
+test('maintenance: every public page is the maintenance page, with 503 and Retry-After', async () => {
+  await inMaintenance(async () => {
+    for (const p of ['/', '/index.html', '/checkout', '/?cape=home', '/creators/x.jpg', '/no-such-page']) {
+      const r = await fetch(base + p);
+      assert.equal(r.status, 503, p);
+      assert.ok(Number(r.headers.get('retry-after')) > 0, `${p} has Retry-After`);
+      assert.match(r.headers.get('content-type'), /text\/html/);
+      assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
+      const html = await r.text();
+      assert.ok(html.includes('We&#39;re working on the new site'), p);
+      assert.ok(html.includes('href="https://discord.gg/capeify"'), 'button to the Discord');
+      assert.ok(html.includes('src="/favicon.svg"') && html.includes('Cape<span class="blue">ify</span>'), 'Capeify logo');
+      assert.ok(!/\{\{|\[web\./.test(html), 'every copy key exists in content.md');
+      assert.ok(!html.includes('\u2014'));
+    }
+    for (const f of ['/base.css', '/style.css', '/favicon.svg']) assert.equal((await fetch(base + f)).status, 200, `${f} loads for the maintenance page`);
+  });
+  assert.equal((await fetch(base + '/')).status, 200, 'the shop is back when the switch is off');
+});
+
+test('maintenance: new website orders and the catalog are refused on the server', async () => {
+  const pid = shelf([100]);
+  await inMaintenance(async () => {
+    const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(100) }, asVisitor());
+    assert.equal(r.status, 503);
+    assert.ok(Number(r.headers.get('retry-after')) > 0);
+    const body = await r.json();
+    assert.equal(body.error, 'maintenance');
+    assert.ok(body.message);
+    assert.equal(products.cheapest(pid, 1).length, 1, 'nothing was reserved');
+    const cat = await fetch(`${base}/api/catalog`);
+    assert.equal(cat.status, 503);
+    assert.equal((await cat.json()).error, 'maintenance');
+  });
+});
+
+test('maintenance: an order opened before the switch still loads, can be followed and gets its codes', async () => {
+  const shop = require('../src/features/shop');
+  const pid = shelf([140]);
+  const { token, ref } = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(140) }, asVisitor()).then((x) => x.json());
+  await settle();
+  await inMaintenance(async () => {
+    const pageRes = await fetch(`${base}/order`);
+    assert.equal(pageRes.status, 200);
+    assert.match(await pageRes.text(), /order\.js/);
+    for (const f of ['/order.js', '/common.js', '/base.css', '/style.css']) assert.equal((await fetch(base + f)).status, 200, f);
+    assert.equal((await fetch(`${base}/api/copy`)).status, 200);
+
+    let v = await getOrder(token).then((x) => x.json());
+    assert.equal(v.state, 'waiting');
+    assert.equal(v.address, `ltc1qtest${ref}`);
+
+    orders.update(ref, { pay_seen_at: Date.now(), last_status: 'confirming' });
+    v = await getOrder(token).then((x) => x.json());
+    assert.equal(v.state, 'confirming');
+
+    // The same delivery the bot's payment loop runs once the payment confirms.
+    const client = { channels: { fetch: async () => null }, users: { fetch: async () => ({ send: async () => ({}) }) } };
+    assert.equal(await shop.deliver(client, ref, { force: true }), 'delivered');
+    v = await getOrder(token).then((x) => x.json());
+    assert.equal(v.state, 'delivered');
+    assert.equal(v.codes.length, 1);
+    assert.match(v.codes[0].code, /^CODE-/);
+  });
 });
