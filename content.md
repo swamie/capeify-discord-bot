@@ -618,6 +618,9 @@ House stock is gone. List your codes from your own supplier desk with **Add code
 ## supply.price_updated
 Updated {count} of your {product} codes to **{price}**.
 
+## supply.price_wait
+You changed your {product} price a moment ago. You can change it again in {time}.
+
 ## supply.removed
 Pulled {count} of your {product} codes from the shop.
 
@@ -1447,7 +1450,7 @@ Lowest price per cape · Posted by the bot
 ## Price changes
 
 ## prices.body
-The bot posts here when a cape's lowest price changes, sells out or comes back. Buy in {shop}.
+The bot posts here when a cape's lowest price changes, sells out or comes back. It waits a few minutes first, so a price that moves twice is one post. Buy in {shop}.
 
 ## prices.down
 {cape} dropped to **{price}** ~~{old}~~ (-{pct}%), listed at {listed}

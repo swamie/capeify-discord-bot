@@ -65,6 +65,7 @@ client.once(Events.ClientReady, async (c) => {
   const safe = (fn) => () => fn().catch((e) => console.error(e));
   setInterval(safe(() => shop.pollPayments(client)), config.payments.pollSeconds * 1000);
   setInterval(safe(() => shop.expireOrders(client)), 60 * 1000);
+  setInterval(safe(() => require('./features/prices').flush(client)), 30 * 1000);
   setInterval(safe(() => shop.clearDeadTickets(client)), 5 * 60 * 1000);
   setInterval(safe(() => require('./features/trust').recheckHeld(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);

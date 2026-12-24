@@ -146,8 +146,13 @@ async function command(interaction) {
 async function setPrice(interaction, uid, p, cents) {
   if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
   const from = codes.lowestOf(uid, p.id);
+  const wait = from === cents ? 0 : prices.repriceWait(uid, p.id);
+  if (wait) return interaction.reply(note(t('supply.price_wait', { product: p.label, time: humanTime(wait / 1000) })));
   const n = codes.reprice(uid, p.id, cents);
-  if (n && from !== cents) prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
+  if (n && from !== cents) {
+    prices.repriced(uid, p.id);
+    prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
+  }
   refreshShop(interaction.client);
   const busy = codes.reservedFor(uid, p.id);
   await interaction.reply(note([t('supply.price_updated', { count: n, product: p.label, price: usd(cents) }), n ? priceBreakdown(uid, p.id, cents) : '', busy ? t('supply.price_reserved', { count: busy }) : ''].filter(Boolean).join('\n')));

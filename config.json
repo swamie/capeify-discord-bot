@@ -36,6 +36,12 @@
       }
     }
   },
+  "prices": {
+    "announceWaitMinutes": 10,
+    "announceMaxWaitMinutes": 30,
+    "pingEveryMinutes": 60,
+    "repriceEveryMinutes": 5
+  },
   "payments": {
     "provider": "wallet",
     "pollSeconds": 20,
