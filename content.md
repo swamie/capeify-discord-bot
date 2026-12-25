@@ -544,9 +544,9 @@ Codes, one per line
 **{count}x {cape}**
 
 ## supply.check_lines
-Supplier cape price: **{price}**
+Your price: **{price}**
 Capeify fee (paid by the buyer, {pct}%, at least {feemin} per order): **{fee}**
-Final price on market: **{market}**
+Buyer pays: **{market}**
 You get per sale: **{yours}** (after our {cut}% supplier fee)
 {rank}
 
@@ -609,7 +609,8 @@ That listing check timed out. Press **Add codes** again.
 Cancelled. Nothing was listed.
 
 ## supply.added
-Added **{added}** codes at **{price}** each.{skipped}
+Added **{added}** codes. {skipped}
+{prices}
 
 ## supply.skipped
  Skipped {count} that were duplicates or already listed.
@@ -620,8 +621,24 @@ Price has to be a number between {min} and {max}, like 3.99.
 ## supply.list_title
 ### Your listings
 
+## supply.prices
+Your price: **{price}** · Buyer pays: **{market}**
+
 ## supply.list_line
-{product} · **{price}** · {count} available
+{product} · {count} available
+{prices}
+
+## supply.list_fee
+-# Buyer pays is the total for one cape, with the {pct}% service fee (at least {feemin} per order) included. Several capes in one order can cost less each.
+
+## supply.list_page
+-# Page {page} of {pages}
+
+## supply.list_prev
+Previous
+
+## supply.list_next
+Next
 
 ## supply.list_empty
 You have no codes listed right now.
@@ -640,7 +657,7 @@ House stock is gone. List your codes from your own supplier desk with **Add code
 -# {count} more are in a buyer's open order. They keep the old price unless that order falls through.
 
 ## supply.price_updated
-Updated {count} of your {product} codes to **{price}**.
+Updated {count} of your {product} codes.
 
 ## supply.price_wait
 You changed your {product} price a moment ago. You can change it again in {time}.
@@ -728,14 +745,17 @@ No codes were added.
 New suppliers can have up to **{max}** codes live at once. You've got {live}, so you can add {left} more. The limit goes away once you're trusted.
 
 ## supply.added_review
-Got it. **{added}** codes at **{price}** are waiting for a quick staff check, then they go on sale. You'll get a DM. {skipped}
+Got it. **{added}** codes are waiting for a quick staff check, then they go on sale. You'll get a DM. {skipped}
+{prices}
 -# New suppliers' listings are checked{holdnote}. That stops once you're trusted.
 
 ## supply.review_ok_dm
-Staff approved your listing: **{count}x {product}** at **{price}** is on sale now.
+Staff approved your listing: **{count}x {product}** is on sale now.
+{prices}
 
 ## supply.review_no_dm
-Staff didn't approve your listing of **{count}x {product}** at **{price}**, so those codes aren't on sale. Ask staff here if you want to know why.
+Staff didn't approve your listing of **{count}x {product}**, so those codes aren't on sale. Ask staff here if you want to know why.
+{prices}
 
 ## supply.strike_dm
 You got a strike ({strikes}/{max}): {why}. The buyer was made whole and your share for that code was taken back. Your other listings are off sale until staff check them again. At {max} strikes you're banned as a supplier.
@@ -1182,7 +1202,10 @@ taken back (bad code)
 {product} · {listed} on the shelf · cheapest listed **{lowest}** ({market} on the shop) · {sold} sold this week{mine}
 
 ## desk.market_mine
- · yours: {count} from {price}
+{count} of yours · {prices}
+
+## desk.market_mine_many
+{count} of yours, cheapest one · {prices}
 
 ## desk.market_footer
 -# The cheapest code sells next. These are listed prices. Buyers pay this plus our fee. List under the cheapest to sell first.
@@ -1199,7 +1222,9 @@ We keep **{cut}%** and you get the rest. {holdline}
 - Cash out once you have **{minpayout}**.
 
 ## desk.undercut
-{mention}, someone listed **{product}** at **{price}** ({market} on the shop), under your **{yours}**. Their codes now sell first. Use **Set price** on your desk to match or beat it.
+{mention}, someone listed **{product}** at **{price}** ({market} on the shop), under your cheapest code:
+{prices}
+Their codes now sell first. Use **Set price** on your desk to match or beat it.
 
 # Middleman
 

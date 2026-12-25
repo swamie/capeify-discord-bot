@@ -10,12 +10,13 @@ process.env.CODE_SECRET = process.env.CODE_SECRET || 'preview-only-secret-value'
 const ROOT = path.join(__dirname, '..');
 const db = require('../src/db');
 const { t } = require('../src/content');
-const { Card, button, ButtonStyle, usd } = require('../src/ui');
+const { Card, button, ButtonStyle, usd, usdExact } = require('../src/ui');
+const { withFee } = require('../src/fees');
 const commands = require('../src/commands');
 const shop = require('../src/features/shop');
 const panels = require('../src/features/panels');
 const config = require('../config.json');
-const supT = require('../src/features/suppliers')._test;
+const { supplierPricePair, _test: supT } = require('../src/features/suppliers');
 
 // ---------- sample data ----------
 const sample = { experience: [5999, 6499], purple: [2200, 2300], menace: [1800], home: [1500, 1650], copper: [1200] };
@@ -154,7 +155,7 @@ const extras = [
   [supT.rulesCard('1', now), 'supplier-steve', 'Supplier rules after agreeing'],
   [supT.panelCard('1'), 'supplier-steve', 'Supplier desk'],
   [new Card().text(supT.marketText('1')), 'supplier-steve', 'Desk: Market button', true],
-  [new Card().text(t('desk.undercut', { mention: '<@1>', product: prods[2].name, price: usd(1700), yours: usd(1800) })), 'supplier-steve', 'Undercut alert'],
+  [new Card().text(t('desk.undercut', { mention: '<@1>', product: prods[2].name, price: usd(1700), market: usdExact(withFee(1700)), prices: supplierPricePair(1800) })), 'supplier-steve', 'Undercut alert'],
 ];
 
 const css = fs.readFileSync(path.join(__dirname, 'preview.css'), 'utf8');
