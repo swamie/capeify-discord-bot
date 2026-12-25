@@ -62,7 +62,7 @@ test('staff approving a listing pings the supplier and alerts anyone it undercut
   assert.match(client.in('deskA').join(), /<@501>.*Staff approved your listing.*on sale now/);
   const b = client.sent.find((m) => m.ch === 'deskB');
   assert.ok(b, 'B was told about the undercut');
-  assert.match(text(b.payload), /<@502>.*under your \*\*\$30\*\*/);
+  assert.match(text(b.payload), /<@502>.*at \*\*\$25\*\* \(\$26\.88 on the shop\), under your cheapest code.*Your price: \*\*\$30\.00\*\* · Buyer pays: \*\*\$32\.25\*\*/);
   assert.deepEqual(b.payload.allowedMentions, { users: [B] });
 });
 

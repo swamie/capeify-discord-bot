@@ -115,9 +115,9 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   const add = press('sup:addmodal:me', A, { fields: modal({ price: '10', codes: A_CODES.join('\n') }, { product: [String(pid)] }) });
   await sup.handle(add.i);
   const check = text(add.out.replies[0]);
-  assert.match(check, /Supplier cape price: \*\*\$10\.00\*\*/);
+  assert.match(check, /Your price: \*\*\$10\.00\*\*/);
   assert.match(check, /Capeify fee \(paid by the buyer, 7\.5%, at least \$0\.50 per order\): \*\*\$0\.75\*\*/);
-  assert.match(check, /Final price on market: \*\*\$10\.75\*\*/);
+  assert.match(check, /Buyer pays: \*\*\$10\.75\*\*/);
   assert.match(check, /You get per sale: \*\*\$9\.00\*\* \(after our 10% supplier fee\)/);
   assert.match(check, /cheapest on the market \(next cheapest: \$12\.90\)/);
   assert.equal(supCount(A, 'review'), 0, 'not listed yet');

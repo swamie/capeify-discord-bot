@@ -177,7 +177,7 @@ test('List them says it is checking at once, shows progress, and a second click 
   assert.match(text(again.out.replies[0]), /Still checking your codes, hold on/);
   release();
   await running;
-  assert.match(text(go.out.updates.at(-1)), /codes at \*\*\$4\*\*/);
+  assert.match(text(go.out.updates.at(-1)), /Added \*\*2\*\* codes\..*Your price: \*\*\$4\.00\*\* · Buyer pays: \*\*\$4\.50\*\*/);
   codecheck.checkListing = real;
 });
 

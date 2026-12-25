@@ -124,6 +124,8 @@ for (const sql of ['ALTER TABLE products ADD COLUMN check_name TEXT', 'ALTER TAB
 }
 // told_at: when the buyer got their codes (DM or Reveal button). Orders delivered before this column existed count as told.
 if (addColumn('ALTER TABLE orders ADD COLUMN told_at INTEGER')) db.exec(`UPDATE orders SET told_at = COALESCE(paid_at, created_at) WHERE status = 'delivered'`);
+const countOldVouchButtonsAsAsked = () => db.exec(`UPDATE orders SET vouch_asked_at = told_at WHERE status = 'delivered' AND told_at IS NOT NULL`);
+if (addColumn('ALTER TABLE orders ADD COLUMN vouch_asked_at INTEGER')) countOldVouchButtonsAsAsked();
 addColumn('ALTER TABLE orders ADD COLUMN ticket_closed INTEGER DEFAULT 0');
 addColumn('ALTER TABLE orders ADD COLUMN ended_at INTEGER');
 // The payment's transaction and when the chain confirmed it, so a slow order can be explained afterwards.
@@ -384,6 +386,9 @@ const orders = {
       OR (status = 'expired' AND created_at > ?)
       OR (status = 'cancelled' AND pay_seen_at IS NULL AND created_at > ?))`).all(now() - 24 * 3600000, now() - 24 * 3600000),
   markTold: (id) => db.prepare('UPDATE orders SET told_at = ? WHERE id = ? AND told_at IS NULL').run(now(), id),
+  claimVouchAsk: (id) => db.prepare(`UPDATE orders SET vouch_asked_at = ? WHERE id = ? AND vouch_asked_at IS NULL
+    AND status = 'delivered' AND COALESCE(vouched, 0) = 0`).run(now(), id).changes > 0,
+  releaseVouchAsk: (id) => db.prepare('UPDATE orders SET vouch_asked_at = NULL WHERE id = ?').run(id),
   /** Delivered Discord orders whose buyer never got the codes (the bot stopped, or Discord refused both ways). */
   untold: () => db.prepare(`SELECT * FROM orders WHERE status = 'delivered' AND told_at IS NULL AND COALESCE(source, 'discord') = 'discord' ORDER BY id`).all(),
   /** Orders that ended with no payment seen, whose ticket is still there. */

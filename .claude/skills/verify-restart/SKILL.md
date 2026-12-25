@@ -20,7 +20,7 @@ The "eventually" rules assume: once up, the bot runs its loops (poll, expiry, it
 
 Scope: 1 order, 1 crash, 2 failed sends, default delivery mode (`both`: DM plus Reveal button). About 780 states, under 2 seconds.
 
-Not covered: `finishDeliveries` at start, which sends the same codes again by itself (the model relies on staff doing it, so it checks the harder case; `test/launch.test.js` covers it), two deliveries of one order at once (`orders/Orders.tla`), delivery modes `ticket` and `dm`, website orders (their codes are on the order page), the 24 hour watch window and late payments (`payments/Payments.tla`), the bot staying down longer than the payment watch window.
+Not covered: `finishDeliveries` at start, which sends the same codes again by itself (the model relies on staff doing it, so it checks the harder case; `test/launch.test.js` covers it), two deliveries of one order at once (`orders/Orders.tla`), delivery modes `ticket` and `dm`, website orders (their codes are on the order page), the 24 hour watch window and late payments (`payments/Payments.tla`), the bot staying down longer than the payment watch window. The vouch message isn't modeled either: it goes out only after the codes are sold and sent (`test/vouchask.test.js`).
 
 ## Run it
 

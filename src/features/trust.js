@@ -457,7 +457,7 @@ async function handle(interaction) {
     const finish = (txt) => interaction.editReply(asEdit(new Card().text(txt).payload()));
     if (action === 'ok' && !r.moved) return finish(`Listing #${r.id} had nothing left to approve: its codes were pulled (the supplier was banned or removed, or pulled them). Checked by <@${interaction.user.id}>`);
     if (action === 'ok') require('./prices').note(r.product_id, { uid: r.supplier_id, kind: 'listed', to: r.price_cents, count: r.moved });
-    await notifySupplier(interaction.client, r.supplier_id, t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, price: usd(r.price_cents) }));
+    await notifySupplier(interaction.client, r.supplier_id, t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, prices: require('./suppliers').supplierPricePair(r.price_cents) }));
     require('./shop').refreshShop(interaction.client);
     if (r.supplier_id !== 'house') {
       const sup = require('./suppliers');

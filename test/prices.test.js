@@ -121,7 +121,7 @@ test('listing check: Change opens the form filled in, Cancel lists nothing, some
   const add = press('sup:addmodal:me', A, { fields });
   await sup.handle(add.i);
   const check = text(add.out.replies[0]);
-  assert.match(check, /Supplier cape price: \*\*\$45\.00\*\*.*Capeify fee.*\*\*\$3\.38\*\*.*Final price on market: \*\*\$48\.38\*\*.*You get per sale: \*\*\$40\.50\*\*/s);
+  assert.match(check, /Your price: \*\*\$45\.00\*\*.*Capeify fee.*\*\*\$3\.38\*\*.*Buyer pays: \*\*\$48\.38\*\*.*You get per sale: \*\*\$40\.50\*\*/s);
   assert.match(check, /Nobody else is selling this cape right now/);
   const ids = JSON.parse(check).flatMap((c) => c.components).flatMap((c) => c.components || []).map((b) => b.custom_id).filter(Boolean);
   const idOf = (a) => ids.find((x) => x.startsWith(`sup:list:${a}:`));

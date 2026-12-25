@@ -439,8 +439,10 @@ async function run(interaction) {
       if (o.status === 'delivered') {
         if (o.source === 'web') return interaction.reply(note("Already delivered. Website orders show their codes on the buyer's order page."));
         // The bot can stop, or Discord can refuse the DM and the ticket note, after the codes are sold: send the same codes again, to the buyer only.
-        await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.dm_intro', { id: o.id }), dmLines: shop.codeLines(o.id) });
-        return interaction.reply(note(`Already delivered. Sent the same codes to <@${o.user_id}> again (DM and a Reveal button in the ticket). Staff can't see them.`));
+        const sent = await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.dm_intro', { id: o.id }), dmLines: shop.codeLines(o.id) });
+        await interaction.reply(note(`Already delivered. Sent the same codes to <@${o.user_id}> again (DM and a Reveal button in the ticket). Staff can't see them.`));
+        if (sent.reached) await shop.askForVouch(interaction.client, o, sent.ticket);
+        return;
       }
       if (!guild.canHandDeliver(interaction.user, o)) return interaction.reply(note(t('common.mark_paid_only', { user: [...guild.MARK_PAID][0] })));
       if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order at the price they paid.'));
@@ -468,7 +470,7 @@ async function run(interaction) {
         deliveryNote = mailed ? ' Updated on their website order page and emailed.' : ' Updated on their website order page.';
       } else {
         const sent = await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
-        if (!sent) deliveryNote = ' Could not reach the buyer by DM or ticket: run `/order deliver` once their DMs are open.';
+        if (!sent.reached) deliveryNote = ' Could not reach the buyer by DM or ticket: run `/order deliver` once their DMs are open.';
       }
       shop.refreshShop(interaction.client);
       if (r.soldTo) await shop.tellSupplierSold(interaction.client, r.soldTo, products.get(o.product_id), o.id);

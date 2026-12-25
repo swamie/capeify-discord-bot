@@ -57,17 +57,46 @@ const PENDING_MS = 15 * 60000;
 const listingBusy = new Set();
 let listingSeq = 0;
 
+const supplierPricePair = (cents) => t('supply.prices', { price: usdExact(cents), market: usdExact(withFee(cents)) });
+const feeVars = () => ({ pct: feePercent(), feemin: usdExact(Math.round(SHOP.buyerFeeMinUsd * 100)) });
+
+const LISTINGS_PER_PAGE = 10;
+const LISTINGS_TEXT = 1800;
+
+function listingPages(blocks) {
+  const pages = [];
+  for (const b of blocks) {
+    const last = pages.at(-1);
+    if (last && last.length < LISTINGS_PER_PAGE && [...last, b].join('\n').length <= LISTINGS_TEXT) last.push(b);
+    else pages.push([b]);
+  }
+  return pages;
+}
+
+function addListings(c, uid, page, navId, emptyKey) {
+  const pages = listingPages(codes.listingsFor(uid).map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, count: r.count, prices: supplierPricePair(r.price_cents) })));
+  if (!pages.length) return c.text(t(emptyKey));
+  const at = Math.min(Math.max(0, page), pages.length - 1);
+  c.text(pages[at].join('\n')).text(t('supply.list_fee', feeVars()));
+  if (pages.length > 1) {
+    c.text(t('supply.list_page', { page: at + 1, pages: pages.length }))
+      .row(button(navId(at - 1), t('supply.list_prev'), ButtonStyle.Secondary).setDisabled(at === 0), button(navId(at + 1), t('supply.list_next'), ButtonStyle.Secondary).setDisabled(at === pages.length - 1));
+  }
+  return c;
+}
+
+const listCard = (uid, page = 0) => addListings(new Card().text(t('supply.list_title')), uid, page, (n) => `sup:p:list:${uid}:${n}`, 'supply.list_empty');
+
 const humanTime = (sec) => (sec < 60 ? `${Math.max(5, Math.ceil(sec / 5) * 5)} seconds` : `${Math.ceil(sec / 60)} minute${Math.ceil(sec / 60) === 1 ? '' : 's'}`);
 
 function priceBreakdown(uid, pid, cents) {
-  const fee = buyerFee(cents);
   const others = codes.lowestOthers(uid, pid);
   const rank = others == null ? t('supply.check_rank_alone')
     : cents < others ? t('supply.check_rank_first', { next: usdExact(withFee(others)) })
       : cents === others ? t('supply.check_rank_tie', { market: usdExact(withFee(others)) })
         : t('supply.check_rank_behind', { market: usdExact(withFee(others)), listed: usdExact(others) });
   return t('supply.check_lines', {
-    price: usdExact(cents), fee: usdExact(fee), pct: feePercent(), feemin: usdExact(Math.round(SHOP.buyerFeeMinUsd * 100)), market: usdExact(cents + fee),
+    ...feeVars(), price: usdExact(cents), fee: usdExact(buyerFee(cents)), market: usdExact(withFee(cents)),
     yours: usdExact(Math.floor((cents * (100 - SHOP.houseCutPercent)) / 100)), cut: SHOP.houseCutPercent, rank,
   });
 }
@@ -114,11 +143,7 @@ async function command(interaction) {
   if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
   if (sub === 'add') return interaction.showModal(addModal());
 
-  if (sub === 'list') {
-    const rows = codes.listingsFor(uid);
-    const body = rows.length ? rows.map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, price: usd(r.price_cents), count: r.count })).join('\n') : t('supply.list_empty');
-    return interaction.reply(new Card().text(t('supply.list_title')).text(body).payload({ ephemeral: true }));
-  }
+  if (sub === 'list') return interaction.reply(listCard(uid).payload({ ephemeral: true }));
   if (sub === 'balance') {
     const s = suppliers.get(uid);
     return interaction.reply(note(t('supply.balance', { min: usd(SHOP.minPayoutUsd * 100), available: usd(s.balance_cents), pending: usd(suppliers.pendingCents(uid)), sold: s.sold_count })));
@@ -155,7 +180,7 @@ async function setPrice(interaction, uid, p, cents) {
   }
   refreshShop(interaction.client);
   const busy = codes.reservedFor(uid, p.id);
-  await interaction.reply(note([t('supply.price_updated', { count: n, product: p.label, price: usd(cents) }), n ? priceBreakdown(uid, p.id, cents) : '', busy ? t('supply.price_reserved', { count: busy }) : ''].filter(Boolean).join('\n')));
+  await interaction.reply(note([t('supply.price_updated', { count: n, product: p.label }), n ? priceBreakdown(uid, p.id, cents) : supplierPricePair(cents), busy ? t('supply.price_reserved', { count: busy }) : ''].filter(Boolean).join('\n')));
   await refreshPanel(interaction.client, uid);
   if (n) await pingUndercut(interaction.client, p.id, cents, uid).catch((e) => console.warn('undercut', e.message));
 }
@@ -344,6 +369,8 @@ async function deskChannel(g, user) {
   return ch;
 }
 
+const deskPageIndexByUid = new Map();
+
 const pingsOn = (uid) => setting.get(`undercut.${uid}`) !== '0';
 
 function panelCard(uid) {
@@ -358,8 +385,8 @@ function panelCard(uid) {
     .text(t('desk.money', { ready: usd(s.balance_cents), held: usd(suppliers.pendingCents(uid)), sold: sold.n, gross: usd(sold.gross), earned: usd(sold.earned), cut: SHOP.houseCutPercent }))
     .text(t('desk.live', { listed: live.available, review: live.review }) + (live.reserved ? `\n${t('desk.live_reserved', { count: live.reserved })}` : ''))
     .divider()
-    .text(t('desk.listings_title'))
-    .text(listings.length ? listings.map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, price: usd(r.price_cents), count: r.count })).join('\n') : t('desk.listings_empty'))
+    .text(t('desk.listings_title'));
+  addListings(c, uid, deskPageIndexByUid.get(uid) || 0, (n) => `sup:p:page:${uid}:${n}`, 'desk.listings_empty')
     .divider()
     .text(t('desk.wallets_title'))
     .text(wallets.length ? wallets.map((w) => `${coinById(w.coin)?.label || w.coin}: \`${w.address}\``).join('\n') : t('desk.wallets_empty'));
@@ -434,7 +461,7 @@ async function pingUndercut(client, pid, cents, byId) {
     const k = `${r.supplier_id}:${pid}:${r.price}`;
     if (lastPing.has(k) && lastPing.get(k) <= cents) continue;
     lastPing.set(k, cents);
-    await notifySupplier(client, r.supplier_id, t('desk.undercut', { mention: `<@${r.supplier_id}>`, product: p?.label, price: usd(cents), yours: usd(r.price), market: usdExact(withFee(cents)) }));
+    await notifySupplier(client, r.supplier_id, t('desk.undercut', { mention: `<@${r.supplier_id}>`, product: p?.label, price: usd(cents), prices: supplierPricePair(r.price), market: usdExact(withFee(cents)) }));
   }
 }
 
@@ -643,11 +670,13 @@ function salesText(uid, staff = false) {
 }
 
 function marketText(uid) {
-  const rows = suppliers.market(uid);
-  return [t('desk.market_title'), ...rows.map((r) => t('desk.market_line', {
+  const lines = suppliers.market(uid).map((r) => t('desk.market_line', {
     product: products.get(r.id)?.label || r.name, listed: r.listed, lowest: r.lowest ? usd(r.lowest) : '-', market: r.lowest ? usdExact(withFee(r.lowest)) : '-',
-    sold: r.sold_week, mine: r.mine ? t('desk.market_mine', { count: r.mine, price: usd(r.my_lowest) }) : '',
-  })), t('desk.market_footer')].join('\n');
+    sold: r.sold_week, mine: r.mine ? `\n${t(r.mine > 1 ? 'desk.market_mine_many' : 'desk.market_mine', { count: r.mine, prices: supplierPricePair(r.my_lowest) })}` : '',
+  }));
+  const title = t('desk.market_title');
+  const footer = t('desk.market_footer');
+  return [title, capLines(lines, TEXT_LIMIT - 100 - title.length - footer.length), footer].join('\n');
 }
 
 async function handleDesk(interaction) {
@@ -694,8 +723,13 @@ async function handleDesk(interaction) {
     return;
   }
 
-  const [, , action, owner] = id.split(':');
+  const [, , action, owner, page] = id.split(':');
+  const turnPage = () => {
+    deskPageIndexByUid.set(owner, Number(page) || 0);
+    return interaction.update({ ...asEdit(panelCard(owner).payload()), attachments: [] });
+  };
   if (uid !== owner && guild.isStaff(interaction.member)) {
+    if (action === 'page') return turnPage();
     if (action === 'sales') return interaction.reply(note(salesText(owner, true)));
     if (action === 'market') return interaction.reply(note(marketText(owner)));
     if (action === 'guide') return interaction.reply(note(t('desk.guide', vars())));
@@ -704,6 +738,8 @@ async function handleDesk(interaction) {
   if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
   if (!agreedAt(uid)) return interaction.reply(note(t('apply.agree_first')));
 
+  if (action === 'page') return turnPage();
+  if (action === 'list') return interaction.update(asEdit(listCard(uid, Number(page) || 0).payload()));
   if (action === 'add') return interaction.showModal(addModal());
   if (action === 'pull') {
     const capes = [...new Set(codes.listingsFor(uid).map((r) => r.product_id))];
@@ -919,7 +955,7 @@ async function listCodes(interaction, uid, l) {
   const alreadyTxt = already.length ? `\n${alreadyText(already)}` : '';
   const newHold = Math.max(TR.newSupplierHoldHours || 0, SHOP.supplierHoldHours || 0);
   const holdnote = newHold > 0 ? ' and their money is held a bit longer' : '';
-  return say(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, price: usd(cents), skipped: skippedTxt, holdnote }) + failedTxt + heldTxt + alreadyTxt);
+  return say(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, prices: supplierPricePair(cents), skipped: skippedTxt, holdnote }) + failedTxt + heldTxt + alreadyTxt);
 }
 
 async function handle(interaction) {
@@ -1156,4 +1192,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { refreshRulesCards, refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { cashoutCard, salesPage, breakdownLine, panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { refreshRulesCards, refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, supplierPricePair, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { cashoutCard, salesPage, breakdownLine, panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
