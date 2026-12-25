@@ -132,6 +132,7 @@ const defs = [
     .addSubcommand((s) => s.setName('money').setDescription('Per supplier: sold, kept by Capeify, paid out and still owed'))
     .addSubcommand((s) => s.setName('export').setDescription('Download every sale as a spreadsheet (CSV)')
       .addStringOption((o) => o.setName('period').setDescription('Which period (default: all time)').addChoices(...STAT_PERIODS))),
+  new SlashCommandBuilder().setName('wallet').setDescription('Staff: how much Capeify has made from all sales').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages),
   new SlashCommandBuilder().setName('vet').setDescription('Staff: supplier trust, strikes and bans').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('info').setDescription('Strikes, sales, reports and money for a supplier')
       .addUserOption((o) => o.setName('supplier').setDescription('Supplier').setRequired(true)))
@@ -297,6 +298,7 @@ async function run(interaction) {
   if (name === 'supply') return suppliers.command(interaction);
   if (name === 'funds') return funds.command(interaction);
   if (name === 'stats') return require('./features/stats').command(interaction);
+  if (name === 'wallet') return require('./features/stats').walletCommand(interaction);
   if (name === 'vet') return vet.command(interaction);
   if (name === 'tokens') return tokens.command(interaction);
   if (name === 'codes') {

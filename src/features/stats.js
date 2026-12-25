@@ -1,4 +1,4 @@
-const { Card, note, usd, coinById, capLines } = require('../ui');
+const { Card, note, usd, usdExact, coinById, capLines } = require('../ui');
 const { sales, products, setting, payoutMath } = require('../db');
 const guild = require('../guild');
 
@@ -76,6 +76,29 @@ function moneyText(at = Date.now()) {
   ]);
 }
 
+/** What Capeify has made from every sale so far, in plain words. */
+function walletText() {
+  const { orders, codes } = sales.stats(0);
+  const own = payoutMath.summary(0).house.sold;
+  return [
+    "### Capeify's wallet",
+    `# ${usdExact(orders.fees + codes.house)}`,
+    `This is everything Capeify has made so far, from ${orders.n} order${orders.n === 1 ? '' : 's'}.`,
+    '',
+    '**Where it came from**',
+    `Our cut when suppliers sell a cape: **${usdExact(codes.house - own)}**`,
+    `Service fees buyers paid: **${usdExact(orders.fees)}**`,
+    `Capes we sold ourselves: **${usdExact(own)}**`,
+    '',
+    "-# Suppliers' money isn't counted here. The crypto wallet itself will show a different amount, because it also holds money suppliers haven't cashed out yet and coin prices move.",
+  ].join('\n');
+}
+
+async function walletCommand(interaction) {
+  if (!guild.isStaff(interaction.member)) return interaction.reply(note('Staff only.'));
+  return interaction.reply(note(walletText()));
+}
+
 async function command(interaction) {
   if (!guild.isStaff(interaction.member)) return interaction.reply(note('Staff only.'));
   const sub = interaction.options.getSubcommand();
@@ -111,4 +134,4 @@ async function dailyRecap(client) {
   }
 }
 
-module.exports = { command, dailyRecap, PERIODS, _test: { summaryText, csv, moneyText } };
+module.exports = { command, walletCommand, dailyRecap, PERIODS, _test: { summaryText, csv, moneyText } };
