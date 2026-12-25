@@ -266,6 +266,12 @@ Close
 ## order.vouch_button
 Vouch
 
+## order.vouch_ask
+Thanks for buying from Capeify! Please leave a vouch with the button below.
+
+## order.vouched_button
+Vouched, thank you
+
 ## order.markpaid_button
 Mark paid (staff)
 

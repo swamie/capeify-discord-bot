@@ -401,7 +401,7 @@ test('a bot that stops right after the sale sends the codes when it starts again
   await shop.finishDeliveries(client);
   assert.equal(client.dms.filter((d) => d.to === 'b14').length, 1);
   assert.match(client.in('t14'), new RegExp(`order:reveal:${id}`));
-  assert.match(client.in('t14'), new RegExp(`order:vouch:${id}`), 'the full delivery card');
+  assert.match(client.in('t14'), new RegExp(`order:problem:${id}`), 'the full delivery card');
 });
 
 // ---------- 4. tickets ----------

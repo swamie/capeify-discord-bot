@@ -313,10 +313,23 @@ function deliveredCard(o, how = { reveal: true, noteKey: 'order.delivered_dm_ok'
     .divider().text(t('order.delivered_footer'));
   if (how.reveal) card.row(revealButton(o));
   return card.row(
-      button(`order:vouch:${o.id}`, t('order.vouch_button'), ButtonStyle.Success),
       button(`order:problem:${o.id}`, t('order.report_button'), ButtonStyle.Danger),
       button(`order:close:${o.id}`, t('order.close_button'), ButtonStyle.Secondary),
     );
+}
+
+const vouchAskCard = (o) => new Card().text(t('order.vouch_ask')).row(button(`order:vouch:${o.id}`, t('order.vouch_button'), ButtonStyle.Success));
+
+async function askForVouch(client, o, ticket) {
+  let claimed = false;
+  try {
+    const to = ticket || (await client.users.fetch(o.user_id));
+    claimed = orders.claimVouchAsk(o.id);
+    if (claimed) await to.send(vouchAskCard(o).payload());
+  } catch (e) {
+    console.error(`order #${o.id} vouch message`, e.message);
+    if (claimed) orders.releaseVouchAsk(o.id);
+  }
 }
 
 /** The buyer's codes for an order, numbered the way they first saw them. Replaced ones are marked. */
@@ -336,24 +349,28 @@ async function sendCodesToBuyer(client, o, { title, dmLines }) {
     if (how.reveal) card.row(revealButton(o));
     noted = await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).then(() => true).catch((e) => { console.error('codes note', e.message); return false; });
   }
-  if (how.dmOk || (noted && how.reveal)) orders.markTold(o.id);
-  return how.dmOk || (noted && how.reveal);
+  const reached = how.dmOk || (noted && how.reveal);
+  if (reached) orders.markTold(o.id);
+  return { reached, ticket: noted ? ch : null };
 }
 
 /** Gives a delivered order's codes to the buyer: DM and the ticket's delivery card. If neither arrives, staff are told. */
 async function handOver(client, o) {
   let how = { dmOk: false, reveal: false };
   let carded = false;
+  let ch;
   try {
     how = await sendPrivately(client, o, new Card().text(t('order.dm_intro', { id: o.id })).text(codeLines(o.id).join('\n')).text(t('order.delivered_footer')));
-    const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+    ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
     if (ch) carded = await ch.send({ ...deliveredCard(o, how).payload(), allowedMentions: { users: [o.user_id] } }).then(() => true).catch((e) => { console.error('deliver', e.message); return false; });
   } catch (e) {
     console.error(`order #${o.id} hand over`, e);
   }
   const reached = how.dmOk || (carded && how.reveal);
-  if (reached) orders.markTold(o.id);
-  else if (!setting.get(`untold.${o.id}`)) {
+  if (reached) {
+    orders.markTold(o.id);
+    await askForVouch(client, o, carded ? ch : null);
+  } else if (!setting.get(`untold.${o.id}`)) {
     const posted = await guild.log(client, new Card().text(`Order #${o.id} is paid, but <@${o.user_id}> hasn't got their codes: the bot couldn't DM them or post in their ticket. Ask them to turn on DMs, then run \`/order deliver id:${o.id}\` to send the codes again.${whereIs(o)}`).payload(), 'actions');
     if (posted) setting.set(`untold.${o.id}`, '1');
   }
@@ -779,6 +796,23 @@ function vouchModal(orderId) {
   );
 }
 
+// Discord sends an uploaded banner back as a cdn link.
+const asUploadedFile = (media) => ({ url: `attachment://${decodeURIComponent(new URL(media.url).pathname.split('/').pop())}` });
+
+async function closeVouchButton(client, message, orderId) {
+  if (!message?.components) return;
+  try {
+    const components = JSON.parse(JSON.stringify(message.components), (key, v) => {
+      if (v?.custom_id === `order:vouch:${orderId}`) return { ...v, label: t('order.vouched_button'), disabled: true };
+      return v?.attachment_id && v.url ? asUploadedFile(v) : v;
+    });
+    const ch = await client.channels.fetch(message.channelId);
+    await ch.messages.edit(message.id, { components, flags: V2 });
+  } catch (e) {
+    console.error(`order #${orderId} vouch button`, e.message);
+  }
+}
+
 async function postVouch(interaction, orderId, comment) {
   const o = orders.get(orderId);
   if (!o || o.user_id !== interaction.user.id) return interaction.reply(note(t('order.not_yours')));
@@ -794,6 +828,7 @@ async function postVouch(interaction, orderId, comment) {
   const msg = await ch.send(card.payload());
   vouches.setMessage(number, msg.id);
   await interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));
+  await closeVouchButton(interaction.client, interaction.message, o.id);
   await guild.log(interaction.client, new Card().text(`Vouch #${number} from <@${u.id}> for order #${o.id} (${o.quantity}x ${p?.label || 'cape'}, paid ${usdExact(o.total_cents)}).`).payload(), 'orders');
 }
 
@@ -962,4 +997,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { redoVouchCards, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
+module.exports = { redoVouchCards, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
