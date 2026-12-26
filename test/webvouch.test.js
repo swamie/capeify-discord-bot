@@ -177,14 +177,15 @@ test('Get staff before delivery: staff are pinged once with the order and the me
   assert.equal(inChannel('actions').length, 1, 'two sent at once are one message');
 });
 
-test("Get staff after delivery: the supplier's money is held and staff get the release and freeze buttons", async () => {
+test("Get staff after delivery: the supplier's money is held and staff get the same report card a Discord buyer's report makes", async () => {
   const { token, id } = await webOrder();
   assert.equal(funds.frozenForOrder(id), 0);
   assert.equal((await call('/api/order/problem', token, { message: 'already used' })).status, 200);
   assert.ok(funds.frozenForOrder(id) > 0);
   const [m] = inChannel('actions');
-  assert.match(m.text, /Frozen \$9/);
-  assert.deepEqual(buttons(m.payload), [`funds:release:${id}`, `funds:hold:${id}`]);
+  assert.match(m.text, /\$9 frozen/);
+  const { id: rep } = db.prepare(`SELECT id FROM reports WHERE order_id = ? AND status = 'open'`).get(id);
+  assert.deepEqual(buttons(m.payload), [`rep:replace:${rep}`, `rep:refund:${rep}`, `rep:dismiss:${rep}`]);
 });
 
 test('asking for staff before delivery does not use up the message for a bad code after it', async () => {

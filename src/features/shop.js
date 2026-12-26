@@ -2,7 +2,7 @@
 const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
 const capes = require('../capes');
-const { Card, button, note, usd, usdExact, ButtonStyle, coinById, t, V2, asEdit } = require('../ui');
+const { Card, button, note, usd, usdExact, ButtonStyle, buyerTag, coinById, t, V2, asEdit } = require('../ui');
 const { withFee, buyerFee, feePercent } = require('../fees');
 const { products, orders, codes, customers, vouches, setting, db, tx, trust, sales } = require('../db');
 const guild = require('../guild');
@@ -59,6 +59,8 @@ function noStockText(pid, userId) {
 }
 
 const whereIs = (o) => (o.channel_id ? ` <#${o.channel_id}>` : o.source === 'web' ? ' (website order)' : ' (no ticket)');
+/** The buyer and where to find them, at the end of a staff log line. */
+const buyerAt = (o) => (o.source === 'web' ? 'Website order, so the buyer has no ticket.' : `${buyerTag(o.user_id)}${whereIs(o)}`);
 
 // ---------- choose coin + quantity (ephemeral) ----------
 const maxCustom = () => Math.max(SHOP.maxCustomQuantity || 25, SHOP.maxQuantity);
@@ -166,7 +168,7 @@ async function liveOpenOrder(client, userId) {
     const k = `ticketgone.${open.id}`;
     if (!setting.get(k)) {
       setting.set(k, '1');
-      await guild.log(client, new Card().text(`Order #${open.id}'s ticket was deleted but a payment was already seen, so its codes are still held. Use \`/order deliver\` or \`/order cancel\`. Buyer <@${open.user_id}>`).payload(), 'actions');
+      await guild.log(client, new Card().text(`Order #${open.id}'s ticket was deleted but a payment was already seen, so its codes are still held. Use \`/order deliver\` or \`/order cancel\`. Buyer ${buyerTag(open.user_id)}`).payload(), 'actions');
     }
     return { ...open, held: true };
   }
@@ -340,8 +342,9 @@ function codeLines(orderId) {
     : t('order.replaced_code', { n: i + 1 })));
 }
 
-/** DMs codes to the buyer and posts a code-free note with the Reveal button in the ticket. */
+/** DMs codes to the buyer and posts a code-free note with the Reveal button in the ticket. A website buyer's order page already has them, so they only get the email. */
 async function sendCodesToBuyer(client, o, { title, dmLines }) {
+  if (o.source === 'web') return { reached: true, mailed: await require('../store/email').sendCodes(o.id, { force: true }).catch(() => false) };
   const how = await sendPrivately(client, o, new Card().text(title).text(dmLines.join('\n')).text(t('order.delivered_footer')));
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   let noted = false;
@@ -372,7 +375,7 @@ async function handOver(client, o) {
     orders.markTold(o.id);
     await askForVouch(client, o, carded ? ch : null);
   } else if (!setting.get(`untold.${o.id}`)) {
-    const posted = await guild.log(client, new Card().text(`Order #${o.id} is paid, but <@${o.user_id}> hasn't got their codes: the bot couldn't DM them or post in their ticket. Ask them to turn on DMs, then run \`/order deliver id:${o.id}\` to send the codes again.${whereIs(o)}`).payload(), 'actions');
+    const posted = await guild.log(client, new Card().text(`Order #${o.id} is paid, but ${buyerTag(o.user_id)} hasn't got their codes: the bot couldn't DM them or post in their ticket. Ask them to turn on DMs, then run \`/order deliver id:${o.id}\` to send the codes again.${whereIs(o)}`).payload(), 'actions');
     if (posted) setting.set(`untold.${o.id}`, '1');
   }
   return { ...how, reached };
@@ -383,7 +386,7 @@ async function finishDeliveries(client, list = orders.untold()) {
   for (const o of list) {
     if (orders.get(o.id)?.told_at) continue;
     const how = await handOver(client, o);
-    if (how.reached) await guild.log(client, new Card().text(`The bot stopped while delivering order #${o.id}. It has now sent <@${o.user_id}> their codes.${whereIs(o)}`).payload(), 'orders');
+    if (how.reached) await guild.log(client, new Card().text(`The bot stopped while delivering order #${o.id}. It has now sent ${buyerTag(o.user_id)} their codes.${whereIs(o)}`).payload(), 'orders');
   }
 }
 
@@ -404,7 +407,7 @@ async function screenOrder(client, o, reprice, { maxTotalCents = null } = {}) {
       if (replacement?.stale) return { ok: false, stale: true, unknown: [] };
       const why = b.why === 'live' ? (b.detail || 'used or invalid') : 'record no longer valid';
       const noteSwap = replacement?.priceChanged ? `Next code exceeds the confirmed total (${usdExact(replacement.total_cents)}).` : replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.';
-      await guild.log(client, new Card().text(`Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${noteSwap}`).payload(), 'orders');
+      await guild.log(client, new Card().text(`Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). ${b.row.supplier_id === 'house' ? 'House stock' : `Supplier <@${b.row.supplier_id}>`}. ${noteSwap}`).payload(), 'orders');
       if (b.why === 'live') {
         await notifySupplier(client, b.row.supplier_id, t('supply.code_failed_check', { product: products.get(b.row.product_id)?.label || 'cape', why }));
         require('./suppliers').refreshPanel(client, b.row.supplier_id);
@@ -489,7 +492,7 @@ async function deliver(client, orderId, { force = false } = {}) {
   await dmSupplierShares(client, res.shares, p, o.id);
 
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
-  await guild.log(client, new Card().text(`Delivered order #${o.id} to <@${o.user_id}>, ${o.quantity}x ${p?.label}, ${usdExact(o.total_cents)}, codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload(), 'orders');
+  await guild.log(client, new Card().text(`Delivered order #${o.id} to ${buyerTag(o.user_id)}, ${o.quantity}x ${p?.label}, ${usdExact(o.total_cents)}, codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload(), 'orders');
   refreshShop(client);
   return 'delivered';
 }
@@ -530,7 +533,7 @@ async function paymentSeenNote(client, o, status) {
   if (status !== 'partial') {
     // Staff see it arrive with a link, so nobody has to open a wallet app to know.
     const info = await payInfo(o);
-    await guild.log(client, new Card().text(t('order.payment_seen_staff', { id: o.id, coin: coin?.label || o.coin, n: payments.providers.wallet.confirmationsNeeded(coin), link: txLinkText(coin, info), user: o.user_id, where: whereIs(o) })).payload(), 'orders');
+    await guild.log(client, new Card().text(t('order.payment_seen_staff', { id: o.id, coin: coin?.label || o.coin, n: payments.providers.wallet.confirmationsNeeded(coin), link: txLinkText(coin, info), buyer: buyerAt(o) })).payload(), 'orders');
   }
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   if (!ch) return;
@@ -558,7 +561,7 @@ async function slowPaymentNote(client, o, at = Date.now()) {
   const why = !info || info.feeRate == null || info.usualFeeRate == null ? t('order.payment_slow_unknown')
     : info.feeRate < info.usualFeeRate ? t('order.payment_slow_fee', { rate: info.feeRate.toFixed(1), usual: info.usualFeeRate })
       : t('order.payment_slow_network');
-  await guild.log(client, new Card().text(t('order.payment_slow_staff', { id: o.id, coin: coin?.label || o.coin, minutes: Math.round((at - o.pay_seen_at) / 60000), why, link: txLinkText(coin, info), user: o.user_id, where: whereIs(o) })).payload(), 'orders');
+  await guild.log(client, new Card().text(t('order.payment_slow_staff', { id: o.id, coin: coin?.label || o.coin, minutes: Math.round((at - o.pay_seen_at) / 60000), why, link: txLinkText(coin, info), buyer: buyerAt(o) })).payload(), 'orders');
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   if (ch) await ch.send({ ...new Card().text(t('order.payment_slow_msg', { user: `<@${o.user_id}>`, id: o.id, coin: coin?.label || o.coin })).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('slow payment note', e.message));
   return true;
@@ -580,22 +583,26 @@ const STATUS_KEY = { waiting: 'order.status_waiting', confirming: 'order.status_
 let polling = false;
 const lastLook = new Map();
 const ENDED_EVERY_MS = 2 * 60000;
+const ENDED_PER_PASS = 10;
+/** Every open order first, then a few that ended, the ones looked at longest ago first, so ended orders never keep a paying buyer waiting. */
+function toCheck() {
+  const list = orders.watchable().filter((o) => payments.providers[o.provider] && o.provider !== 'manual');
+  const looked = (o) => lastLook.get(o.id) || 0;
+  const ended = list.filter((o) => o.status !== 'pending' && Date.now() - looked(o) >= ENDED_EVERY_MS)
+    .sort((a, b) => (looked(a) || a.ended_at || a.created_at) - (looked(b) || b.ended_at || b.created_at));
+  return [...list.filter((o) => o.status === 'pending'), ...ended.slice(0, ENDED_PER_PASS)];
+}
 const holdRetry = new Map();
 const HOLD_RETRY_MS = 10 * 60000;
 async function pollPayments(client) {
   if (polling) return;
   polling = true;
   try {
-    for (const snap of orders.watchable()) {
-      const prov = payments.providers[snap.provider];
-      if (!prov || snap.provider === 'manual') continue;
-      if (snap.status === 'expired' || snap.status === 'cancelled') {
-        if (Date.now() - (lastLook.get(snap.id) || 0) < ENDED_EVERY_MS) continue;
-        lastLook.set(snap.id, Date.now());
-      }
+    for (const snap of toCheck()) {
+      if (snap.status !== 'pending') lastLook.set(snap.id, Date.now());
       let status;
       try {
-        status = await prov.check(snap);
+        status = await payments.providers[snap.provider].check(snap);
         checkedAt.set(snap.id, Date.now());
         coinDown.delete(snap.coin);
       } catch (e) {
@@ -612,14 +619,14 @@ async function pollPayments(client) {
         if (seen && !o.pay_seen_at) {
           // Payment spotted: stop the 30 minute timer for good. The order only ends by delivery or staff.
           if (o.status === 'cancelled') {
-            await guild.log(client, new Card().text(`Order #${o.id} was cancelled, but a payment for it just showed up. The bot will deliver it if there's stock at the price they paid. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
+            await guild.log(client, new Card().text(`Order #${o.id} was cancelled, but a payment for it just showed up. The bot will deliver it if there's stock at the price they paid. ${buyerAt(o)}`).payload(), 'actions');
           }
           if (ended && status !== 'paid') {
             if (!orders.rereserve(o.id)) {
               const k = `latepay.${o.id}`;
               if (!setting.get(k)) {
                 setting.set(k, '1');
-                await guild.log(client, new Card().text(`Order #${o.id} got a payment after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock to hold for it at the price they paid. Refund or deliver by hand when it confirms. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
+                await guild.log(client, new Card().text(`Order #${o.id} got a payment after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock to hold for it at the price they paid. Refund or deliver by hand when it confirms. ${buyerAt(o)}`).payload(), 'actions');
               }
               continue;
             }
@@ -630,7 +637,7 @@ async function pollPayments(client) {
         if (status === 'paid') {
           if (o.status !== 'pending' && !orders.rereserve(o.id)) {
             db.prepare(`UPDATE orders SET status = 'paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')`).run(o.id);
-            await guild.log(client, new Card().text(`Order #${o.id} was paid after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock left at the price they paid. Refund or deliver by hand. <@${o.user_id}>${whereIs(o)}`).payload(), 'actions');
+            await guild.log(client, new Card().text(`Order #${o.id} was paid after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock left at the price they paid. Refund or deliver by hand. ${buyerAt(o)}`).payload(), 'actions');
             continue;
           }
           if (o.last_status === 'check_hold') {
@@ -689,11 +696,11 @@ async function reportStrays(client) {
   for (const x of found) {
     let text;
     if (x.order) {
-      text = `${x.amount} ${x.coin.label} came in for order #${x.order.id} (<@${x.order.user_id}>, ${x.order.status}) ${['delivered', 'paid_no_stock'].includes(x.order.status) ? 'on top of its price' : 'after it ended'}. Nothing was delivered for it. Refund it, or deliver by hand.${whereIs(x.order)}`;
+      text = `${x.amount} ${x.coin.label} came in for order #${x.order.id} (${buyerTag(x.order.user_id)}, ${x.order.status}) ${['delivered', 'paid_no_stock'].includes(x.order.status) ? 'on top of its price' : 'after it ended'}. Nothing was delivered for it. Refund it, or deliver by hand.${whereIs(x.order)}`;
     } else if (x.amount === null) {
       text = `A ${x.coin.label} transaction touched the shop wallet that the bot can't read, so it doesn't know who paid what. Check it by hand: \`${x.tx}\`.`;
     } else {
-      const near = x.closest ? ` The closest order is #${x.closest.id} (<@${x.closest.user_id}>, ${x.closest.status}), which expected ${x.closestAmount} ${x.coin.label}. If it's theirs, \`/order deliver id:${x.closest.id}\`.` : '';
+      const near = x.closest ? ` The closest order is #${x.closest.id} (${buyerTag(x.closest.user_id)}, ${x.closest.status}), which expected ${x.closestAmount} ${x.coin.label}. If it's theirs, \`/order deliver id:${x.closest.id}\`.` : '';
       text = `${x.amount} ${x.coin.label} came into the shop wallet but doesn't match any order's amount, so nothing was delivered. Transaction: \`${x.tx}\`.${near}`;
       if (x.closest) setting.set(`keepticket.${x.closest.id}`, '1');
     }
@@ -873,24 +880,27 @@ async function fillVouchNames(client) {
 
 // ---------- get staff from the website ----------
 /**
- * The order page's version of the ticket's Get staff button. Once before delivery and once after. message is what the buyer typed, already cleaned to one line.
+ * The order page's version of the ticket's Get staff button. Once before delivery and once after, when it is a report on the order's codes.
+ * message is what the buyer typed, already cleaned to one line.
  * Returns { ok } or { error: 'already' | 'failed' }. After 'failed' the buyer can try again.
  */
 async function webProblem(client, o, message) {
   if (!orders.claimProblem(o.id)) return { error: 'already' };
-  const role = guild.get('staffRole');
-  const delivered = o.status === 'delivered';
   try {
-    const frozeLine = delivered ? `\n${await funds.holdOrder(client, o.id, 'bot', '', { quiet: true })}` : '';
-    const state = o.status !== 'pending' ? o.status.replace(/_/g, ' ') : o.pay_seen_at ? 'payment seen' : 'not paid yet';
-    const card = new Card().text(t('order.problem_web_staff', { staff: role ? `<@&${role}>` : '', id: o.id, qty: o.quantity, product: products.get(o.product_id)?.label || 'cape', state, message: forDiscord(message) }) + frozeLine);
-    if (delivered) card.row(funds.releaseButton(o.id), funds.freezeButton(o.id));
-    if (await guild.log(client, card.payload({ allowedMentions: { parse: [], roles: role ? [role] : [] } }), 'actions')) return { ok: true };
+    const report = o.status === 'delivered' && orderCodes(o.id).some((c) => c.status === 'sold');
+    if (await (report ? require('./trust').webReport(client, o, message) : askStaff(client, o, message))) return { ok: true };
   } catch (e) {
     console.error(`order #${o.id} get staff`, e.message);
   }
   orders.releaseProblem(o);
   return { error: 'failed' };
+}
+
+function askStaff(client, o, message) {
+  const role = guild.get('staffRole');
+  const state = o.status !== 'pending' ? o.status.replace(/_/g, ' ') : o.pay_seen_at ? 'payment seen' : 'not paid yet';
+  const card = new Card().text(t('order.problem_web_staff', { staff: role ? `<@&${role}>` : '', id: o.id, qty: o.quantity, product: products.get(o.product_id)?.label || 'cape', state, message: forDiscord(message) }));
+  return guild.log(client, card.payload({ allowedMentions: { parse: [], roles: role ? [role] : [] } }), 'actions');
 }
 
 // ---------- staff: replace a bad code ----------
@@ -917,6 +927,7 @@ function replaceById(orderId, codeId) {
     // Never replace a bad code with another one from the same supplier.
     const next = db.prepare(`SELECT id FROM codes WHERE product_id = ? AND status = 'available' AND supplier_id NOT IN (?, ?) AND price_cents <= ?
       ORDER BY price_cents ASC, id ASC LIMIT 1`).get(o.product_id, bad.supplier_id, o.user_id, bad.price_cents);
+    if (!next) codes.oweRefund(bad.id);
     if (!next) return { error: 'Marked bad, but there is no other code at the same price or less to replace it with.', clawed, back, supplier: bad.supplier_id, bad };
     db.prepare(`UPDATE codes SET status = 'sold', order_id = ?, sold_at = ? WHERE id = ?`).run(orderId, Date.now(), next.id);
     const row = db.prepare('SELECT * FROM codes WHERE id = ?').get(next.id);
@@ -1039,7 +1050,7 @@ async function handle(interaction) {
       // Deal may have gone wrong: freeze the supplier's money on this order until staff look at it.
       const frozeLine = await funds.holdOrder(interaction.client, o.id, 'bot', '', { quiet: true });
       await interaction.channel.send(ping);
-      return guild.log(interaction.client, new Card().text(`<@${o.user_id}> hit Get staff on delivered order #${o.id} <#${o.channel_id}>.\n${frozeLine}`).row(funds.releaseButton(o.id), funds.freezeButton(o.id)).payload(), 'actions');
+      return guild.log(interaction.client, new Card().text(`${buyerTag(o.user_id)} hit Get staff on delivered order #${o.id} <#${o.channel_id}>.\n${frozeLine}`).row(funds.releaseButton(o.id), funds.freezeButton(o.id)).payload(), 'actions');
     }
     if (action === 'vouch') {
       if (!owner) return interaction.reply(note(t('order.not_yours')));

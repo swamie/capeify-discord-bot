@@ -139,6 +139,8 @@ addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');
 addColumn('ALTER TABLE vouches ADD COLUMN name TEXT');
 // When a website buyer last asked staff for help.
 addColumn('ALTER TABLE orders ADD COLUMN web_problem_at INTEGER');
+// Set when a bad code was refunded instead of replaced.
+addColumn('ALTER TABLE codes ADD COLUMN refund_owed INTEGER DEFAULT 0');
 // Vouches from before this bot (scripts/import-vouches.js).
 db.exec('CREATE TABLE IF NOT EXISTS past_vouches (ref TEXT PRIMARY KEY, name TEXT, comment TEXT NOT NULL, created_at INTEGER NOT NULL)');
 if (addColumn('ALTER TABLE payouts ADD COLUMN refunded INTEGER DEFAULT 0')) db.exec(`UPDATE payouts SET refunded = 1 WHERE status = 'rejected'`);
@@ -245,6 +247,8 @@ const codes = {
   /** An order's codes in the order the buyer sees them. A replacement goes last, so the other numbers never move. */
   forOrder: (orderId) => db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY sold_at, id').all(orderId),
   reveal: (row) => decrypt(row.code_enc),
+  /** A bad code the buyer gets money back for instead of a new code. Their order page says so. */
+  oweRefund: (id) => db.prepare('UPDATE codes SET refund_owed = 1 WHERE id = ?').run(id),
   /** The stored row for a code, if it's ever been listed. */
   find: (code) => db.prepare('SELECT * FROM codes WHERE code_hash = ?').get(hashCode(code)),
   /** Deletes a code record so it can be listed again. Never touches a code in an open order or one a buyer was sold. */
@@ -253,7 +257,8 @@ const codes = {
 
 // ---------- orders ----------
 const STALE = Object.freeze({ stale: true });
-const sharesOf = (rows) => rows.reduce((s, c) => s + (c.supplier_id === 'house' ? 0 : Math.floor((c.price_cents * (100 - config.shop.houseCutPercent)) / 100)), 0);
+// House stock counts like a supplier's: its sale value is money Capeify gives up.
+const sharesOf = (rows) => rows.reduce((s, c) => s + Math.floor((c.price_cents * (100 - config.shop.houseCutPercent)) / 100), 0);
 const wouldOverpay = (rows, order) => sharesOf(rows) > order.total_cents;
 const reservedOf = (orderId) => db.prepare(`SELECT id, price_cents, supplier_id FROM codes WHERE order_id = ? AND status = 'reserved'`).all(orderId);
 const orders = {
@@ -263,10 +268,15 @@ const orders = {
   halfOpened: (before) => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND channel_id IS NULL
     AND COALESCE(source, 'discord') = 'discord' AND created_at < ?`).all(before),
   byWebToken: (hash) => db.prepare('SELECT * FROM orders WHERE web_token_hash = ?').get(hash),
-  /** Unpaid website orders still holding codes, overall or from one IP hash. */
-  openWebCount: (ipHash) => (ipHash
-    ? db.prepare(`SELECT COUNT(*) n FROM orders WHERE source = 'web' AND status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial') AND web_ip_hash = ?`).get(ipHash).n
-    : db.prepare(`SELECT COUNT(*) n FROM orders WHERE source = 'web' AND status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial')`).get().n),
+  /**
+   * What unpaid website orders take up, from one visitor (their IP hash) or from everyone:
+   * orders and codes held right now, and in the last 24 hours the orders that ended unpaid and the ones that messaged staff.
+   */
+  webUnpaid: (ipHash = null) => db.prepare(`SELECT COALESCE(SUM(held), 0) open, COALESCE(SUM(held * quantity), 0) codes,
+      COALESCE(SUM(status IN ('expired', 'cancelled') AND pay_seen_at IS NULL AND created_at > @day), 0) ended,
+      COALESCE(SUM(status != 'delivered' AND pay_seen_at IS NULL AND web_problem_at > @day), 0) messages
+    FROM (SELECT *, status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial') AS held FROM orders
+      WHERE source = 'web' AND (@ip IS NULL OR web_ip_hash = @ip))`).get({ '@day': now() - 24 * 3600000, '@ip': ipHash }),
   openFor: (userId) => db.prepare(`SELECT * FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId),
   update: (id, fields) => {
     const keys = Object.keys(fields);
@@ -646,6 +656,8 @@ const trust = {
   reopenReport: (id) => db.prepare(`UPDATE reports SET status = 'open' WHERE id = ? AND status = 'handling'`).run(id).changes > 0,
   /** Reports the bot was in the middle of when it stopped. */
   halfReports: () => db.prepare(`SELECT * FROM reports WHERE status = 'handling' ORDER BY id`).all(),
+  /** Forgets reports nobody was told about. */
+  dropReports: (ids) => tx(() => { for (const id of ids) db.prepare(`DELETE FROM reports WHERE id = ? AND status = 'open'`).run(id); }),
   finishReport: (id, status) => db.prepare(`UPDATE reports SET status = ? WHERE id = ? AND status = 'handling'`).run(status, id),
   /** Takes a bad code's supplier share back: from the hold if it's still there, otherwise out of their balance (it can go negative). */
   clawBack(codeId) {

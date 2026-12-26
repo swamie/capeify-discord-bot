@@ -9,7 +9,8 @@ The website store is the Discord shop as a website. It runs inside the bot. It s
 - Buyers don't log in. Each order gets a private link (`/order#<token>`). Codes only show on that page.
 - The bot's payment loop (`pollPayments` in `src/features/shop.js`) spots the payment and delivers the codes. The store only shows the result.
 - After delivery the order page asks for a vouch, once per order. It is posted in the Discord vouches channel. The site shows every vouch at `/vouches`.
-- **Get staff** on the order page sends one message per order to the staff actions channel. On a delivered order it also holds the supplier's money.
+- **Get staff** on the order page sends one message to the staff actions channel before delivery and one after. After delivery it is a report on each of the order's codes, the same as a Discord buyer's report: the supplier can't cash out until staff settle it from the card. The buyer has no account to message, so a replacement code, or a refund they are owed, shows on their order page.
+- The limits on unpaid orders and messages are in `config.json` under `store`. They count a visitor by IPv4 address or IPv6 /64.
 - If `RESEND_API_KEY` is set, buyers also get their codes by email.
 
 ## Main files
@@ -19,12 +20,13 @@ The website store is the Discord shop as a website. It runs inside the bot. It s
 | `src/store/server.js` | The web server: pages, `/api/catalog`, `/api/vouches`, `/api/checkout`, `/api/order`, rate limits and the maintenance switch. |
 | `src/store/email.js` | Emails the codes after delivery. |
 | `src/features/shop.js` | `webVouch` and `webProblem` post what a website buyer sends to Discord. `addVouch` is the one place a vouch is made, for Discord and the site. |
+| `src/features/trust.js` | `webReport` makes the reports for a delivered order, and the report buttons settle them. |
 | `src/buyertext.js` | Cleans what buyers type: one line, no codes or order links, no pings or formatting in Discord. |
 | `scripts/import-vouches.js` | Copies the old site's vouches in. |
 | `src/store/public/` | The pages (`index.html`, `checkout.html`, `order.html`, `vouches.html`, `maintenance.html`), their scripts and CSS. |
 | `content.md` | All website text, under the `web.` keys. |
 | `config.json` | Settings under `store`. |
-| `test/store.test.js`, `test/webvouch.test.js` | The store tests. |
+| `test/store.test.js`, `test/storelimits.test.js`, `test/orderpage.test.js`, `test/webstaff.test.js`, `test/webvouch.test.js` | The store tests. |
 | `scripts/store-preview.js` | `npm run store:preview` runs the store with fake stock on a throwaway database. |
 | `DEPLOY-STORE.md` | How to put the store on capeify.com. |
 

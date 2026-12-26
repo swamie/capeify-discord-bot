@@ -151,6 +151,7 @@
     if (err === 'price_changed') showErr(C.t('price_changed', { total: C.money(r.data.totalCents) }));
     else if (err === 'out_of_stock') showErr(C.t('out_of_stock'));
     else if (err === 'too_many_open') showErr(C.t('too_many_open'));
+    else if (err === 'too_many_unpaid') showErr(C.t('too_many_unpaid'));
     else if (err === 'slow_down') showErr(C.t('slow_down'));
     else if (err === 'busy') showErr(C.t('busy'));
     else if (err === 'bad_email') showErr(C.t('email_bad'));

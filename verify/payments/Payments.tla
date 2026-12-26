@@ -120,7 +120,8 @@ Confirms(t) ==
   /\ tx[t].sent /\ ~tx[t].final /\ tx' = [tx EXCEPT ![t].final = TRUE]
   /\ UNCHANGED <<day, os, claimed, credited, reported, dropped>>
 
-\* What the bot's loops (pollPayments every few seconds, reportStrays every 2 minutes) always get to before a day goes by:
+\* What the bot's loops always get to before a day goes by (pollPayments runs every few seconds: every open order, then the 10
+\* ended ones it looked at longest ago, so 400 ended orders take it about 14 minutes; reportStrays runs every 2 minutes):
 \* a watched order taking a payment nobody has, and posting an unmatched payment of today.
 StraysMay == G_STRAY_ANY \/ \E x \in Orders : Recent(x) /\ os[x].st \notin {"none", "delivered"}   \* `if (!mine.length) continue;`
 Reportable(t) == tx[t].sent /\ tx[t].day = day /\ claimed[t] = None /\ t \notin reported

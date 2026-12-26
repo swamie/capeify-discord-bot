@@ -251,6 +251,12 @@
     "host": "127.0.0.1",
     "maxOpenPerIp": 2,
     "maxOpenOrders": 60,
+    "maxOpenCodesPerIp": 25,
+    "maxOpenCodes": 100,
+    "maxUnpaidPerIpPerDay": 20,
+    "maxUnpaidPerDay": 400,
+    "maxUnpaidMessagesPerIp": 2,
+    "maxUnpaidMessages": 10,
     "checkoutPerTenMinutes": 6,
     "creators": [
       {

@@ -38,15 +38,15 @@
         <div class="hidden flex-col sm:flex-row gap-6 mb-3" id="pay">
           <img id="qr" class="qr rounded-2xl shrink-0 mx-auto" alt="QR code" width="216" height="216">
           <div class="flex-1 min-w-0 flex flex-col gap-3">
-            <div class="copy-row rounded-xl px-4 py-3">
-              <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.amount_label}}</p>
+            <div class="copy-row rounded-xl px-4 py-3" id="amountRow">
+              <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of" id="amountLbl">{{web.amount_label}}</p>
               <div class="flex items-center justify-between gap-3"><code class="text-sm font-bold text-white break-all" id="amount"></code><button class="copy-btn shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold of" data-copy="amount">{{web.copy}}</button></div>
             </div>
             <div class="copy-row rounded-xl px-4 py-3">
               <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.address_label}}</p>
               <div class="flex items-center justify-between gap-3"><code class="text-sm font-bold text-white break-all" id="address"></code><button class="copy-btn shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold of" data-copy="address">{{web.copy}}</button></div>
             </div>
-            <p class="text-xs leading-relaxed w40 pj">{{web.qr_note}}</p>
+            <p class="text-xs leading-relaxed w40 pj" id="qrNote">{{web.qr_note}}</p>
           </div>
         </div>
         <div class="hidden mb-8" id="facts">
