@@ -38,7 +38,14 @@
 
   // ---------- talking to the server ----------
   const SIGNED_OUT = 'Your login ran out. Reload the page to sign in again.';
-  const banner = (text) => { $('banner').textContent = text || ''; $('banner').hidden = !text; };
+  const trouble = new Map(); // what failed to load -> why
+  /** Shows the latest problem. Each part clears only its own, so orders loading doesn't hide that the report didn't. */
+  function banner(part, why) {
+    trouble.delete(part);
+    if (why) trouble.set(part, why);
+    $('banner').textContent = [...trouble.values()].at(-1) || '';
+    $('banner').hidden = !trouble.size;
+  }
   async function api(path, body) {
     let res;
     try {
@@ -50,7 +57,7 @@
       throw new Error('Could not reach the server. Check your connection and try again.');
     }
     // An expired Cloudflare login answers with a redirect to the login page.
-    if (res.type === 'opaqueredirect' || res.status === 403) { banner(SIGNED_OUT); throw new Error(SIGNED_OUT); }
+    if (res.type === 'opaqueredirect' || res.status === 403) throw new Error(SIGNED_OUT);
     const data = await res.json().catch(() => ({}));
     if (!res.ok && res.status !== 409) throw new Error(data.message || 'Something went wrong on the server. Try again.');
     return { status: res.status, data };
@@ -317,22 +324,27 @@
   const saved = Number(new URLSearchParams(location.search).get('days') ?? 30);
   let days = DAYS.includes(saved) ? saved : 30;
   let asked = 0;
+  const pressPeriod = () => { for (const b of $('periods').children) b.setAttribute('aria-pressed', String(Number(b.dataset.days) === days)); };
   async function loadReport() {
     const mine = ++asked;
     const parts = document.querySelectorAll('.period-part');
-    for (const b of $('periods').children) b.setAttribute('aria-pressed', String(Number(b.dataset.days) === days));
+    pressPeriod();
     parts.forEach((p) => p.classList.add('loading'));
     try {
       const { data } = await api(`report?days=${days}&tz=${encodeURIComponent(zone)}`);
       if (mine !== asked) return; // another period was picked meanwhile
       shown = data;
-      banner('');
+      banner('report');
       drawTiles(data);
       drawCapes(data);
       drawLists(data);
       drawCharts();
     } catch (e) {
-      if (mine === asked) banner(e.message);
+      if (mine === asked) {
+        banner('report', e.message);
+        if (shown) days = shown.range.days; // the numbers on the page are still the old period's
+        pressPeriod();
+      }
     }
     if (mine === asked) parts.forEach((p) => p.classList.remove('loading'));
   }
@@ -340,8 +352,7 @@
     const b = e.target.closest('button');
     if (!b) return;
     days = Number(b.dataset.days);
-    history.replaceState(null, '', `?days=${days}${location.hash}`);
-    loadReport();
+    loadReport().then(() => history.replaceState(null, '', `?days=${days}${location.hash}`));
   });
   let drawnAt = innerWidth;
   addEventListener('resize', () => { if (innerWidth !== drawnAt) { drawnAt = innerWidth; hideTip(); drawCharts(); } });
@@ -447,6 +458,7 @@
 
   async function loadStock() {
     const { data } = await api('stock');
+    banner('stock');
     const first = !stock;
     stock = data;
     fill('stock-list', ...data.capes.map(stockRow));
@@ -513,7 +525,7 @@
     }
     checking = false;
     listHints();
-    loadStock().catch((e) => banner(e.message));
+    loadStock().catch((e) => banner('stock', e.message));
     loadReport();
   }
   $('list-form').addEventListener('submit', async (e) => {
@@ -523,7 +535,7 @@
     fill('job');
     try {
       const { status, data } = await api('codes', { productId: Number($('list-cape').value), price: $('list-price').value, codes: $('list-codes').value });
-      if (status === 409) banner(data.message);
+      if (status === 409) banner('stock', data.message);
       else $('list-codes').value = '';
       follow(data.job);
     } catch (err) {
@@ -547,7 +559,7 @@
       $('newer').disabled = data.page <= 1;
       $('older').disabled = data.page >= data.pages;
     } catch (e) {
-      banner(e.message);
+      banner('orders', e.message);
     }
     $('order-list').classList.remove('loading');
   }
@@ -555,6 +567,6 @@
   $('older').addEventListener('click', () => { page++; loadOrders(); });
 
   loadReport();
-  loadStock().catch((e) => banner(e.message));
+  loadStock().catch((e) => banner('stock', e.message));
   loadOrders();
 })();
