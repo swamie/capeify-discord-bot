@@ -2368,7 +2368,10 @@ We've seen your {coin} payment, so the timer is stopped. It needs {confirmations
 Part paid
 
 ## web.state_partial_body
-Part of your {coin} payment arrived, but it's less than the amount shown. Send the rest to the same address, or press Get staff.
+Part of your {coin} payment arrived, but not all of it. Send the rest to the same address. Not sure how much is missing? Press Get staff before you send more.
+
+## web.state_partial_missing_body
+Part of your {coin} payment arrived. {missing} {coin} is still missing. Send that to the same address. Exchanges often take their fee out of the amount, so check what arrives.
 
 ## web.state_held
 Waiting on staff
@@ -2382,6 +2385,12 @@ Your codes
 ## web.state_delivered_body
 Redeem them at minecraft.net/redeem right away. Each one only works once. Wrong cape or not working? Press Get staff within 24 hours.
 
+## web.state_refund
+Refund owed
+
+## web.state_refund_body
+Staff found your code was bad, so you are owed a refund. Not had it yet? Join our Discord and give your order number, #{ref}.
+
 ## web.state_expired
 Order expired
 
@@ -2393,6 +2402,9 @@ Order cancelled
 
 ## web.state_cancelled_body
 This order was cancelled and nothing was charged.
+
+## web.state_paid_body
+A payment came in for this order, but the order is cancelled, so you are owed a refund. To get it, press Get staff or join our Discord and give your order number, #{ref}.
 
 ## web.state_out_of_stock_body
 A code failed our check and there was no other stock to swap in, so the order was cancelled. Nothing was charged.
@@ -2411,6 +2423,9 @@ This link doesn't match any order. Check you copied the whole link.
 
 ## web.amount_label
 Amount
+
+## web.missing_label
+Still missing
 
 ## web.address_label
 Address
@@ -2453,6 +2468,9 @@ Press again to cancel
 
 ## web.code_replaced
 Replaced by staff
+
+## web.code_refund
+This code was bad. You are owed a refund for it. Not had it yet? Join our Discord and give your order number, #{ref}.
 
 ## web.vouch_title
 Leave a vouch

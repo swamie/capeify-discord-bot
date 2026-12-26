@@ -923,6 +923,7 @@ function replaceById(orderId, codeId) {
     // Never replace a bad code with another one from the same supplier.
     const next = db.prepare(`SELECT id FROM codes WHERE product_id = ? AND status = 'available' AND supplier_id NOT IN (?, ?) AND price_cents <= ?
       ORDER BY price_cents ASC, id ASC LIMIT 1`).get(o.product_id, bad.supplier_id, o.user_id, bad.price_cents);
+    if (!next) codes.oweRefund(bad.id);
     if (!next) return { error: 'Marked bad, but there is no other code at the same price or less to replace it with.', clawed, back, supplier: bad.supplier_id, bad };
     db.prepare(`UPDATE codes SET status = 'sold', order_id = ?, sold_at = ? WHERE id = ?`).run(orderId, Date.now(), next.id);
     const row = db.prepare('SELECT * FROM codes WHERE id = ?').get(next.id);

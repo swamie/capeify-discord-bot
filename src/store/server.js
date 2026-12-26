@@ -21,7 +21,7 @@ const content = require('../content');
 const { products, orders, codes, vouches, setting, db, crypt } = require('../db');
 const { withFee } = require('../fees');
 const { oneLine } = require('../buyertext');
-const { confirmationsNeeded } = require('../payments').providers.wallet;
+const { confirmationsNeeded, stillOwed } = require('../payments').providers.wallet;
 const email = require('./email');
 const admin = require('./admin');
 
@@ -183,6 +183,7 @@ function viewOrder(o) {
   else if (o.status === 'pending') state = 'waiting';
   else if (o.status === 'paid_no_stock') state = 'held';
   else state = o.status; // expired, cancelled
+  const rows = o.status === 'delivered' ? codes.forOrder(o.id).filter((c) => c.sold_at && (c.status === 'sold' || c.status === 'bad')) : [];
   const v = {
     ref: o.id,
     state,
@@ -202,22 +203,30 @@ function viewOrder(o) {
     problemSent: orders.problemSent(o),
     canCancel: o.status === 'pending' && !o.pay_seen_at,
     email: o.web_email ? o.web_email.replace(/^(.)[^@]*(@.*)$/, '$1***$2') : null,
-    reason: o.status === 'cancelled' && ['out_of_stock', 'setup_failed', 'price_changed'].includes(o.last_status) ? o.last_status : null,
+    reason: reasonFor(o, state, rows),
   };
   if (o.status === 'pending' && o.payment_id && state !== 'held') {
     v.address = o.pay_address;
-    v.amount = o.pay_amount;
+    // Part paid: the full amount would have them pay twice, so only what is still missing is shown, if the wallet knows it.
+    v.amount = state === 'partial' ? null : o.pay_amount;
+    v.missing = state === 'partial' ? stillOwed(o.id) : null;
   }
-  if (o.status === 'delivered') {
-    // Codes leave the database decrypted only here, only for the holder of the private link.
-    const rows = codes.forOrder(o.id).filter((c) => c.sold_at && (c.status === 'sold' || c.status === 'bad'));
-    v.codes = rows.map((c) => (c.status === 'sold' ? { code: codes.reveal(c) } : { replaced: true }));
-  }
+  // Codes leave the database decrypted only here, only for the holder of the private link.
+  if (o.status === 'delivered') v.codes = rows.map((c) => (c.status === 'sold' ? { code: codes.reveal(c) } : { [c.refund_owed ? 'refund' : 'replaced']: true }));
   return v;
 }
 
+/** Why the order is in its state, when the page has something more exact to say (web.state_<reason>_body), else null. */
+function reasonFor(o, state, rows) {
+  if (state === 'partial') return stillOwed(o.id) ? 'partial_missing' : null;
+  if (state === 'delivered') return rows.some((c) => c.status === 'sold') ? null : 'refund';
+  if (state !== 'cancelled') return null;
+  if (paymentSeen(o)) return 'paid';
+  return ['out_of_stock', 'setup_failed', 'price_changed'].includes(o.last_status) ? o.last_status : null;
+}
+
 async function qrFor(o, provider) {
-  if (!o.payment_id || o.status !== 'pending' || o.last_status === 'check_hold') return null;
+  if (!o.payment_id || o.status !== 'pending' || ['check_hold', 'partial'].includes(o.last_status)) return null;
   const file = provider?.qrFile?.(o.id);
   if (file && fs.existsSync(file)) return `data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;
   return QRCode.toDataURL(o.pay_address || '', { width: 360, margin: 2 });

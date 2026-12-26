@@ -139,6 +139,8 @@ addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');
 addColumn('ALTER TABLE vouches ADD COLUMN name TEXT');
 // When a website buyer last asked staff for help.
 addColumn('ALTER TABLE orders ADD COLUMN web_problem_at INTEGER');
+// Set when a bad code was refunded instead of replaced.
+addColumn('ALTER TABLE codes ADD COLUMN refund_owed INTEGER DEFAULT 0');
 // Vouches from before this bot (scripts/import-vouches.js).
 db.exec('CREATE TABLE IF NOT EXISTS past_vouches (ref TEXT PRIMARY KEY, name TEXT, comment TEXT NOT NULL, created_at INTEGER NOT NULL)');
 if (addColumn('ALTER TABLE payouts ADD COLUMN refunded INTEGER DEFAULT 0')) db.exec(`UPDATE payouts SET refunded = 1 WHERE status = 'rejected'`);
@@ -245,6 +247,8 @@ const codes = {
   /** An order's codes in the order the buyer sees them. A replacement goes last, so the other numbers never move. */
   forOrder: (orderId) => db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY sold_at, id').all(orderId),
   reveal: (row) => decrypt(row.code_enc),
+  /** A bad code the buyer gets money back for instead of a new code. Their order page says so. */
+  oweRefund: (id) => db.prepare('UPDATE codes SET refund_owed = 1 WHERE id = ?').run(id),
   /** The stored row for a code, if it's ever been listed. */
   find: (code) => db.prepare('SELECT * FROM codes WHERE code_hash = ?').get(hashCode(code)),
   /** Deletes a code record so it can be listed again. Never touches a code in an open order or one a buyer was sold. */
