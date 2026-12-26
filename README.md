@@ -88,23 +88,27 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 
 ## Website store
 
-A buy-only shop for capeify.com, built into the bot. Same process, same database, same stock.
+The Discord shop as a website, for capeify.com, built into the bot. Same process, same database, same stock, same order flow.
 
 | | |
 |---|---|
-| Prices | Always the cheapest code on the shelf, same as the Discord panel. Live, refreshes every 20s. |
+| Prices | Always the cheapest code on the shelf, listed in the same order as the Discord panel. Live, refreshes every 20s. |
 | Double sales | Impossible. Website and Discord both reserve through one SQLite transaction, and database triggers refuse to reserve or sell a code another order holds. Tested with two processes racing for the same codes (`npm test`). |
 | Buyers | No account. Each order gets a private link (`/order#...`). Codes only ever show on that page. Only a hash of the link is stored. |
 | Payments | Same wallet watcher, QR, 30 min timer that stops once a payment is seen, codes checked before payment and before delivery. |
 | Staff | Website orders show in the staff log as "Website order #N". `/order info`, `/order cancel`, `/order deliver`, `/order replace` all work on them. |
 | Look | Same design as the old capeify.com (layout, colours, Outfit + Plus Jakarta Sans fonts, real cape textures). Old links like `/checkout?cape=home` still work. |
 | Email | Optional. With `RESEND_API_KEY` set, checkout asks for an email and the codes are emailed after delivery, like the old site. |
-| Reviews | Latest 3 Discord vouches, or `store.reviews` in config.json until there are 3. |
+| Vouches | After delivery the order page asks for a vouch, once per order. It is posted in the Discord vouches channel as "Website buyer". The home page shows the latest 3 vouches and `/vouches` shows all of them, from Discord and the site. |
+| Get staff | One message per order from the order page to the staff actions channel, with the staff ping. On a delivered order the supplier's money is held too, like the ticket button. The buyer is told to join the Discord with their order number. |
+| Old links | `/reviews` goes to `/vouches`. Any page that doesn't exist goes to the home page, so creators' old links still work. |
 | Copy | `web.*` keys in content.md. `/reload` updates the site too. |
 
 Turn it on: set `STORE_PORT=8080` and `STORE_TRUST_PROXY=1` in `.env`, restart the bot, then point nginx or Caddy at `127.0.0.1:8080` (see DEPLOY-STORE.md).
 
-Look at it locally with fake stock: `npm run store:preview`, then open http://127.0.0.1:8090.
+Look at it locally with fake stock: `npm run store:preview`, then open http://127.0.0.1:8090. Orders pay themselves after a few seconds, and what would go to Discord is printed in the terminal.
+
+Vouches from the old site: `node scripts/import-vouches.js <old-site.db>` copies them in once. `--dry` only counts them.
 
 ## Commands
 

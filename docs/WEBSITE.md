@@ -2,24 +2,29 @@
 
 ## What it does
 
-The website store is a buy-only shop that runs inside the bot. It sells the same codes as the Discord shop, from the same database, at the same prices.
+The website store is the Discord shop as a website. It runs inside the bot. It sells the same codes as the Discord shop, from the same database, at the same prices.
 
 - Buyers pick a cape, a quantity and a coin, then pay in crypto.
 - Orders use the same `orders.reserve()` as Discord, so a code can never be sold twice.
 - Buyers don't log in. Each order gets a private link (`/order#<token>`). Codes only show on that page.
 - The bot's payment loop (`pollPayments` in `src/features/shop.js`) spots the payment and delivers the codes. The store only shows the result.
+- After delivery the order page asks for a vouch, once per order. It is posted in the Discord vouches channel. The site shows every vouch at `/vouches`.
+- **Get staff** on the order page sends one message per order to the staff actions channel. On a delivered order it also holds the supplier's money.
 - If `RESEND_API_KEY` is set, buyers also get their codes by email.
 
 ## Main files
 
 | File | What it is |
 |---|---|
-| `src/store/server.js` | The web server: pages, `/api/catalog`, `/api/checkout`, `/api/order`, rate limits and the maintenance switch. |
+| `src/store/server.js` | The web server: pages, `/api/catalog`, `/api/vouches`, `/api/checkout`, `/api/order`, rate limits and the maintenance switch. |
 | `src/store/email.js` | Emails the codes after delivery. |
-| `src/store/public/` | The pages (`index.html`, `checkout.html`, `order.html`, `maintenance.html`), their scripts and CSS. |
+| `src/features/shop.js` | `webVouch` and `webProblem` post what a website buyer sends to Discord. `addVouch` is the one place a vouch is made, for Discord and the site. |
+| `src/buyertext.js` | Cleans what buyers type: one line, no codes or order links, no pings or formatting in Discord. |
+| `scripts/import-vouches.js` | Copies the old site's vouches in. |
+| `src/store/public/` | The pages (`index.html`, `checkout.html`, `order.html`, `vouches.html`, `maintenance.html`), their scripts and CSS. |
 | `content.md` | All website text, under the `web.` keys. |
 | `config.json` | Settings under `store`. |
-| `test/store.test.js` | The store tests. |
+| `test/store.test.js`, `test/webvouch.test.js` | The store tests. |
 | `scripts/store-preview.js` | `npm run store:preview` runs the store with fake stock on a throwaway database. |
 | `DEPLOY-STORE.md` | How to put the store on capeify.com. |
 
@@ -33,11 +38,11 @@ When it is on:
 
 - Every page shows the maintenance page with HTTP 503 and `Retry-After`.
 - `/api/checkout` and `/api/catalog` return 503 with `{ "error": "maintenance" }`. No new website orders can be made.
-- Orders opened before it was turned on still work. The private order page, `/api/order`, `/api/order/cancel` and the files they load stay open. The bot still detects the payment and delivers the codes.
+- Orders opened before it was turned on still work. The private order page, `/api/order`, `/api/order/cancel`, `/api/order/vouch`, `/api/order/problem` and the files they load stay open. The vouches page is closed. The bot still detects the payment and delivers the codes.
 
 The page text is in `content.md` under `web.maintenance_title`, `web.maintenance_heading`, `web.maintenance_body` and `web.maintenance_button`. The button links to `web.discord_url`.
 
-`npm run store:preview` also follows the switch.
+`npm run store:preview -- --maintenance` shows the page. Without it the preview shop is open, whatever the switch says.
 
 ## The code before this change
 
