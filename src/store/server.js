@@ -180,7 +180,7 @@ function viewOrder(o) {
     timerStopped: Boolean(o.pay_seen_at),
     canVouch: o.status === 'delivered' && !o.vouched,
     vouched: Boolean(o.vouched),
-    problemSent: Boolean(o.web_problem_at),
+    problemSent: orders.problemSent(o),
     canCancel: o.status === 'pending' && !o.pay_seen_at,
     email: o.web_email ? o.web_email.replace(/^(.)[^@]*(@.*)$/, '$1***$2') : null,
     reason: o.status === 'cancelled' && ['out_of_stock', 'setup_failed', 'price_changed'].includes(o.last_status) ? o.last_status : null,
@@ -323,7 +323,7 @@ function createStore(hooks) {
     return orders.byWebToken(sha(token)) || null;
   }
 
-  /** The order page's two boxes: a vouch and a message to staff. Each goes to Discord once per order. */
+  /** The order page's two boxes: a vouch and a message to staff. */
   async function tellDiscord(req, res, { field, max, send: post, refuse }) {
     const typed = (await readJson(req))?.[field];
     const o = orderFromReq(req);
@@ -337,7 +337,7 @@ function createStore(hooks) {
     return json(res, 200, { ok: true });
   }
   const vouchCall = { field: 'comment', max: 120, send: hooks.vouch, refuse: (o) => (o.status !== 'delivered' ? 'not_delivered' : o.vouched ? 'already' : null) };
-  const problemCall = { field: 'message', max: 300, send: hooks.problem, refuse: (o) => (o.web_problem_at ? 'already' : null) };
+  const problemCall = { field: 'message', max: 300, send: hooks.problem, refuse: (o) => (orders.problemSent(o) ? 'already' : null) };
 
   async function route(req, res) {
     const ip = clientIp(req);

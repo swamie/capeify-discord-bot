@@ -2476,7 +2476,7 @@ Get staff
 Get staff
 
 ## web.staff_body
-Say what's wrong. You can send one message per order. Don't put your code in it.
+Say what's wrong in one message. Don't put your code in it.
 
 ## web.staff_placeholder
 My code says it was already used

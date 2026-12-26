@@ -187,6 +187,23 @@ test("Get staff after delivery: the supplier's money is held and staff get the r
   assert.deepEqual(buttons(m.payload), [`funds:release:${id}`, `funds:hold:${id}`]);
 });
 
+test('asking for staff before delivery does not use up the message for a bad code after it', async () => {
+  const { token, id } = await webOrder({ delivered: false });
+  assert.equal((await call('/api/order/problem', token, { message: 'where is it' })).status, 200);
+  await new Promise((r) => setTimeout(r, 5));
+  await shop.deliver(client, id, { force: true });
+  assert.equal((await view(token)).problemSent, false);
+
+  discord.sent = [];
+  discord.refuse.add('actions');
+  assert.equal((await call('/api/order/problem', token, { message: 'already used' })).status, 503);
+  discord.refuse.clear();
+  assert.equal((await call('/api/order/problem', token, { message: 'already used' })).status, 200);
+  assert.ok(funds.frozenForOrder(id) > 0);
+  assert.equal((await view(token)).problemSent, true);
+  assert.equal((await call('/api/order/problem', token, { message: 'hello?' })).status, 409);
+});
+
 test('Get staff that never reached Discord can be sent again', async () => {
   const { token } = await webOrder();
   discord.refuse.add('actions');

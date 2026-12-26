@@ -873,7 +873,7 @@ async function fillVouchNames(client) {
 
 // ---------- get staff from the website ----------
 /**
- * The order page's version of the ticket's Get staff button. Once per order. message is what the buyer typed, already cleaned to one line.
+ * The order page's version of the ticket's Get staff button. Once before delivery and once after. message is what the buyer typed, already cleaned to one line.
  * Returns { ok } or { error: 'already' | 'failed' }. After 'failed' the buyer can try again.
  */
 async function webProblem(client, o, message) {
@@ -889,7 +889,7 @@ async function webProblem(client, o, message) {
   } catch (e) {
     console.error(`order #${o.id} get staff`, e.message);
   }
-  orders.releaseProblem(o.id);
+  orders.releaseProblem(o);
   return { error: 'failed' };
 }
 

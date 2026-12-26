@@ -68,13 +68,14 @@ function capes(from, to) {
   }).sort((a, b) => b.codes - a.codes || b.salesCents - a.salesCents || a.name.localeCompare(b.name));
 }
 
+const firstOrder = () => db.prepare('SELECT MIN(created_at) at FROM orders').get().at;
 const firstSale = () => db.prepare(`SELECT MIN(paid_at) at FROM orders WHERE status = 'delivered'`).get().at;
 
 /** Everything on the page except names: sellers and buyers come back as { id }. */
 function report(days, now = Date.now()) {
   const first = firstSale() ?? now;
   // A period counts today and the days before it, so 7 days is 7 bars.
-  const from = days ? startOfDay(now) - (days - 1) * DAY : Math.min(first, now);
+  const from = days ? startOfDay(now) - (days - 1) * DAY : Math.min(firstOrder() ?? now, first, now);
   const to = now;
   const weekly = (to - startOfDay(from)) / DAY > WEEKLY_OVER_DAYS;
   const s = sales.stats(from, to);

@@ -137,7 +137,7 @@ addColumn('ALTER TABLE giveaways ADD COLUMN tag_only INTEGER DEFAULT 0');
 addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');
 // Shown on the website, which can't look a Discord name up while someone waits for a page.
 addColumn('ALTER TABLE vouches ADD COLUMN name TEXT');
-// When a website buyer asked staff for help. Once per order.
+// When a website buyer last asked staff for help.
 addColumn('ALTER TABLE orders ADD COLUMN web_problem_at INTEGER');
 // Vouches from before this bot (scripts/import-vouches.js).
 db.exec('CREATE TABLE IF NOT EXISTS past_vouches (ref TEXT PRIMARY KEY, name TEXT, comment TEXT NOT NULL, created_at INTEGER NOT NULL)');
@@ -398,8 +398,14 @@ const orders = {
   claimVouchAsk: (id) => db.prepare(`UPDATE orders SET vouch_asked_at = ? WHERE id = ? AND vouch_asked_at IS NULL
     AND status = 'delivered' AND COALESCE(vouched, 0) = 0`).run(now(), id).changes > 0,
   releaseVouchAsk: (id) => db.prepare('UPDATE orders SET vouch_asked_at = NULL WHERE id = ?').run(id),
-  claimProblem: (id) => db.prepare('UPDATE orders SET web_problem_at = ? WHERE id = ? AND web_problem_at IS NULL').run(now(), id).changes > 0,
-  releaseProblem: (id) => db.prepare('UPDATE orders SET web_problem_at = NULL WHERE id = ?').run(id),
+  /** Asked staff for help already: once while the order is open, and once more after its codes went out. */
+  problemSent: (o) => Boolean(o.web_problem_at) && (o.status !== 'delivered' || o.web_problem_at >= o.paid_at),
+  claimProblem: (id) => tx(() => {
+    if (orders.problemSent(orders.get(id))) return false;
+    db.prepare('UPDATE orders SET web_problem_at = ? WHERE id = ?').run(now(), id);
+    return true;
+  }),
+  releaseProblem: (o) => db.prepare('UPDATE orders SET web_problem_at = ? WHERE id = ?').run(o.web_problem_at ?? null, o.id),
   /** Delivered Discord orders whose buyer never got the codes (the bot stopped, or Discord refused both ways). */
   untold: () => db.prepare(`SELECT * FROM orders WHERE status = 'delivered' AND told_at IS NULL AND COALESCE(source, 'discord') = 'discord' ORDER BY id`).all(),
   /** Orders that ended with no payment seen, whose ticket is still there. */

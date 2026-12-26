@@ -150,6 +150,19 @@ test('orders are sorted into delivered, expired, cancelled, open and held', () =
   assert.deepEqual(orderPage(1).orders.map((o) => o.status), ['open', 'held', 'held', 'cancelled', 'expired', 'delivered']);
 });
 
+test('all time counts orders opened before the first payment, the first sale included', () => {
+  clear();
+  const at = Date.now() - 3 * DAY;
+  const first = sale(at);
+  db.prepare('UPDATE orders SET created_at = ? WHERE id = ?').run(at - 5 * 60000, first.id);
+  codes.add(home, 'S', 1000, [`RPT-${++seq}`]);
+  const gaveUp = orders.reserve('early', home, 1, 'ltc', 30);
+  orders.release(gaveUp.id, 'cancelled');
+  db.prepare('UPDATE orders SET created_at = ? WHERE id = ?').run(at - 2 * DAY, gaveUp.id);
+  const { outcomes } = report(0);
+  assert.deepEqual([outcomes.delivered, outcomes.cancelled], [1, 1]);
+});
+
 test('orders come 25 to a page, newest first', () => {
   clear();
   for (let i = 0; i < 30; i++) sale(NOW - i);
