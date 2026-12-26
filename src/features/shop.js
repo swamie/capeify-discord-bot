@@ -404,7 +404,7 @@ async function screenOrder(client, o, reprice, { maxTotalCents = null } = {}) {
       if (replacement?.stale) return { ok: false, stale: true, unknown: [] };
       const why = b.why === 'live' ? (b.detail || 'used or invalid') : 'record no longer valid';
       const noteSwap = replacement?.priceChanged ? `Next code exceeds the confirmed total (${usdExact(replacement.total_cents)}).` : replacement ? 'Swapped for the next cheapest code.' : 'No stock left to swap in.';
-      await guild.log(client, new Card().text(`Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). Supplier <@${b.row.supplier_id}>. ${noteSwap}`).payload(), 'orders');
+      await guild.log(client, new Card().text(`Code #${b.row.id} on order #${o.id} failed the ${reprice ? 'first' : 'second'} check (${why}). ${b.row.supplier_id === 'house' ? 'House stock' : `Supplier <@${b.row.supplier_id}>`}. ${noteSwap}`).payload(), 'orders');
       if (b.why === 'live') {
         await notifySupplier(client, b.row.supplier_id, t('supply.code_failed_check', { product: products.get(b.row.product_id)?.label || 'cape', why }));
         require('./suppliers').refreshPanel(client, b.row.supplier_id);

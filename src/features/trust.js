@@ -461,11 +461,9 @@ async function handle(interaction) {
     if (action === 'ok') require('./prices').note(r.product_id, { uid: r.supplier_id, kind: 'listed', to: r.price_cents, count: r.moved });
     await notifySupplier(interaction.client, r.supplier_id, t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, prices: require('./suppliers').supplierPricePair(r.price_cents) }));
     require('./shop').refreshShop(interaction.client);
-    if (r.supplier_id !== 'house') {
-      const sup = require('./suppliers');
-      sup.refreshPanel(interaction.client, r.supplier_id);
-      if (action === 'ok') sup.pingUndercut(interaction.client, r.product_id, r.price_cents, r.supplier_id).catch(() => {});
-    }
+    const sup = require('./suppliers');
+    if (r.supplier_id !== 'house') sup.refreshPanel(interaction.client, r.supplier_id);
+    if (action === 'ok') sup.pingUndercut(interaction.client, r.product_id, r.price_cents, r.supplier_id).catch(() => {});
     return finish((`${action === 'ok' ? 'Approved' : 'Rejected'} listing #${r.id}: ${r.count}x ${p?.label} at ${usd(r.price_cents)} from ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>`} by <@${interaction.user.id}>`));
   }
 }

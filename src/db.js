@@ -253,7 +253,8 @@ const codes = {
 
 // ---------- orders ----------
 const STALE = Object.freeze({ stale: true });
-const sharesOf = (rows) => rows.reduce((s, c) => s + (c.supplier_id === 'house' ? 0 : Math.floor((c.price_cents * (100 - config.shop.houseCutPercent)) / 100)), 0);
+// House stock counts like a supplier's: its sale value is money Capeify gives up.
+const sharesOf = (rows) => rows.reduce((s, c) => s + Math.floor((c.price_cents * (100 - config.shop.houseCutPercent)) / 100), 0);
 const wouldOverpay = (rows, order) => sharesOf(rows) > order.total_cents;
 const reservedOf = (orderId) => db.prepare(`SELECT id, price_cents, supplier_id FROM codes WHERE order_id = ? AND status = 'reserved'`).all(orderId);
 const orders = {
