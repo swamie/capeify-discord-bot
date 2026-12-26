@@ -1,68 +1,45 @@
-# Website store: deploy
+# Put the store on capeify.com
 
-## What you need
+capeify.com is behind Cloudflare (proxied) and points at this server, where nginx passes it to the old site on port 3000. These steps point it at the bot instead. DNS does not change.
 
-capeify.com is on Cloudflare (proxied, SSL mode Full strict). Right now capeify.com and www point at `148.113.239.113`, which serves the old site.
+The site opens in maintenance mode, because `store.maintenance` in `config.json` is `true`. The dashboard works straight away.
 
-| Case | What to do |
-|---|---|
-| The bot server IS 148.113.239.113 | No DNS change. Point the web server that already serves capeify.com (it already has a valid cert) at `127.0.0.1:8080`. Skip step 4 and use the "Existing nginx" block below. |
-| The bot server is a different box | Change the `capeify.com` and `www` A records to the bot server's IP (keep them proxied, orange cloud). Then follow step 4. |
+## Steps
 
-No new keys needed: it uses the bot's existing .env (wallet, CODE_SECRET). Keep the old site up until the new one works.
-
-## Steps (on the server)
-
-1. Update the bot
-   ```
-   cd /opt/capeify-discord-bot && sudo git pull && sudo bash scripts/setup-ubuntu.sh
-   ```
-2. Add to `/opt/capeify-discord-bot/.env`
+1. Back up `data/`, `.env`, `config.json`, `content.md` and the nginx file for capeify.com.
+2. Update the bot: `sudo git -C /opt/capeify-discord-bot pull --ff-only origin main`
+3. Add to `/opt/capeify-discord-bot/.env`:
    ```
    STORE_PORT=8080
    STORE_TRUST_PROXY=1
    STORE_ORIGIN=https://capeify.com,https://www.capeify.com
+   STORE_ADMIN_PATH=<the path the Cloudflare Access app covers>
+   STORE_ACCESS_TEAM=<name>.cloudflareaccess.com
+   STORE_ACCESS_AUD=<the Access app's AUD tag>
    ```
-   Optional, to email buyers their codes like the old site: `RESEND_API_KEY=...` (from resend.com, same account the old site used for receipt.capeify.com).
-3. Copy the creator photos from the old site before DNS moves:
+   Optional, to email buyers their codes: `RESEND_API_KEY=`. Checkout then asks for an email address.
+4. Copy the creator photos from the old site:
    ```
-   cd /opt/capeify-discord-bot && sudo mkdir -p src/store/public/creators && for n in jooonah dewier xflxme; do sudo curl -fsSL https://capeify.com/creators/$n.jpg -o src/store/public/creators/$n.jpg; done
+   sudo cp -r ~/enderwebsite123/capeify-preview/public/creators /opt/capeify-discord-bot/src/store/public/
    ```
-   (Without them the site shows the creators' initials.)
-4. Restart: `sudo systemctl restart capeify-bot`, then check `journalctl -u capeify-bot -n 30` shows `Website store on http://127.0.0.1:8080`.
-5. Only for a new box: install Caddy with a Cloudflare Origin Certificate (Cloudflare dashboard > SSL/TLS > Origin Server > Create, save as `/etc/caddy/origin.pem` and `/etc/caddy/origin.key`). Normal Let's Encrypt won't work behind Cloudflare's proxy with "Always use HTTPS" on.
+5. Copy the old vouches in. `--dry` only counts them:
    ```
-   sudo apt install -y caddy
+   sudo -u capeify node scripts/import-vouches.js <a readable copy of the old site's database> --dry
    ```
-   `/etc/caddy/Caddyfile`:
+6. Restart the bot. `journalctl -u capeify-bot -n 30` should show `Website store on http://127.0.0.1:8080`.
+7. In nginx, inside the capeify.com `server` block, replace `location /` and turn the access log off:
    ```
-   capeify.com, www.capeify.com {
-       tls /etc/caddy/origin.pem /etc/caddy/origin.key
-       encode gzip
-       reverse_proxy 127.0.0.1:8080 {
-           header_up X-Real-IP {http.request.header.CF-Connecting-IP}
-       }
-       log {
-           output discard
-       }
+   location / {
+       proxy_pass http://127.0.0.1:8080;
+       proxy_set_header Host $host;
+       proxy_set_header X-Real-IP $http_cf_connecting_ip;
    }
+   access_log off;
    ```
-   `sudo systemctl reload caddy`
-6. If the IP changed, update the A records in Cloudflare.
-7. Test: open https://capeify.com, buy the cheapest cape with a small amount, check the code shows on the order page and the order appears in the staff log.
+   Keep the `cloudflare-only.conf` include. Without it anyone could send their own `CF-Connecting-IP` and get around the limits. Then `sudo nginx -t && sudo systemctl reload nginx`.
+8. Check that capeify.com shows the maintenance page, that the dashboard asks for the Cloudflare login, and that `curl http://127.0.0.1:8080/api/admin/report` answers 403.
+9. To open the shop, set `store.maintenance` to `false` and restart the bot. Buy the cheapest cape to test it.
 
-## Notes
+## Going back
 
-- Existing nginx on 148.113.239.113, inside the capeify.com `server` block:
-  ```
-  location / {
-      proxy_pass http://127.0.0.1:8080;
-      proxy_set_header Host $host;
-      proxy_set_header X-Real-IP $http_cf_connecting_ip;
-  }
-  access_log off;
-  ```
-  then `sudo nginx -t && sudo systemctl reload nginx`.
-- The visitor IP comes from Cloudflare's `CF-Connecting-IP` header, which the rate limits use. When running with `STORE_TRUST_PROXY=1`, restrict port 443 on the VPS firewall to Cloudflare IP ranges (or enable Authenticated Origin Pulls) and do not pass untrusted `X-Forwarded-For` headers so direct requests to the origin cannot spoof IPs.
-- Access logs are off above on purpose. Order links never reach the server anyway (they sit after the `#`).
-- Store off again: remove `STORE_PORT` from .env and restart.
+Point nginx at `127.0.0.1:3000` again and reload it. Website orders already open stay in the bot's database, and the bot still delivers them.

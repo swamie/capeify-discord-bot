@@ -22,8 +22,7 @@
   function renderCapeList() {
     const list = $('capeList');
     list.textContent = '';
-    const sorted = cat.products.slice().sort((a, b) => (b.stock > 0) - (a.stock > 0));
-    for (const p of sorted) {
+    for (const p of cat.products) {
       const b = C.el('button', 'flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm' + (p.id === current ? ' on' : ''));
       b.type = 'button';
       b.appendChild(C.cape(p.texture, 'mini-cape'));
@@ -152,6 +151,7 @@
     if (err === 'price_changed') showErr(C.t('price_changed', { total: C.money(r.data.totalCents) }));
     else if (err === 'out_of_stock') showErr(C.t('out_of_stock'));
     else if (err === 'too_many_open') showErr(C.t('too_many_open'));
+    else if (err === 'too_many_unpaid') showErr(C.t('too_many_unpaid'));
     else if (err === 'slow_down') showErr(C.t('slow_down'));
     else if (err === 'busy') showErr(C.t('busy'));
     else if (err === 'bad_email') showErr(C.t('email_bad'));

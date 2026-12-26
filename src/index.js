@@ -68,6 +68,7 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(safe(() => require('./features/prices').flush(client)), 30 * 1000);
   setInterval(safe(() => shop.clearDeadTickets(client)), 5 * 60 * 1000);
   setInterval(safe(() => require('./features/trust').recheckHeld(client)), 60 * 1000);
+  setInterval(safe(() => require('./features/trust').postMissingReports(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.bumpPanels(client)), 60 * 60 * 1000);
   setInterval(safe(() => require('./features/stats').dailyRecap(client)), 10 * 60 * 1000);
@@ -84,15 +85,19 @@ client.once(Events.ClientReady, async (c) => {
   await require('./features/trust').recoverReports(client, unfinished.reports).catch((e) => console.error('recoverReports', e));
   shop.refreshShop(client);
   shop.redoVouchCards(client).catch((e) => console.warn('Vouch cards:', e.message));
+  shop.fillVouchNames(client).catch((e) => console.warn('Vouch names:', e.message));
   supplierFeature.refreshRulesCards(client).catch((e) => console.warn('Supplier rules:', e.message));
 
   try {
     require('./store/server').start({
+      client,
       screen: (o) => shop.screenOrder(client, o, true, { maxTotalCents: o.total_cents }),
       provider: payments.active(),
       refresh: () => shop.refreshShop(client),
       log: (text) => guild.log(client, new Card().text(text).payload(), 'orders').catch(() => {}),
-      nameOf: (id) => { const u = client.users.cache.get(id); return u ? (u.globalName || u.username) : null; },
+      alert: (text) => guild.log(client, new Card().text(text).payload(), 'actions').catch(() => {}),
+      vouch: (o, comment) => shop.webVouch(client, o, comment),
+      problem: (o, message) => shop.webProblem(client, o, message),
     });
   } catch (e) {
     console.error('Website store failed to start:', e);
@@ -102,6 +107,13 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(safe(() => panels.checkTagEntries(client)), 5 * 60 * 1000);
   const tag = require('./features/tag');
   setTimeout(safe(() => tag.syncRole(client)), 60 * 1000);
+  const { syncStaffSellers } = require('./features/stats');
+  const { catchUpCustomerRoles } = require('./features/tiers');
+  safe(() => syncStaffSellers(client))();
+  setInterval(safe(() => syncStaffSellers(client)), 10 * 60 * 1000);
+  safe(() => catchUpCustomerRoles(client))();
+  setInterval(safe(() => catchUpCustomerRoles(client)), 60 * 60 * 1000);
+  setInterval(safe(() => shop.autoVouches(client)), 10 * 60 * 1000);
   setInterval(safe(() => tag.syncRole(client)), Math.max(5, config.giveaways?.tagRoleSyncMinutes || 30) * 60 * 1000);
 });
 

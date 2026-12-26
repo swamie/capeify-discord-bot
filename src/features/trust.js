@@ -4,7 +4,7 @@
 // listing on its own. It makes cheating not pay instead:
 //   1. New suppliers' listings wait for staff review, and they can only have a few codes live at once.
 //   2. New suppliers' money is held longer (config.trust.newSupplierHoldHours), so there's time for a buyer to redeem and report.
-//   3. Buyers report a wrong cape from their order ticket. The supplier's money for that order freezes straight away.
+//   3. Buyers report a wrong cape from their order ticket or their website order page. The supplier's money for that order freezes straight away.
 //   4. Staff confirm: the buyer gets a replacement or a refund, the supplier's share is taken back and they get a strike.
 //   5. At config.trust.strikesToBan strikes the supplier is banned, their codes are pulled and their money frozen.
 // Suppliers become trusted after config.trust.trustedAfterSales sales that got through the hold with no strikes.
@@ -12,11 +12,12 @@ const {
   ModalBuilder, LabelBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, MessageFlags,
 } = require('discord.js');
 const config = require('../../config.json');
-const { Card, button, note, usd, ButtonStyle, t, asEdit } = require('../ui');
+const { Card, button, note, usd, ButtonStyle, buyerTag, t, asEdit } = require('../ui');
 const ansi = require('../ansi');
 const { db, trust, suppliers, orders, products, funds, codes } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
+const { forDiscord } = require('../buyertext');
 
 const TR = config.trust || {};
 
@@ -105,7 +106,9 @@ async function recheckOne(client, r) {
   const codecheck = require('../codecheck');
   const rows = db.prepare(`SELECT * FROM codes WHERE review_id = ? AND status = 'review'`).all(r.id);
   const product = products.get(r.product_id);
-  if (!rows.length || !product || suppliers.get(r.supplier_id)?.status !== 'approved') {
+  const house = r.supplier_id === 'house';
+  const from = house ? 'House stock' : `<@${r.supplier_id}>`;
+  if (!rows.length || !product || !(house || suppliers.get(r.supplier_id)?.status === 'approved')) {
     trust.setRecheck(r.id, { unchecked: 0 });
     if (rows.length) await editCard(client, r.card, reviewCard(trust.review(r.id), rows.length, '**Not re-checked:** the supplier or cape is gone, so the bot stopped. Approve or reject by hand.'));
     return;
@@ -137,12 +140,12 @@ async function recheckOne(client, r) {
   const p = product;
   const summary = `Re-checked: **${onSale}** on sale${good.length - onSale ? `, **${good.length - onSale}** passed and wait for approval` : ''}${bad.length ? `, **${bad.length}** failed (${bad.slice(0, 5).map((b) => b.why).join('; ')}${bad.length > 5 ? '; …' : ''})` : ''}${unknown ? `, **${unknown}** still couldn't be checked (${gaveUp ? 'the bot stopped trying, approve or reject by hand' : 'trying again later'})` : ''}.`;
   const review = trust.review(r.id);
-  const card = left ? reviewCard(review, left, summary) : new Card().text(`### Listing review #${r.id}`).text(`<@${r.supplier_id}>, **${p.label}** at **${usd(r.price_cents)}**\n${summary}\n-# Done by the bot, nothing to approve.`).payload();
+  const card = left ? reviewCard(review, left, summary) : new Card().text(`### Listing review #${r.id}`).text(`${from}, **${p.label}** at **${usd(r.price_cents)}**\n${summary}\n-# Done by the bot, nothing to approve.`).payload();
   if (!(await editCard(client, r.card, card))) {
     const msg = await guild.log(client, card, 'actions');
     if (msg) trust.setRecheck(r.id, { card: `${msg.channelId}:${msg.id}` });
   }
-  if (bad.some((b) => b.wrongItem)) await guild.log(client, new Card().text(`<@${r.supplier_id}> listed ${bad.filter((b) => b.wrongItem).length} code(s) as **${p.label}** that unlock a different cape (found on re-check). Consider \`/vet strike\`.`).payload(), 'suppliers');
+  if (bad.some((b) => b.wrongItem)) await guild.log(client, new Card().text(`${from} listed ${bad.filter((b) => b.wrongItem).length} code(s) as **${p.label}** that unlock a different cape (found on re-check).${house ? '' : ' Consider `/vet strike`.'}`).payload(), 'suppliers');
   await notifySupplier(client, r.supplier_id, t('supply.recheck_done', { product: p.label, live: onSale, waiting: good.length - onSale, failed: bad.length, unknown }));
   const sup = require('./suppliers');
   if (onSale) {
@@ -195,10 +198,12 @@ function reportModal(o, codeRows, reveal) {
   );
 }
 
-const REASONS = { wrong_cape: 'Wrong cape', already_used: 'Already redeemed', invalid: "Code doesn't work", other: 'Other' };
+const REASONS = { wrong_cape: 'Wrong cape', already_used: 'Already redeemed', invalid: "Code doesn't work", other: 'Other', website: 'Buyer report from the website' };
 
-function reportCard(r) {
+/** ping: a role to put at the top of the card. */
+function reportCard(r, { ping = null } = {}) {
   const o = orders.get(r.order_id);
+  const web = o.source === 'web';
   const s = suppliers.get(r.supplier_id);
   const code = db.prepare('SELECT * FROM codes WHERE id = ?').get(r.code_id);
   const p = products.get(o.product_id);
@@ -207,22 +212,39 @@ function reportCard(r) {
     : money.state === 'released' ? `${usd(money.amount_cents)} already paid into their balance (will be taken back out)`
       : `${usd(money.amount_cents)} ${money.state === 'frozen' ? 'frozen' : 'on hold'}`;
   const hours = Math.round((Date.now() - (o.paid_at || o.created_at)) / 3600000);
+  const which = `code ${r.code_n} (**${p?.label}**, ${usd(code?.price_cents || 0)})`;
   return new Card().text(`### Report #${r.id}, order #${o.id}`)
     .text([
-      `<@${r.user_id}> says code ${r.code_n} (**${p?.label}**, ${usd(code?.price_cents || 0)}) is: **${REASONS[r.reason] || r.reason}**`,
-      `> ${r.note.replace(/\n/g, ' ')}`,
+      ping && `<@&${ping}>`,
+      !web ? `${buyerTag(r.user_id)} says ${which} is: **${REASONS[r.reason] || r.reason}**`
+        : o.quantity === 1 ? `A website buyer says something is wrong with ${which}:`
+          : `A website buyer says something is wrong with this order, but not which of the ${o.quantity} codes. This card is for ${which}. The others have their own.`,
+      `> ${web ? forDiscord(r.note) : r.note.replace(/\n/g, ' ')}`,
       `Supplier: ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>, ${s?.strikes || 0} strikes, ${s?.trusted ? 'trusted' : 'not trusted'}`}`,
       `Money: ${moneyTxt}`,
-      `Reported ${hours}h after delivery, ticket <#${o.channel_id}>`,
+      `Reported ${hours}h after delivery, ${web ? 'website order, no ticket' : `ticket <#${o.channel_id}>`}`,
       r.supplier_id === 'house' ? null : `They can't cash out while this is open.${suppliers.openPayouts(r.supplier_id).n ? ` **They have a payout of ${usd(suppliers.openPayouts(r.supplier_id).s)} waiting, don't send it yet.**` : ''}`,
-      '-# Ask for a screenshot of the redeem page or their capes. Replace and Refund both take the supplier\'s share back and give them a strike.',
+      `-# ${web ? "The bot can't message them. Their order page tells them to join the Discord and give their order number. Ask for a screenshot of that page and of the redeem page. Replace puts a new code on their order page. Refund tells them there that they are owed one."
+        : 'Ask for a screenshot of the redeem page or their capes.'} Replace and Refund both take the supplier's share back and give them a strike.`,
     ].filter(Boolean).join('\n'))
     .row(
       button(`rep:replace:${r.id}`, 'Replace code + strike', ButtonStyle.Success),
       button(`rep:refund:${r.id}`, 'Refund buyer + strike', ButtonStyle.Primary),
       button(`rep:dismiss:${r.id}`, 'Not valid', ButtonStyle.Secondary),
     )
-    .payload();
+    .payload(ping ? { allowedMentions: { parse: [], roles: [ping] } } : {});
+}
+
+async function postReport(client, id, opts) {
+  const msg = await guild.log(client, reportCard(trust.report(id), opts), 'actions');
+  if (msg) trust.reportCarded(id);
+  return msg;
+}
+
+const CARD_GRACE_MS = 5 * 60000; // a big order's cards take a while to go out
+/** Posts the cards Discord refused, or that a restart cut off. */
+async function postMissingReports(client, at = Date.now()) {
+  for (const r of trust.uncarded(at - CARD_GRACE_MS)) await postReport(client, r.id);
 }
 
 /** Delivered order: buyer hits Get staff -> report form. */
@@ -251,7 +273,7 @@ async function submitReport(interaction, orderId) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const id = trust.addReport({ orderId: o.id, codeN: list.indexOf(code) + 1, codeId, supplierId: code.supplier_id, userId: o.user_id, reason, note: noteTxt });
   funds.holdOrder(o.id); // freeze this order's supplier money while staff look
-  await guild.log(interaction.client, reportCard(trust.report(id)), 'actions');
+  await postReport(interaction.client, id);
   await notifySupplier(interaction.client, code.supplier_id, t('supply.report_opened', { product: products.get(o.product_id)?.label || 'cape', order: o.id, reason: REASONS[reason] || reason }));
   if (code.supplier_id !== 'house') await require('./suppliers').warnOpenPayouts(interaction.client, code.supplier_id);
   const role = guild.get('staffRole');
@@ -259,17 +281,41 @@ async function submitReport(interaction, orderId) {
   return interaction.editReply(asEdit(note(t('report.thanks'))));
 }
 
+/**
+ * Get staff on a delivered website order: the same report a Discord buyer makes from the ticket, one for each of the order's codes,
+ * because the page doesn't ask which one is bad. Returns false, with nothing changed, if staff never got it.
+ */
+async function webReport(client, o, message) {
+  const list = require('./shop').orderCodes(o.id);
+  const rows = list.filter((c) => c.status === 'sold');
+  const ids = rows.map((c) => trust.addReport({ orderId: o.id, codeN: list.indexOf(c) + 1, codeId: c.id, supplierId: c.supplier_id, userId: o.user_id, reason: 'website', note: message }));
+  funds.holdOrder(o.id);
+  if (!(await postReport(client, ids[0], { ping: guild.get('staffRole') }))) {
+    trust.dropReports(ids);
+    funds.releaseAfterReport(o.id);
+    return false;
+  }
+  for (const id of new Set(rows.map((c) => c.supplier_id))) {
+    await notifySupplier(client, id, t('supply.report_opened', { product: products.get(o.product_id)?.label || 'cape', order: o.id, reason: REASONS.website }));
+    if (id !== 'house') await require('./suppliers').warnOpenPayouts(client, id);
+  }
+  for (const id of ids.slice(1)) await postReport(client, id);
+  return true;
+}
+
 async function sendToBuyer(client, o, card) {
+  if (o.source === 'web') return; // no account and no ticket: their order page shows what happened
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   if (ch) await ch.send({ ...card.payload(), allowedMentions: { users: [o.user_id] } }).catch(() => {});
   const u = await client.users.fetch(o.user_id).catch(() => null);
   if (u) await u.send(card.payload()).catch(() => {});
 }
 
-/** Tells the buyer a refund is coming and puts it in staff-actions. */
+/** Tells the buyer a refund is coming and puts it in staff-actions. A website buyer reads it on their order page. */
 async function refundOwed(client, o, cents) {
   await sendToBuyer(client, o, new Card().text(t('report.refund_buyer', { amount: usd(cents) })));
-  await guild.log(client, new Card().text(`Send <@${o.user_id}> a refund of **${usd(cents)}** for order #${o.id} from the wallet, in the coin they paid with (${o.coin.toUpperCase()}).`).payload(), 'actions');
+  const reach = o.source === 'web' ? `\nThe bot can't message them. Their order page says they are owed a refund and to join the Discord with order number #${o.id}. Ask for a screenshot of that page before you pay, so you know it's them.` : '';
+  await guild.log(client, new Card().text(`Send ${buyerTag(o.user_id)} a refund of **${usd(cents)}** for order #${o.id} from the wallet, in the coin they paid with (${o.coin.toUpperCase()}).${reach}`).payload(), 'actions');
 }
 
 /** A report whose button press never finished. Opens it again, or closes it if the code was already taken back. */
@@ -278,7 +324,10 @@ async function recoverReport(client, r) {
   if (code?.status === 'bad') {
     trust.finishReport(r.id, 'refunded');
     funds.releaseAfterReport(r.order_id);
-    await guild.log(client, new Card().text(`Report #${r.id} on order #${r.order_id} stopped halfway. The code is marked bad and the supplier's share was taken back, but the buyer <@${r.user_id}> may not have been told and no strike was given. Run \`/order info id:${r.order_id}\`: if there's a replacement code, \`/order deliver id:${r.order_id}\` sends it again. If not, they're owed a refund.`).payload(), 'actions');
+    const web = orders.get(r.order_id).source === 'web';
+    await guild.log(client, new Card().text(web
+      ? `Report #${r.id} on order #${r.order_id} stopped halfway. The code is marked bad and the supplier's share was taken back, but no strike was given. It's a website order: the buyer's order page shows the replacement code, or that they are owed a refund if there was none. Run \`/order info id:${r.order_id}\` to see which.`
+      : `Report #${r.id} on order #${r.order_id} stopped halfway. The code is marked bad and the supplier's share was taken back, but the buyer ${buyerTag(r.user_id)} may not have been told and no strike was given. Run \`/order info id:${r.order_id}\`: if there's a replacement code, \`/order deliver id:${r.order_id}\` sends it again. If not, they're owed a refund.`).payload(), 'actions');
   } else if (trust.reopenReport(r.id)) {
     await guild.log(client, new Card().text(`Report #${r.id} on order #${r.order_id} stopped halfway and nothing was changed, so it's open again.`).payload(), 'actions');
     await guild.log(client, reportCard(trust.report(r.id)), 'actions');
@@ -324,7 +373,7 @@ async function settleReport(interaction, action, id, r) {
     if (r.supplier_id && r.supplier_id !== 'house') await require('./suppliers').refreshOpenPayouts(interaction.client, r.supplier_id);
     await sendToBuyer(interaction.client, o, new Card().text(t('report.dismissed_buyer', { id: o.id })));
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_dismissed', { order: o.id }));
-    return done('Not valid, money unfrozen');
+    return done(`Not valid, money unfrozen${o.source === 'web' ? ". The website buyer isn't told, so answer them if they come to the Discord" : ''}`);
   }
 
   let line;
@@ -342,7 +391,7 @@ async function settleReport(interaction, action, id, r) {
       earlier = res.back;
     } else {
       await shop.sendCodesToBuyer(interaction.client, o, { title: t('report.replaced_buyer'), dmLines: [t('order.delivered_code', { n: res.n, code: res.code })] });
-      line = `Replaced (${usd(res.back.cents)} taken back from the supplier's ${res.back.from})`;
+      line = `Replaced (${usd(res.back.cents)} taken back from the supplier's ${res.back.from})${o.source === 'web' ? ', the new code is on their order page' : ''}`;
       if (res.soldTo) await shop.tellSupplierSold(interaction.client, res.soldTo, products.get(o.product_id), o.id);
       badBack = res.back;
     }
@@ -352,6 +401,7 @@ async function settleReport(interaction, action, id, r) {
     let back = earlier || { cents: 0, from: 'none' };
     if (code.status !== 'bad') {
       db.prepare(`UPDATE codes SET status = 'bad' WHERE id = ?`).run(code.id);
+      codes.oweRefund(code.id);
       back = trust.clawBack(code.id);
     }
     await refundOwed(interaction.client, o, code.price_cents);
@@ -459,13 +509,11 @@ async function handle(interaction) {
     if (action === 'ok') require('./prices').note(r.product_id, { uid: r.supplier_id, kind: 'listed', to: r.price_cents, count: r.moved });
     await notifySupplier(interaction.client, r.supplier_id, t(action === 'ok' ? 'supply.review_ok_dm' : 'supply.review_no_dm', { count: r.count, product: p?.label, prices: require('./suppliers').supplierPricePair(r.price_cents) }));
     require('./shop').refreshShop(interaction.client);
-    if (r.supplier_id !== 'house') {
-      const sup = require('./suppliers');
-      sup.refreshPanel(interaction.client, r.supplier_id);
-      if (action === 'ok') sup.pingUndercut(interaction.client, r.product_id, r.price_cents, r.supplier_id).catch(() => {});
-    }
+    const sup = require('./suppliers');
+    if (r.supplier_id !== 'house') sup.refreshPanel(interaction.client, r.supplier_id);
+    if (action === 'ok') sup.pingUndercut(interaction.client, r.product_id, r.price_cents, r.supplier_id).catch(() => {});
     return finish((`${action === 'ok' ? 'Approved' : 'Rejected'} listing #${r.id}: ${r.count}x ${p?.label} at ${usd(r.price_cents)} from ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>`} by <@${interaction.user.id}>`));
   }
 }
 
-module.exports = { recoverReports, refundOwed, recheckHeld, gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };
+module.exports = { recoverReports, postMissingReports, refundOwed, webReport, recheckHeld, gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };

@@ -1,4 +1,4 @@
-// Website store: a buy-only shop on the same server and database as the bot.
+// Website store: the Discord shop as a website, on the same server and database as the bot.
 //
 // Why it can never double sell: the website calls the exact same orders.reserve() the Discord shop uses. That is one
 // SQLite transaction that picks the cheapest codes and marks them reserved, and database triggers (src/db.js) refuse
@@ -12,16 +12,25 @@
 // Plain node:http, no framework. Only listens on localhost by default: put nginx or Caddy in front for HTTPS.
 const http = require('node:http');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const QRCode = require('qrcode');
 const config = require('../../config.json');
 const content = require('../content');
-const { products, orders, codes, db, crypt } = require('../db');
+const { products, orders, codes, vouches, setting, db, crypt } = require('../db');
 const { withFee } = require('../fees');
+const { oneLine } = require('../buyertext');
+const { confirmationsNeeded, stillOwed } = require('../payments').providers.wallet;
 const email = require('./email');
+const admin = require('./admin');
 
-const S = { port: 8080, host: '127.0.0.1', maxOpenPerIp: 2, maxOpenOrders: 60, checkoutPerTenMinutes: 6, ...(config.store || {}) };
+const S = {
+  port: 8080, host: '127.0.0.1', checkoutPerTenMinutes: 6,
+  maxOpenPerIp: 2, maxOpenOrders: 60, maxOpenCodesPerIp: 25, maxOpenCodes: 100,
+  maxUnpaidPerIpPerDay: 20, maxUnpaidPerDay: 400, maxUnpaidMessagesPerIp: 2, maxUnpaidMessages: 10,
+  ...(config.store || {}),
+};
 const SHOP = config.shop;
 const PUBLIC = path.join(__dirname, 'public');
 const FONTS = path.join(__dirname, '..', '..', 'assets', 'fonts');
@@ -32,7 +41,7 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const ipHash = (ip) => crypto.createHmac('sha256', process.env.CODE_SECRET || 'capeify').update(`ip:${ip}`).digest('hex');
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-// ---------- rate limiting (in memory, per IP) ----------
+// ---------- rate limiting (in memory, per visitor) ----------
 const buckets = new Map();
 function limited(ip, kind, max, windowMs) {
   const k = `${kind}:${ip}`;
@@ -68,14 +77,24 @@ function send(res, status, body, type = 'application/json; charset=utf-8', extra
 }
 const json = (res, status, obj) => send(res, status, obj, 'application/json; charset=utf-8', { 'cache-control': 'no-store' });
 
+/** Who the limits count: an IPv4 address, or an IPv6 /64, because one home connection has a whole /64 to pick addresses from. */
+function visitorOf(ip) {
+  const v6 = ip.split('%')[0];
+  if (!net.isIPv6(v6)) return ip;
+  const [head, tail] = new URL(`http://[${v6}]`).hostname.slice(1, -1).split('::').map((s) => s.split(':').filter(Boolean));
+  const groups = tail ? [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail] : head;
+  if (groups.slice(0, 6).join(':') !== '0:0:0:0:0:ffff') return `${groups.slice(0, 4).join(':')}::/64`;
+  return groups.slice(6).flatMap((g) => [parseInt(g, 16) >> 8, parseInt(g, 16) & 255]).join('.'); // ::ffff:1.2.3.4 is IPv4
+}
+
 function clientIp(req) {
   if (process.env.STORE_TRUST_PROXY === '1') {
     const real = req.headers['x-real-ip'];
-    if (real) return String(real).trim();
+    if (real) return visitorOf(String(real).trim());
     const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
-    if (fwd.length) return fwd[fwd.length - 1];
+    if (fwd.length) return visitorOf(fwd[fwd.length - 1]);
   }
-  return req.socket.remoteAddress || 'unknown';
+  return visitorOf(req.socket.remoteAddress || 'unknown');
 }
 
 function readJson(req, limit = 4096) {
@@ -124,19 +143,21 @@ function textureFor(p) {
   return key ? TEXTURES[key] : null;
 }
 
-/** Latest vouches from Discord for the reviews strip, falling back to config.store.reviews. */
-function reviews(nameOf) {
-  const rows = db.prepare(`SELECT user_id, comment FROM vouches WHERE comment IS NOT NULL AND TRIM(comment) != '' ORDER BY number DESC LIMIT 3`).all();
-  const live = rows.map((r) => ({ name: (nameOf && nameOf(r.user_id)) || 'Verified buyer', text: String(r.comment).slice(0, 160) }));
-  return live.length >= 3 ? live : (S.reviews || []).slice(0, 3);
+const VOUCHES_PER_PAGE = 30;
+/** One page of vouches. A page past the end shows the last one. */
+function vouchPage(asked) {
+  const count = vouches.publicCount();
+  const pages = Math.max(1, Math.ceil(count / VOUCHES_PER_PAGE));
+  const page = Math.min(pages, /^[1-9]\d{0,8}$/.test(asked) ? Number(asked) : 1);
+  return { count, page, pages, vouches: vouches.public({ offset: (page - 1) * VOUCHES_PER_PAGE, limit: VOUCHES_PER_PAGE }) };
 }
 
 const feePublic = () => ({ percent: Number(config.shop.buyerFeePercent) || 0, minCents: Math.round((Number(config.shop.buyerFeeMinUsd) || 0) * 100) });
 const coinsPublic = () => config.coins.map((c) => ({ id: c.id, label: c.label, name: c.name, color: c.color }));
 
-/** Same shelf, same rule as the Discord panel: cheapest code first. prices[i] is the price of the (i+1)th cheapest code. */
+/** Same shelf, same order and same rule as the Discord panel: cheapest code first. prices[i] is the price of the (i+1)th cheapest code. */
 function catalog() {
-  return products.stock().map((p) => ({
+  return products.stock().sort(products.shelfOrder).map((p) => ({
     id: p.id,
     name: p.name,
     stock: p.stock,
@@ -146,6 +167,9 @@ function catalog() {
     texture: textureFor(p),
   }));
 }
+
+/** latepay: the payment came after the order ended and there was no stock left to hold for it (pollPayments). */
+const paymentSeen = (o) => Boolean(o.pay_seen_at || setting.get(`latepay.${o.id}`));
 
 // ---------- order view (what the buyer's private page shows) ----------
 function viewOrder(o) {
@@ -159,35 +183,50 @@ function viewOrder(o) {
   else if (o.status === 'pending') state = 'waiting';
   else if (o.status === 'paid_no_stock') state = 'held';
   else state = o.status; // expired, cancelled
+  const rows = o.status === 'delivered' ? codes.forOrder(o.id).filter((c) => c.sold_at && (c.status === 'sold' || c.status === 'bad')) : [];
   const v = {
     ref: o.id,
     state,
     product: p?.name,
     texture: p ? textureFor(p) : null,
     quantity: o.quantity,
+    subtotalCents: o.total_cents - (o.fee_cents || 0),
+    feeCents: o.fee_cents || 0,
     totalCents: o.total_cents,
+    confirmations: confirmationsNeeded(coin),
     coin: coin ? { id: coin.id, label: coin.label, name: coin.name, network: content.t(`order.network_${coin.kind || 'utxo'}`, { name: coin.name }) } : null,
     createdAt: o.created_at,
     expiresAt: o.expires_at,
     timerStopped: Boolean(o.pay_seen_at),
+    canVouch: o.status === 'delivered' && !o.vouched,
+    vouched: Boolean(o.vouched),
+    problemSent: orders.problemSent(o),
     canCancel: o.status === 'pending' && !o.pay_seen_at,
     email: o.web_email ? o.web_email.replace(/^(.)[^@]*(@.*)$/, '$1***$2') : null,
-    reason: o.status === 'cancelled' && ['out_of_stock', 'setup_failed', 'price_changed'].includes(o.last_status) ? o.last_status : null,
+    reason: reasonFor(o, state, rows),
   };
   if (o.status === 'pending' && o.payment_id && state !== 'held') {
     v.address = o.pay_address;
-    v.amount = o.pay_amount;
+    // Part paid: the full amount would have them pay twice, so only what is still missing is shown, if the wallet knows it.
+    v.amount = state === 'partial' ? null : o.pay_amount;
+    v.missing = state === 'partial' ? stillOwed(o.id) : null;
   }
-  if (o.status === 'delivered') {
-    // Codes leave the database decrypted only here, only for the holder of the private link.
-    const rows = codes.forOrder(o.id).filter((c) => c.sold_at && (c.status === 'sold' || c.status === 'bad'));
-    v.codes = rows.map((c) => (c.status === 'sold' ? { code: codes.reveal(c) } : { replaced: true }));
-  }
+  // Codes leave the database decrypted only here, only for the holder of the private link.
+  if (o.status === 'delivered') v.codes = rows.map((c) => (c.status === 'sold' ? { code: codes.reveal(c) } : { [c.refund_owed ? 'refund' : 'replaced']: true }));
   return v;
 }
 
+/** Why the order is in its state, when the page has something more exact to say (web.state_<reason>_body), else null. */
+function reasonFor(o, state, rows) {
+  if (state === 'partial') return stillOwed(o.id) ? 'partial_missing' : null;
+  if (state === 'delivered') return rows.some((c) => c.status === 'sold') ? null : 'refund';
+  if (state !== 'cancelled') return null;
+  if (paymentSeen(o)) return 'paid';
+  return ['out_of_stock', 'setup_failed', 'price_changed'].includes(o.last_status) ? o.last_status : null;
+}
+
 async function qrFor(o, provider) {
-  if (!o.payment_id || o.status !== 'pending' || o.last_status === 'check_hold') return null;
+  if (!o.payment_id || o.status !== 'pending' || ['check_hold', 'partial'].includes(o.last_status)) return null;
   const file = provider?.qrFile?.(o.id);
   if (file && fs.existsSync(file)) return `data:image/png;base64,${fs.readFileSync(file).toString('base64')}`;
   return QRCode.toDataURL(o.pay_address || '', { width: 360, margin: 2 });
@@ -198,15 +237,17 @@ async function qrFor(o, provider) {
 function page(name) {
   return fs.readFileSync(path.join(PUBLIC, name), 'utf8').replace(/\{\{([a-z0-9_.]+)\}\}/g, (_, k) => esc(content.t(k)));
 }
-const STATIC = { '/app.js': 'application/javascript', '/checkout.js': 'application/javascript', '/order.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/base.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
+const STATIC = { '/app.js': 'application/javascript', '/checkout.js': 'application/javascript', '/order.js': 'application/javascript', '/vouches.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/base.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
 
 // ---------- maintenance (config.store.maintenance) ----------
 // Separate from the Discord /maintenance command. Read on every request so it can be flipped without a new server.
 const inMaintenance = () => config.store?.maintenance === true;
 const RETRY_AFTER_SECONDS = 3600;
+const FULL_ALERT_EVERY_MS = 6 * 3600000;
+const ORDER_CALLS = ['/api/order/cancel', '/api/order/vouch', '/api/order/problem'];
 /** What an order opened before maintenance still needs to finish: its private page, the files it loads and its own API. */
 function openInMaintenance(method, p) {
-  if (method === 'POST') return p === '/api/order/cancel';
+  if (method === 'POST') return ORDER_CALLS.includes(p);
   return method === 'GET' && (p === '/order' || p === '/api/order' || p === '/api/copy' || p === '/healthz' || Boolean(STATIC[p]) || p.startsWith('/fonts/'));
 }
 function sendMaintenance(res, p) {
@@ -225,13 +266,18 @@ function copyStrings() {
 // ---------- the store ----------
 /**
  * hooks (wired to the bot in src/index.js, stubbed in tests):
- *   screen(order)  -> Promise<{ ok }>   check 1 of 2: checks the codes before the buyer pays (swaps bad ones)
- *   provider       -> payment provider ({ name, create(order, coin), qrFile })
- *   refresh()      -> re-render the Discord shop panel after stock changes
- *   log(text)      -> staff log line (never includes codes or tokens)
+ *   client                   the Discord client, for the dashboard
+ *   screen(order)            -> Promise<{ ok }>   check 1 of 2: checks the codes before the buyer pays (swaps bad ones)
+ *   provider                 -> payment provider ({ name, create(order, coin), qrFile })
+ *   refresh()                -> re-render the Discord shop panel after stock changes
+ *   log(text)                -> staff log line (never includes codes or tokens)
+ *   alert(text)              -> message in staff actions, for something staff should act on
+ *   vouch(order, comment)    -> Promise<{ error? }>   posts the order's vouch in Discord
+ *   problem(order, message)  -> Promise<{ error? }>   tells staff the buyer needs help
  */
 function createStore(hooks) {
-  const { screen, provider, refresh = () => {}, log = () => {}, nameOf = null } = hooks;
+  const { screen, provider, refresh = () => {}, log = () => {}, alert = () => {} } = hooks;
+  const dashboard = admin.createAdmin(hooks, { send, json, readJson, sameOrigin, limited });
 
   /** Runs after the order is reserved: checks codes, then makes the payment address. */
   async function prepare(o) {
@@ -260,6 +306,14 @@ function createStore(hooks) {
     }
   }
 
+  let toldFullAt = 0;
+  /** The shop-wide limits only fill up when someone opens orders without paying, and real buyers are turned away meanwhile. */
+  function tellFull(all) {
+    if (Date.now() - toldFullAt < FULL_ALERT_EVERY_MS) return;
+    toldFullAt = Date.now();
+    alert(`The website is turning buyers away because too many orders were opened without paying: ${all.open} open now holding ${all.codes} codes, ${all.ended} ended unpaid in the last 24 hours. The Discord shop still works. If this looks like someone doing it on purpose, close the website for a while: \`"maintenance": true\` under \`store\` in config.json, then restart the bot.`);
+  }
+
   async function checkout(req, res, ip) {
     if (limited(ip, 'checkout', S.checkoutPerTenMinutes, 10 * 60000)) return json(res, 429, { error: 'slow_down' });
     const body = await readJson(req);
@@ -279,9 +333,16 @@ function createStore(hooks) {
     const p = products.get(pid);
     if (!p || !p.active) return json(res, 404, { error: 'not_found' });
     // Stop one visitor (or a bot) from holding the whole shelf with unpaid orders.
+    // Orders that ended unpaid count too: each keeps its payment amount and gets looked at for a day.
     const ih = ipHash(ip);
-    if (orders.openWebCount(ih) >= S.maxOpenPerIp) return json(res, 429, { error: 'too_many_open' });
-    if (orders.openWebCount() >= S.maxOpenOrders) return json(res, 503, { error: 'busy' });
+    const mine = orders.webUnpaid(ih);
+    const all = orders.webUnpaid();
+    if (mine.open >= S.maxOpenPerIp || mine.codes + qty > S.maxOpenCodesPerIp) return json(res, 429, { error: 'too_many_open' });
+    if (mine.ended >= S.maxUnpaidPerIpPerDay) return json(res, 429, { error: 'too_many_unpaid' });
+    if (all.open >= S.maxOpenOrders || all.codes + qty > S.maxOpenCodes || all.ended >= S.maxUnpaidPerDay) {
+      tellFull(all);
+      return json(res, 503, { error: 'busy' });
+    }
 
     const token = crypto.randomBytes(32).toString('base64url');
     const ref = crypto.randomBytes(9).toString('base64url');
@@ -307,17 +368,40 @@ function createStore(hooks) {
     return orders.byWebToken(sha(token)) || null;
   }
 
+  /** The order page's two boxes: a vouch and a message to staff. */
+  async function tellDiscord(req, res, { field, max, send: post, refuse, full = () => false }) {
+    const typed = (await readJson(req))?.[field];
+    const o = orderFromReq(req);
+    if (!o) return json(res, 404, { error: 'not_found' });
+    const refused = refuse(o);
+    if (refused) return json(res, 409, { error: refused });
+    const text = typeof typed === 'string' ? oneLine(typed) : '';
+    if (!text || text.length > max) return json(res, 400, { error: 'bad_text', max });
+    if (full(o)) return json(res, 429, { error: 'too_many_messages' });
+    const r = await post(o, text);
+    if (r.error) return r.error === 'already' ? json(res, 409, { error: 'already' }) : json(res, 503, { error: 'not_sent' });
+    return json(res, 200, { ok: true });
+  }
+  const vouchCall = { field: 'comment', max: 120, send: hooks.vouch, refuse: (o) => (o.status !== 'delivered' ? 'not_delivered' : o.vouched ? 'already' : null) };
+  // Anyone can open an order, so without a payment on it only a few messages a day get to ping staff.
+  const messagesFull = (o) => o.status !== 'delivered' && !paymentSeen(o)
+    && (orders.webUnpaid(o.web_ip_hash).messages >= S.maxUnpaidMessagesPerIp || orders.webUnpaid().messages >= S.maxUnpaidMessages);
+  const problemCall = { field: 'message', max: 300, send: hooks.problem, refuse: (o) => (orders.problemSent(o) ? 'already' : null), full: messagesFull };
+
   async function route(req, res) {
     const ip = clientIp(req);
     const url = new URL(req.url, 'http://store');
     const p = url.pathname;
 
     if (limited(ip, 'all', 240, 60000)) return json(res, 429, { error: 'slow_down' });
+    if (await dashboard.route(req, res, { ip, url })) return;
     if (inMaintenance() && !openInMaintenance(req.method, p)) return sendMaintenance(res, p);
 
     if (req.method === 'GET') {
       if (p === '/' || p === '/index.html') return send(res, 200, page('index.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-cache' });
       if (p === '/checkout') return send(res, 200, page('checkout.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-cache' });
+      if (p === '/vouches') return send(res, 200, page('vouches.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-cache' });
+      if (p === '/reviews') return send(res, 301, '', 'text/plain', { location: '/vouches' });
       if (p.startsWith('/creators/')) {
         const f = path.basename(p);
         const file = path.join(PUBLIC, 'creators', f);
@@ -334,10 +418,11 @@ function createStore(hooks) {
       if (p === '/api/catalog') {
         return json(res, 200, {
           products: catalog(), coins: coinsPublic(), fee: feePublic(), maxQuantity: maxQty(), reserveMinutes: SHOP.reserveMinutes,
-          emailDelivery: email.enabled(), reviews: reviews(nameOf),
+          emailDelivery: email.enabled(), vouches: { count: vouches.publicCount(), latest: vouches.public({ limit: 3 }) },
           creators: (S.creators || []).map((c) => ({ ...c, image: c.image && fs.existsSync(path.join(PUBLIC, 'creators', path.basename(c.image))) ? `/creators/${path.basename(c.image)}` : null })),
         });
       }
+      if (p === '/api/vouches') return json(res, 200, vouchPage(url.searchParams.get('page')));
       if (p === '/api/copy') return json(res, 200, copyStrings());
       if (p === '/api/order') {
         if (limited(ip, 'order', 60, 60000)) return json(res, 429, { error: 'slow_down' });
@@ -348,7 +433,9 @@ function createStore(hooks) {
         return json(res, 200, v);
       }
       if (p === '/healthz') return json(res, 200, { ok: true });
-      return json(res, 404, { error: 'not_found' });
+      if (p.startsWith('/api/')) return json(res, 404, { error: 'not_found' });
+      // Creators' links to the old site look like capeify.com/<name>.
+      return send(res, 302, '', 'text/plain', { location: '/', 'cache-control': 'no-store' });
     }
 
     if (req.method === 'POST') {
@@ -363,6 +450,10 @@ function createStore(hooks) {
         refresh();
         log(`Website order #${o.id} was cancelled by the buyer. Its codes are back on sale.`);
         return json(res, 200, { ok: true });
+      }
+      if (p === '/api/order/vouch' || p === '/api/order/problem') {
+        if (limited(ip, 'tell', 10, 60000)) return json(res, 429, { error: 'slow_down' });
+        return tellDiscord(req, res, p === '/api/order/vouch' ? vouchCall : problemCall);
       }
       return json(res, 404, { error: 'not_found' });
     }

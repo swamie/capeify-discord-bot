@@ -1,4 +1,4 @@
-// Home page: hero carousel, cape cards, creators, reviews. Prices and stock come live from the shared shelf.
+// Home page: hero carousel, cape cards, creators, vouches. Prices and stock come live from the shared shelf.
 (function () {
   const C = window.Capeify;
   const $ = C.$;
@@ -76,8 +76,7 @@
   function renderGrid() {
     const grid = $('grid');
     grid.textContent = '';
-    const sorted = cat.products.slice().sort((a, b) => (b.stock > 0) - (a.stock > 0));
-    for (const p of sorted) {
+    for (const p of cat.products) {
       const a = C.el('a', 'cape-card rounded-2xl p-4 flex flex-col items-center text-center group' + (p.stock ? '' : ' out'));
       a.href = checkoutUrl(p);
       const art = C.el('div', 'flex-1 flex items-center justify-center');
@@ -106,7 +105,7 @@
         img.alt = c.name;
         av.appendChild(img);
       } else {
-        av.appendChild(C.el('span', 'font-black blue of', c.name.slice(0, 1).toUpperCase()));
+        av.appendChild(C.el('span', 'font-black blue of', [...c.name][0].toUpperCase()));
       }
       a.appendChild(av);
       a.appendChild(C.el('p', 'text-sm font-bold text-white mb-0.5 of', c.name));
@@ -115,21 +114,11 @@
     }
   }
 
-  function renderReviews() {
-    const box = $('reviews');
+  function renderVouches() {
+    $('vouches').classList.toggle('hidden', !cat.vouches.count);
+    const box = $('vouchList');
     box.textContent = '';
-    for (const r of cat.reviews) {
-      const card = C.el('div', 'review rounded-xl px-4 py-3.5 transition-all duration-300');
-      const top = C.el('div', 'flex items-center gap-2.5 mb-2');
-      top.appendChild(C.el('div', 'ini w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 of', (r.name || '?').slice(0, 1).toUpperCase()));
-      top.appendChild(C.el('span', 'text-xs font-bold text-white truncate of', r.name));
-      const stars = C.el('div', 'stars flex items-center gap-px ml-auto shrink-0');
-      for (let i = 0; i < 5; i++) stars.appendChild(C.icon('star'));
-      top.appendChild(stars);
-      card.appendChild(top);
-      card.appendChild(C.el('p', 'text-xs leading-relaxed w45 pj', r.text));
-      box.appendChild(card);
-    }
+    for (const v of cat.vouches.latest) box.appendChild(C.vouchCard(v));
   }
 
   function renderOrders() {
@@ -157,8 +146,9 @@
     renderHero();
     renderGrid();
     if (first) {
+      if (location.hash === '#orders') $('orders').scrollIntoView();
       renderCreators();
-      renderReviews();
+      renderVouches();
     }
   }
 

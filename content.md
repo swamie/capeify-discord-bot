@@ -201,10 +201,10 @@ Payment seen, waiting for confirmation (0/{n})
 {user} your **{coin}** payment for order #{id} hasn't been confirmed by the network yet. Your order is safe and stays open. Your code is sent as soon as it confirms.
 
 ## order.payment_seen_staff
-Payment seen for order #{id} ({coin}), waiting for confirmation (0/{n}).{link} <@{user}>{where}
+Payment seen for order #{id} ({coin}), waiting for confirmation (0/{n}).{link} {buyer}
 
 ## order.payment_slow_staff
-Order #{id}'s {coin} payment is still unconfirmed after {minutes} minutes. {why}{link} The order stays open and delivers by itself once it confirms. <@{user}>{where}
+Order #{id}'s {coin} payment is still unconfirmed after {minutes} minutes. {why}{link} The order stays open and delivers by itself once it confirms. {buyer}
 
 ## order.payment_slow_fee
 The buyer paid a low network fee ({rate} sat/vB, the usual is {usual}), so miners are slow to pick it up.
@@ -378,6 +378,11 @@ Staff have been pinged and will check this ticket shortly.
 ## order.problem_staff
 {staff} {user} needs help with order #{id}.
 
+## order.problem_web_staff
+{staff} A website buyer needs help with order #{id} ({qty}x {product}, {state}).
+> {message}
+-# They were told to join the Discord and give their order number.
+
 ## order.closing
 Closing this ticket in 10 seconds.
 
@@ -400,6 +405,19 @@ Thanks! Your vouch is up in {channel}.
 
 ## vouch.already
 You've already vouched for this order.
+
+## vouch.failed
+Your vouch couldn't be posted. Try again in a minute.
+
+## vouch.website_buyer
+Website buyer
+
+## vouch.auto_header
+**{brand}** · Automatic vouch
+
+## vouch.auto_body
+> Verified purchase, delivered by the bot.
+-# Posted automatically because the buyer didn't leave a vouch within {hours} hours.
 
 ## vouch.card_header
 **{brand}** · Vouch #{number}
@@ -1993,6 +2011,9 @@ Buy a cape
 ## web.nav_orders
 My orders
 
+## web.nav_vouches
+Vouches
+
 ## web.hero_pre
 The Minecraft
 
@@ -2039,7 +2060,7 @@ Sold out
 Loading...
 
 ## web.trust_title
-Why people trust
+Buying from
 
 ## web.trust_body
 Codes are checked before delivery. Open a ticket if anything goes wrong.
@@ -2072,10 +2093,10 @@ Real Support
 Message us on Discord and a staff member will help.
 
 ## web.creators_title
-Backed by creators you
+Featured
 
 ## web.creators_title_blue
-watch
+creators
 
 ## web.creators_body
 Minecraft creators who use our capes.
@@ -2104,17 +2125,32 @@ Get your code
 ## web.how_3_body
 Your code shows on your order page once the payment confirms.
 
-## web.reviews_title
-What people are
+## web.vouches_title
+Customer
 
-## web.reviews_title_blue
-saying
+## web.vouches_title_blue
+vouches
 
-## web.reviews_body
-Real reviews from our Discord community.
+## web.vouches_body
+Posted by buyers on Discord and on this site.
 
-## web.reviews_all
-See all reviews
+## web.vouches_all
+See all vouches
+
+## web.vouches_page_title
+Vouches
+
+## web.vouches_none
+No vouches yet.
+
+## web.vouches_newer
+Newer
+
+## web.vouches_older
+Older
+
+## web.vouches_page
+Page {page} of {pages}
 
 ## web.faq_title
 Questions
@@ -2156,7 +2192,7 @@ Yes. The website and our Discord shop share one stock list, so prices always mat
 Something went wrong with my order?
 
 ## web.faq_a6
-Message us on Discord or email support@capeify.com with your order number. We'll sort it out.
+Open your order page and press Get staff. You can also message us on Discord or email support@capeify.com with your order number.
 
 ## web.cta_title
 Your cape is waiting
@@ -2281,6 +2317,9 @@ Someone just bought the last ones. The stock has been updated.
 ## web.too_many_open
 You already have unpaid orders open. Pay or cancel one of them first.
 
+## web.too_many_unpaid
+You've opened a lot of orders today without paying for them. Try again tomorrow, or buy in our Discord.
+
 ## web.slow_down
 Too many tries. Wait a minute and try again.
 
@@ -2294,10 +2333,13 @@ Something went wrong. Try again, or ask in our Discord.
 Order #{ref}
 
 ## web.order_private
-This page is private. Anyone with the link can see your codes, so don't share it.
+Refreshing or closing this page is safe. Your codes stay on this link and under My orders on this device. Keep the link private and save it if you switch device.
 
 ## web.order_save
 Save this link
+
+## web.save_codes
+Download codes
 
 ## web.order_copy_link
 Copy link
@@ -2327,40 +2369,52 @@ Waiting for payment
 Send exactly {amount} {coin}. Your codes are held for you until the timer runs out.
 
 ## web.state_confirming
-Payment seen
+Payment detected
 
 ## web.state_confirming_body
-We've spotted your payment. The timer is stopped, your codes stay held, and they'll show here once it confirms.
+We've seen your {coin} payment, so the timer is stopped. It needs {confirmations} on the network, then your codes show here. You don't need to do anything.
 
 ## web.state_partial
-Part paid
+Partially paid
 
 ## web.state_partial_body
-We've only received part of the amount. Send the rest to the same address, or message us on Discord with your order number.
+Part of your {coin} payment arrived, but not all of it. Send the rest to the same address. Not sure how much is missing? Press Get staff before you send more.
+
+## web.state_partial_missing_body
+Part of your {coin} payment arrived. {missing} {coin} is still missing. Send that to the same address. Exchanges often take their fee out of the amount, so check what arrives.
 
 ## web.state_held
-Waiting on staff
+Under review
 
 ## web.state_held_body
-Your payment is in, but a code needs a quick staff check before it goes out. Message us on Discord with your order number if you want an update.
+Your payment is in. Staff are checking your code before it goes out.
 
 ## web.state_delivered
 Your codes
 
 ## web.state_delivered_body
-Redeem them at minecraft.net/redeem. Each one only works once.
+Redeem them at minecraft.net/redeem right away. Each one only works once. Wrong cape or not working? Press Get staff within 24 hours.
+
+## web.state_refund
+Refund owed
+
+## web.state_refund_body
+Staff found your code was bad, so you are owed a refund. Not had it yet? Join our Discord and give your order number, #{ref}.
 
 ## web.state_expired
 Order expired
 
 ## web.state_expired_body
-The timer ran out before a payment was seen, so the codes went back on sale. If you already sent money, message us on Discord with your order number.
+The timer ran out before a payment was seen, so the codes went back on sale. If you already sent money, press Get staff.
 
 ## web.state_cancelled
 Order cancelled
 
 ## web.state_cancelled_body
 This order was cancelled and nothing was charged.
+
+## web.state_paid_body
+A payment came in for this order, but the order is cancelled, so you are owed a refund. To get it, press Get staff or join our Discord and give your order number, #{ref}.
 
 ## web.state_out_of_stock_body
 A code failed our check and there was no other stock to swap in, so the order was cancelled. Nothing was charged.
@@ -2380,11 +2434,29 @@ This link doesn't match any order. Check you copied the whole link.
 ## web.amount_label
 Amount
 
+## web.missing_label
+Still missing
+
 ## web.address_label
 Address
 
 ## web.network_label
 Network
+
+## web.confirmations_label
+Needs
+
+## web.confirmations_one
+1 confirmation
+
+## web.confirmations_many
+{n} confirmations
+
+## web.qr_note
+Scan the code with your wallet app. The address and amount fill in for you.
+
+## web.pay_note
+Send the exact amount in one transaction. That's how we match it to your order. Exchanges often take their fee out of the amount, so check what arrives. The timer stops once we see your payment.
 
 ## web.copy
 Copy
@@ -2396,7 +2468,7 @@ Copied
 Time left
 
 ## web.timer_stopped
-Timer stopped, payment seen
+Timer stopped, payment detected
 
 ## web.cancel_order
 Cancel order
@@ -2406,6 +2478,57 @@ Press again to cancel
 
 ## web.code_replaced
 Replaced by staff
+
+## web.code_refund
+This code was bad. You are owed a refund for it. Not had it yet? Join our Discord and give your order number, #{ref}.
+
+## web.vouch_title
+Leave a vouch
+
+## web.vouch_body
+It shows in our Discord and on this site as "Website buyer".
+
+## web.vouch_placeholder
+How did it go?
+
+## web.vouch_button
+Vouch
+
+## web.vouched_title
+Thanks for your vouch
+
+## web.vouched_body
+It has been posted.
+
+## web.staff_button
+Get staff
+
+## web.staff_title
+Get staff
+
+## web.staff_body
+Say what's wrong in one message. Don't put your code in it.
+
+## web.staff_placeholder
+My code says it was already used
+
+## web.staff_send
+Send to staff
+
+## web.staff_sent_title
+Message sent
+
+## web.staff_sent_body
+Join our Discord and give staff your order number, #{ref}. They will reply there.
+
+## web.box_empty
+Type something first.
+
+## web.box_failed
+That didn't send. Try again in a minute.
+
+## web.staff_full
+We can't send more messages from here today. Join our Discord and give staff your order number, #{ref}.
 
 ## web.back_to_shop
 Back to shop

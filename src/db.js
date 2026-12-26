@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('../config.json');
 const { buyerFee } = require('./fees');
+const { forWebsite } = require('./buyertext');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'capeify.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -134,6 +135,20 @@ addColumn('ALTER TABLE orders ADD COLUMN pay_confirmed_at INTEGER');
 addColumn('ALTER TABLE giveaways ADD COLUMN tag_only INTEGER DEFAULT 0');
 // card_v 2: the posted vouch card no longer shows what the buyer paid.
 addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');
+// Shown on the website, which can't look a Discord name up while someone waits for a page.
+addColumn('ALTER TABLE vouches ADD COLUMN name TEXT');
+// When a website buyer last asked staff for help.
+addColumn('ALTER TABLE orders ADD COLUMN web_problem_at INTEGER');
+// Set when a bad code was refunded instead of replaced.
+addColumn('ALTER TABLE codes ADD COLUMN refund_owed INTEGER DEFAULT 0');
+// The automatic post for a buyer who never vouched: '' while it is being sent, then its message id.
+addColumn('ALTER TABLE orders ADD COLUMN auto_vouch TEXT');
+addColumn('ALTER TABLE customers ADD COLUMN role_given INTEGER DEFAULT 0');
+// Sales by staff are not Capeify's earnings. staff is kept in step with Discord; each sale remembers what it was that day.
+addColumn('ALTER TABLE suppliers ADD COLUMN staff INTEGER DEFAULT 0');
+addColumn('ALTER TABLE orders ADD COLUMN staff_fee_cents INTEGER DEFAULT 0');
+// Vouches from before this bot (scripts/import-vouches.js).
+db.exec('CREATE TABLE IF NOT EXISTS past_vouches (ref TEXT PRIMARY KEY, name TEXT, comment TEXT NOT NULL, created_at INTEGER NOT NULL)');
 if (addColumn('ALTER TABLE payouts ADD COLUMN refunded INTEGER DEFAULT 0')) db.exec(`UPDATE payouts SET refunded = 1 WHERE status = 'rejected'`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS reviews (
@@ -144,6 +159,8 @@ CREATE TABLE IF NOT EXISTS reports (
   user_id TEXT NOT NULL, reason TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL);`);
 for (const sql of ['ALTER TABLE reviews ADD COLUMN unchecked INTEGER DEFAULT 0', 'ALTER TABLE reviews ADD COLUMN recheck_at INTEGER',
   'ALTER TABLE reviews ADD COLUMN recheck_tries INTEGER DEFAULT 0', 'ALTER TABLE reviews ADD COLUMN card TEXT']) addColumn(sql);
+// 0 until the report's card is in Discord. Without its card nobody can settle it and the supplier stays blocked.
+addColumn('ALTER TABLE reports ADD COLUMN carded INTEGER DEFAULT 1');
 db.exec(`
 CREATE TABLE IF NOT EXISTS strike_log (id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS payout_addresses (supplier_id TEXT NOT NULL, coin TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY (supplier_id, coin));`);
@@ -181,6 +198,8 @@ const products = {
     db.prepare(`SELECT p.*, COUNT(c.id) AS stock, MIN(c.price_cents) AS min_price
       FROM products p LEFT JOIN codes c ON c.product_id = p.id AND c.status = 'available'
       WHERE p.active = 1 GROUP BY p.id ORDER BY p.id`).all(),
+  /** The order capes are listed in, in Discord and on the website: most expensive first, then by name, sold out last. */
+  shelfOrder: (a, b) => (b.stock > 0) - (a.stock > 0) || b.min_price - a.min_price || a.name.localeCompare(b.name),
   /** The N cheapest available prices (cheapest first, oldest first on ties). */
   cheapest: (productId, n, excludeSupplier = null) =>
     db.prepare(`SELECT id, price_cents, supplier_id FROM codes WHERE product_id = ? AND status = 'available' AND supplier_id != ?
@@ -236,6 +255,8 @@ const codes = {
   /** An order's codes in the order the buyer sees them. A replacement goes last, so the other numbers never move. */
   forOrder: (orderId) => db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY sold_at, id').all(orderId),
   reveal: (row) => decrypt(row.code_enc),
+  /** A bad code the buyer gets money back for instead of a new code. Their order page says so. */
+  oweRefund: (id) => db.prepare('UPDATE codes SET refund_owed = 1 WHERE id = ?').run(id),
   /** The stored row for a code, if it's ever been listed. */
   find: (code) => db.prepare('SELECT * FROM codes WHERE code_hash = ?').get(hashCode(code)),
   /** Deletes a code record so it can be listed again. Never touches a code in an open order or one a buyer was sold. */
@@ -244,7 +265,8 @@ const codes = {
 
 // ---------- orders ----------
 const STALE = Object.freeze({ stale: true });
-const sharesOf = (rows) => rows.reduce((s, c) => s + (c.supplier_id === 'house' ? 0 : Math.floor((c.price_cents * (100 - config.shop.houseCutPercent)) / 100)), 0);
+// House stock counts like a supplier's: its sale value is money Capeify gives up.
+const sharesOf = (rows) => rows.reduce((s, c) => s + Math.floor((c.price_cents * (100 - config.shop.houseCutPercent)) / 100), 0);
 const wouldOverpay = (rows, order) => sharesOf(rows) > order.total_cents;
 const reservedOf = (orderId) => db.prepare(`SELECT id, price_cents, supplier_id FROM codes WHERE order_id = ? AND status = 'reserved'`).all(orderId);
 const orders = {
@@ -254,10 +276,15 @@ const orders = {
   halfOpened: (before) => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND channel_id IS NULL
     AND COALESCE(source, 'discord') = 'discord' AND created_at < ?`).all(before),
   byWebToken: (hash) => db.prepare('SELECT * FROM orders WHERE web_token_hash = ?').get(hash),
-  /** Unpaid website orders still holding codes, overall or from one IP hash. */
-  openWebCount: (ipHash) => (ipHash
-    ? db.prepare(`SELECT COUNT(*) n FROM orders WHERE source = 'web' AND status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial') AND web_ip_hash = ?`).get(ipHash).n
-    : db.prepare(`SELECT COUNT(*) n FROM orders WHERE source = 'web' AND status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial')`).get().n),
+  /**
+   * What unpaid website orders take up, from one visitor (their IP hash) or from everyone:
+   * orders and codes held right now, and in the last 24 hours the orders that ended unpaid and the ones that messaged staff.
+   */
+  webUnpaid: (ipHash = null) => db.prepare(`SELECT COALESCE(SUM(held), 0) open, COALESCE(SUM(held * quantity), 0) codes,
+      COALESCE(SUM(status IN ('expired', 'cancelled') AND pay_seen_at IS NULL AND created_at > @day), 0) ended,
+      COALESCE(SUM(status != 'delivered' AND pay_seen_at IS NULL AND web_problem_at > @day), 0) messages
+    FROM (SELECT *, status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial') AS held FROM orders
+      WHERE source = 'web' AND (@ip IS NULL OR web_ip_hash = @ip))`).get({ '@day': now() - 24 * 3600000, '@ip': ipHash }),
   openFor: (userId) => db.prepare(`SELECT * FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId),
   update: (id, fields) => {
     const keys = Object.keys(fields);
@@ -376,6 +403,7 @@ const orders = {
         } else sales.record({ ...c, sold_at: t }, o, 0);
       }
       db.prepare(`UPDATE orders SET status = 'delivered', paid_at = ? WHERE id = ?`).run(t, id);
+      sales.splitFee(id);
       db.prepare(`INSERT INTO customers (user_id, spent_cents, orders) VALUES (?, ?, 1)
         ON CONFLICT(user_id) DO UPDATE SET spent_cents = spent_cents + excluded.spent_cents, orders = orders + 1`).run(o.user_id, o.total_cents);
       return { order: orders.get(id), codes: rows, shares };
@@ -388,7 +416,22 @@ const orders = {
   markTold: (id) => db.prepare('UPDATE orders SET told_at = ? WHERE id = ? AND told_at IS NULL').run(now(), id),
   claimVouchAsk: (id) => db.prepare(`UPDATE orders SET vouch_asked_at = ? WHERE id = ? AND vouch_asked_at IS NULL
     AND status = 'delivered' AND COALESCE(vouched, 0) = 0`).run(now(), id).changes > 0,
+  /** Orders with no vouch whose buyer got their codes between the two times, with at least one good code and nothing reported and waiting. */
+  unvouched: (from, to) => db.prepare(`SELECT o.*, (SELECT COUNT(*) FROM codes c WHERE c.order_id = o.id AND c.status = 'sold') good FROM orders o
+    WHERE o.status = 'delivered' AND COALESCE(o.vouched, 0) = 0 AND o.auto_vouch IS NULL
+      AND CASE o.source WHEN 'web' THEN o.paid_at ELSE o.told_at END BETWEEN ? AND ? AND good > 0
+      AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.order_id = o.id AND r.status IN ('open', 'handling')) ORDER BY o.id`).all(from, to),
+  claimAutoVouch: (id) => db.prepare(`UPDATE orders SET auto_vouch = '' WHERE id = ? AND auto_vouch IS NULL AND COALESCE(vouched, 0) = 0`).run(id).changes > 0,
+  setAutoVouch: (id, messageId) => db.prepare('UPDATE orders SET auto_vouch = ? WHERE id = ?').run(messageId, id),
   releaseVouchAsk: (id) => db.prepare('UPDATE orders SET vouch_asked_at = NULL WHERE id = ?').run(id),
+  /** Asked staff for help already: once while the order is open, and once more after its codes went out. */
+  problemSent: (o) => Boolean(o.web_problem_at) && (o.status !== 'delivered' || o.web_problem_at >= o.paid_at),
+  claimProblem: (id) => tx(() => {
+    if (orders.problemSent(orders.get(id))) return false;
+    db.prepare('UPDATE orders SET web_problem_at = ? WHERE id = ?').run(now(), id);
+    return true;
+  }),
+  releaseProblem: (o) => db.prepare('UPDATE orders SET web_problem_at = ? WHERE id = ?').run(o.web_problem_at ?? null, o.id),
   /** Delivered Discord orders whose buyer never got the codes (the bot stopped, or Discord refused both ways). */
   untold: () => db.prepare(`SELECT * FROM orders WHERE status = 'delivered' AND told_at IS NULL AND COALESCE(source, 'discord') = 'discord' ORDER BY id`).all(),
   /** Orders that ended with no payment seen, whose ticket is still there. */
@@ -402,6 +445,11 @@ const orders = {
 // ---------- suppliers, ledger, payouts ----------
 const suppliers = {
   get: (id) => db.prepare('SELECT * FROM suppliers WHERE user_id = ?').get(id),
+  /** Listed by a staff member, or on the dashboard as house stock. */
+  isStaff: (id) => id === 'house' || Boolean(suppliers.get(id)?.staff),
+  setStaff: (id, on) => db.prepare('UPDATE suppliers SET staff = ? WHERE user_id = ?').run(on ? 1 : 0, id),
+  /** Everyone who sells or has sold. */
+  sellers: () => db.prepare(`SELECT user_id FROM suppliers WHERE status = 'approved' OR user_id IN (SELECT supplier_id FROM sales)`).all().map((r) => r.user_id),
   setStatus: (id, status) =>
     db.prepare(`INSERT INTO suppliers (user_id, status, created_at) VALUES (?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET status = excluded.status`).run(id, status, now()),
@@ -454,8 +502,11 @@ const suppliers = {
   deskSignatures: () => db.prepare(`SELECT s.user_id, s.balance_cents || ':' || COALESCE(SUM(c.status = 'available'),0) || ':' || COALESCE(SUM(c.status = 'review'),0)
       || ':' || COALESCE(SUM(c.status = 'reserved'),0) || ':' || COALESCE(SUM(c.status = 'sold'),0) || ':' || COALESCE(MIN(CASE WHEN c.status = 'available' THEN c.price_cents END),0) sig
     FROM suppliers s LEFT JOIN codes c ON c.supplier_id = s.user_id WHERE s.status = 'approved' GROUP BY s.user_id`).all(),
+  /** Suppliers who were selling first and no longer are, because byId now sells at `cents`. Nobody if a cheaper or older equal code still goes first. */
   undercut: (productId, cents, byId) => db.prepare(`SELECT supplier_id, MIN(price_cents) price FROM codes
-    WHERE product_id = ? AND status = 'available' AND supplier_id NOT IN (?, 'house') GROUP BY supplier_id HAVING MIN(price_cents) > ?`).all(productId, byId, cents),
+    WHERE product_id = @pid AND status = 'available' AND supplier_id NOT IN (@by, 'house')
+      AND NOT EXISTS (SELECT 1 FROM codes f WHERE f.product_id = @pid AND f.status = 'available' AND (f.price_cents < @cents OR (f.price_cents = @cents AND f.supplier_id != @by)))
+    GROUP BY supplier_id HAVING MIN(price_cents) > @cents`).all({ '@pid': productId, '@by': byId, '@cents': cents }),
   market: (id) => db.prepare(`SELECT p.id, p.name,
       (SELECT COUNT(*) FROM codes c WHERE c.product_id = p.id AND c.status = 'available') listed,
       (SELECT MIN(price_cents) FROM codes c WHERE c.product_id = p.id AND c.status = 'available') lowest,
@@ -621,14 +672,18 @@ const trust = {
     return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND status IN ('available', 'review')`).run(id).changes;
   },
   addReport: (r) =>
-    db.prepare('INSERT INTO reports (order_id, code_n, code_id, supplier_id, user_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    db.prepare('INSERT INTO reports (order_id, code_n, code_id, supplier_id, user_id, reason, note, created_at, carded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)')
       .run(r.orderId, r.codeN, r.codeId, r.supplierId, r.userId, r.reason, r.note || '', now()).lastInsertRowid,
   report: (id) => db.prepare('SELECT * FROM reports WHERE id = ?').get(id),
+  reportCarded: (id) => db.prepare('UPDATE reports SET carded = 1 WHERE id = ?').run(id),
+  uncarded: (before) => db.prepare(`SELECT * FROM reports WHERE status = 'open' AND carded = 0 AND created_at < ? ORDER BY id`).all(before),
   closeReport: (id, status) => db.prepare(`UPDATE reports SET status = ? WHERE id = ? AND status = 'open'`).run(status, id).changes > 0,
   claimReport: (id) => db.prepare(`UPDATE reports SET status = 'handling' WHERE id = ? AND status = 'open'`).run(id).changes > 0,
   reopenReport: (id) => db.prepare(`UPDATE reports SET status = 'open' WHERE id = ? AND status = 'handling'`).run(id).changes > 0,
   /** Reports the bot was in the middle of when it stopped. */
   halfReports: () => db.prepare(`SELECT * FROM reports WHERE status = 'handling' ORDER BY id`).all(),
+  /** Forgets reports nobody was told about. */
+  dropReports: (ids) => tx(() => { for (const id of ids) db.prepare(`DELETE FROM reports WHERE id = ? AND status = 'open'`).run(id); }),
   finishReport: (id, status) => db.prepare(`UPDATE reports SET status = ? WHERE id = ? AND status = 'handling'`).run(status, id),
   /** Takes a bad code's supplier share back: from the hold if it's still there, otherwise out of their balance (it can go negative). */
   clawBack(codeId) {
@@ -648,6 +703,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS sales (
   product_id INTEGER, product TEXT, supplier_id TEXT, buyer_id TEXT, price_cents INTEGER NOT NULL, supplier_cents INTEGER NOT NULL,
   house_cents INTEGER NOT NULL, coin TEXT, source TEXT, replacement INTEGER DEFAULT 0, bad INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS sales_time ON sales (sold_at);`);
+if (addColumn('ALTER TABLE sales ADD COLUMN staff INTEGER DEFAULT 0')) db.exec(`UPDATE sales SET staff = 1 WHERE supplier_id = 'house'`);
 db.exec(`INSERT OR IGNORE INTO sales (sold_at, order_id, code_id, product_id, product, supplier_id, buyer_id, price_cents, supplier_cents, house_cents, coin, source, bad)
   SELECT c.sold_at, c.order_id, c.id, c.product_id, p.name, c.supplier_id, o.user_id, c.price_cents, COALESCE(l.amount_cents, 0),
     c.price_cents - COALESCE(l.amount_cents, 0), o.coin, COALESCE(o.source, 'discord'), CASE WHEN c.status = 'bad' OR l.state = 'reversed' THEN 1 ELSE 0 END
@@ -657,21 +713,35 @@ db.exec(`INSERT OR IGNORE INTO sales (sold_at, order_id, code_id, product_id, pr
 const sales = {
   record(code, order, supplierCents, replacement = false) {
     const p = db.prepare('SELECT name FROM products WHERE id = ?').get(code.product_id);
-    db.prepare(`INSERT OR IGNORE INTO sales (sold_at, order_id, code_id, product_id, product, supplier_id, buyer_id, price_cents, supplier_cents, house_cents, coin, source, replacement)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code.sold_at || now(), order.id, code.id, code.product_id, p?.name || null, code.supplier_id,
-      order.user_id, code.price_cents, supplierCents, code.price_cents - supplierCents, order.coin, order.source || 'discord', replacement ? 1 : 0);
+    db.prepare(`INSERT OR IGNORE INTO sales (sold_at, order_id, code_id, product_id, product, supplier_id, buyer_id, price_cents, supplier_cents, house_cents, coin, source, replacement, staff)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code.sold_at || now(), order.id, code.id, code.product_id, p?.name || null, code.supplier_id,
+      order.user_id, code.price_cents, supplierCents, code.price_cents - supplierCents, order.coin, order.source || 'discord', replacement ? 1 : 0, suppliers.isStaff(code.supplier_id) ? 1 : 0);
   },
-  markBad: (codeId) => db.prepare('UPDATE sales SET bad = 1 WHERE code_id = ?').run(codeId),
+  /** The part of an order's service fee that belongs to staff sales, by price. An order with no good code left keeps what it had. */
+  splitFee: (orderId) => db.prepare(`UPDATE orders SET staff_fee_cents = COALESCE((SELECT ROUND(orders.fee_cents * 1.0 * SUM(CASE WHEN staff THEN price_cents ELSE 0 END) / SUM(price_cents))
+    FROM sales WHERE order_id = orders.id AND bad = 0), staff_fee_cents) WHERE id = ?`).run(orderId),
+  /** Sales from before sellers were marked as staff, sorted by who is staff now. */
+  markPastStaff: () => tx(() => {
+    db.exec('UPDATE sales SET staff = 1 WHERE supplier_id IN (SELECT user_id FROM suppliers WHERE staff = 1)');
+    for (const { id } of db.prepare('SELECT DISTINCT order_id id FROM sales WHERE staff = 1').all()) sales.splitFee(id);
+  }),
+  markBad(codeId) {
+    const s = db.prepare('UPDATE sales SET bad = 1 WHERE code_id = ? RETURNING order_id').get(codeId);
+    if (s) sales.splitFee(s.order_id);
+  },
+  /** codes.house and orders.fees are Capeify's earnings, so they leave staff sales out. Everything else counts every sale. */
   stats(from, to = now()) {
     const w = 'sold_at >= ? AND sold_at < ?';
     const r = [from, to];
     const ow = `status = 'delivered' AND paid_at >= ? AND paid_at < ?`;
     return {
       from, to,
-      codes: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(price_cents),0) gross, COALESCE(SUM(supplier_cents),0) suppliers, COALESCE(SUM(house_cents),0) house,
-        COUNT(DISTINCT buyer_id) buyers, COALESCE(SUM(supplier_id = 'house'),0) house_codes FROM sales WHERE ${w} AND bad = 0`).get(...r),
+      codes: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(price_cents),0) gross, COALESCE(SUM(supplier_cents),0) suppliers, COALESCE(SUM(CASE WHEN staff THEN 0 ELSE house_cents END),0) house,
+        COUNT(DISTINCT buyer_id) buyers FROM sales WHERE ${w} AND bad = 0`).get(...r),
+      staff: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(price_cents),0) gross, COALESCE(SUM(house_cents),0) + (SELECT COALESCE(SUM(staff_fee_cents),0) FROM orders WHERE ${ow}) kept
+        FROM sales WHERE ${w} AND bad = 0 AND staff = 1`).get(...r, ...r),
       bad: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(price_cents),0) cents FROM sales WHERE ${w} AND bad = 1`).get(...r),
-      orders: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total_cents),0) paid, COALESCE(SUM(fee_cents),0) fees,
+      orders: db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total_cents),0) paid, COALESCE(SUM(fee_cents - COALESCE(staff_fee_cents,0)),0) fees,
         COALESCE(SUM(source = 'web'),0) web FROM orders WHERE ${ow}`).get(...r),
       coins: db.prepare(`SELECT coin, COUNT(*) n, COALESCE(SUM(total_cents),0) cents FROM orders WHERE ${ow} GROUP BY coin ORDER BY cents DESC`).all(...r),
       products: db.prepare(`SELECT product_id, MAX(product) product, COUNT(*) n, SUM(price_cents) cents, MIN(price_cents) low, MAX(price_cents) high
@@ -772,16 +842,42 @@ const payoutMath = {
 payoutMath.backfill();
 
 // ---------- vouches, customers ----------
+const HAS_COMMENT = `TRIM(COALESCE(comment, '')) != ''`;
 const vouches = {
-  add: (orderId, userId, cents, comment) =>
-    db.prepare('INSERT INTO vouches (order_id, user_id, amount_cents, comment, created_at) VALUES (?, ?, ?, ?, ?)').run(orderId, userId, cents, comment, now()).lastInsertRowid,
+  add: (orderId, userId, cents, comment, name = null) =>
+    db.prepare('INSERT INTO vouches (order_id, user_id, amount_cents, comment, created_at, name) VALUES (?, ?, ?, ?, ?, ?)').run(orderId, userId, cents, comment, now(), name).lastInsertRowid,
+  /** Uses up an order's one vouch and returns its number, or null if the order already has one. */
+  claim: (o, comment, name) => tx(() => {
+    if (!db.prepare('UPDATE orders SET vouched = 1 WHERE id = ? AND COALESCE(vouched, 0) = 0').run(o.id).changes) return null;
+    return vouches.add(o.id, o.user_id, o.total_cents, comment, name);
+  }),
+  /** The card never got posted: the order can vouch again. */
+  giveBack: (number) => tx(() => {
+    db.prepare('UPDATE orders SET vouched = 0 WHERE id = (SELECT order_id FROM vouches WHERE number = ?)').run(number);
+    db.prepare('DELETE FROM vouches WHERE number = ?').run(number);
+  }),
   setMessage: (n, mid) => db.prepare('UPDATE vouches SET message_id = ?, card_v = 2 WHERE number = ?').run(mid, n),
   /** Posted vouches whose card still shows what the buyer paid. */
   oldCards: () => db.prepare('SELECT * FROM vouches WHERE message_id IS NOT NULL AND COALESCE(card_v, 1) < 2 ORDER BY number').all(),
   markCard: (n) => db.prepare('UPDATE vouches SET card_v = 2 WHERE number = ?').run(n),
+  /** Buyers with a vouch from before names were saved. */
+  nameless: () => db.prepare('SELECT DISTINCT user_id FROM vouches WHERE name IS NULL').all().map((r) => r.user_id),
+  setName: (userId, name) => db.prepare('UPDATE vouches SET name = ? WHERE user_id = ? AND name IS NULL').run(name, userId),
+  /** Vouches for the website, newest first, with the ones from before this bot. No user ids, order ids or amounts. */
+  public: ({ offset = 0, limit = 30 } = {}) =>
+    db.prepare(`SELECT name, comment, at, item FROM (
+        SELECT v.name, v.comment, v.created_at AS at, o.quantity || 'x ' || p.name AS item, 1 AS ours, v.number AS n
+          FROM vouches v LEFT JOIN orders o ON o.id = v.order_id LEFT JOIN products p ON p.id = o.product_id
+        UNION ALL SELECT name, comment, created_at, NULL, 0, ref FROM past_vouches)
+      WHERE ${HAS_COMMENT} ORDER BY at DESC, ours DESC, n DESC LIMIT ? OFFSET ?`).all(limit, offset)
+      .map((v) => ({ name: v.name || 'Capeify buyer', comment: forWebsite(v.comment), at: v.at, item: v.item })),
+  publicCount: () => db.prepare(`SELECT (SELECT COUNT(*) FROM vouches WHERE ${HAS_COMMENT}) + (SELECT COUNT(*) FROM past_vouches WHERE ${HAS_COMMENT}) AS n`).get().n,
 };
 const customers = {
   get: (id) => db.prepare('SELECT * FROM customers WHERE user_id = ?').get(id) || { user_id: id, spent_cents: 0, orders: 0 },
+  /** Discord buyers who haven't been given the customer role yet. */
+  withoutRole: () => db.prepare(`SELECT user_id FROM customers WHERE orders > 0 AND COALESCE(role_given, 0) = 0 AND user_id NOT LIKE 'web:%'`).all().map((r) => r.user_id),
+  roleGiven: (id) => db.prepare('UPDATE customers SET role_given = 1 WHERE user_id = ?').run(id),
 };
 
 // ---------- tickets, giveaways ----------

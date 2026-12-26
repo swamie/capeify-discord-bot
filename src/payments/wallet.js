@@ -178,6 +178,7 @@ async function paymentInfo(order) {
   }
 }
 
+const partPaid = new Map(); // order id -> what a part paid order still needs, from its last check
 async function checkUtxo(order, coin) {
   const [, , expected] = order.payment_id.split(':');
   const want = BigInt(expected);
@@ -186,7 +187,10 @@ async function checkUtxo(order, coin) {
   const { confirmed, pending } = await utxoTotals(coin.chain, order.pay_address);
   if (enough(confirmed)) return 'paid';
   if (enough(confirmed + pending)) return 'confirming';
-  if ((confirmed + pending) * 100n >= want * PARTIAL_MIN_PERCENT) return 'partial';
+  if ((confirmed + pending) * 100n >= want * PARTIAL_MIN_PERCENT) {
+    partPaid.set(order.id, fmt(want - confirmed - pending, coin.decimals));
+    return 'partial';
+  }
   return 'waiting';
 }
 
@@ -465,6 +469,8 @@ const wallet = {
   markStray,
   paymentInfo,
   confirmationsNeeded,
+  /** What a part paid order still needs, in coins. Null if no check since the bot started could tell. */
+  stillOwed: (orderId) => partPaid.get(orderId) ?? null,
   /** Warns at startup about coins that can't work with the current .env. */
   missing() {
     const out = [];

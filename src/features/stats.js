@@ -1,5 +1,5 @@
 const { Card, note, usd, usdExact, coinById, capLines } = require('../ui');
-const { sales, products, setting, payoutMath } = require('../db');
+const { sales, products, setting, payoutMath, suppliers } = require('../db');
 const guild = require('../guild');
 
 const DAY = 86400000;
@@ -18,12 +18,13 @@ const capePlain = (r) => products.get(r.product_id)?.name || r.product || 'Remov
 
 function summaryText(s, title) {
   const kept = s.orders.fees + s.codes.house;
+  const staff = s.staff.n ? `\n-# Staff sales, not counted in what Capeify kept: ${s.staff.n} code${s.staff.n === 1 ? '' : 's'}, ${usd(s.staff.gross)}` : '';
   const lines = [
     `### ${title}`,
     `-# ${s.from ? day(s.from) : 'start'} to ${day(s.to)} (UTC)`,
     `**Buyers paid** ${usd(s.orders.paid)} · **service fees** ${usd(s.orders.fees)} · **cape sales** ${usd(s.codes.gross)}`,
-    `**Capeify kept** ${usd(kept)} (fees ${usd(s.orders.fees)} + cut and house stock ${usd(s.codes.house)}) · **suppliers earned** ${usd(s.codes.suppliers)}`,
-    `**Orders** ${s.orders.n}${s.orders.web ? ` (${s.orders.web} from the website)` : ''} · **codes sold** ${s.codes.n}${s.codes.house_codes ? ` (${s.codes.house_codes} house)` : ''} · **buyers** ${s.codes.buyers}${s.orders.n ? ` · **avg order** ${usd(Math.round(s.orders.paid / s.orders.n))}` : ''}`,
+    `**Capeify kept** ${usd(kept)} (fees ${usd(s.orders.fees)} + cut ${usd(s.codes.house)}) · **suppliers earned** ${usd(s.codes.suppliers)}${staff}`,
+    `**Orders** ${s.orders.n}${s.orders.web ? ` (${s.orders.web} from the website)` : ''} · **codes sold** ${s.codes.n} · **buyers** ${s.codes.buyers}${s.orders.n ? ` · **avg order** ${usd(Math.round(s.orders.paid / s.orders.n))}` : ''}`,
     `**Bad codes** ${s.bad.n}${s.bad.n ? ` (${usd(s.bad.cents)})` : ''} · **paid out to suppliers** ${usd(s.paidOut.cents)} (${s.paidOut.n})`,
     `-# Owed to suppliers right now: ${usd(s.owed.balance)} ready · ${usd(s.owed.held)} on hold · ${usd(s.owed.requested)} in payout requests`,
   ];
@@ -76,22 +77,39 @@ function moneyText(at = Date.now()) {
   ]);
 }
 
-/** What Capeify has made from every sale so far, in plain words. */
+/** What Capeify has made from every sale so far, in plain words. Sales by staff are left out. */
 function walletText() {
-  const { orders, codes } = sales.stats(0);
-  const own = payoutMath.summary(0).house.sold;
+  const { orders, codes, staff } = sales.stats(0);
   return [
     "### Capeify's wallet",
     `# ${usdExact(orders.fees + codes.house)}`,
-    `This is everything Capeify has made so far, from ${orders.n} order${orders.n === 1 ? '' : 's'}.`,
+    'This is everything Capeify has made so far.',
     '',
     '**Where it came from**',
-    `Our cut when suppliers sell a cape: **${usdExact(codes.house - own)}**`,
+    `Our cut when suppliers sell a cape: **${usdExact(codes.house)}**`,
     `Service fees buyers paid: **${usdExact(orders.fees)}**`,
-    `Capes we sold ourselves: **${usdExact(own)}**`,
     '',
-    "-# Suppliers' money isn't counted here. The crypto wallet itself will show a different amount, because it also holds money suppliers haven't cashed out yet and coin prices move.",
+    staff.n ? `-# Staff sales aren't counted: ${staff.n} code${staff.n === 1 ? '' : 's'} for ${usdExact(staff.gross)} so far, and the cut and fees on them.` : "-# Staff sales aren't counted.",
+    "-# Suppliers' money isn't counted either. The crypto wallet itself will show a different amount, because it holds all of it and coin prices move.",
   ].join('\n');
+}
+
+/** Marks which suppliers are staff right now, so their next sales are left out of what Capeify made. */
+async function syncStaffSellers(client, ids = suppliers.sellers()) {
+  const gid = process.env.GUILD_ID || client.guilds?.cache?.first()?.id;
+  const g = gid && (await client.guilds.fetch(gid).catch(() => null));
+  if (!g) return;
+  let all = true;
+  for (const id of ids) {
+    // 10007: not in the server. 10013: the account doesn't exist any more.
+    const m = await g.members.fetch({ user: id, force: true }).catch((e) => ([10007, 10013].includes(e?.code) ? 'left' : null));
+    if (m) suppliers.setStaff(id, m !== 'left' && guild.isStaff(m));
+    else all = false;
+  }
+  if (all && ids.length === suppliers.sellers().length && !setting.get('staffsales.past')) {
+    sales.markPastStaff();
+    setting.set('staffsales.past', '1');
+  }
 }
 
 async function walletCommand(interaction) {
@@ -134,4 +152,4 @@ async function dailyRecap(client) {
   }
 }
 
-module.exports = { command, walletCommand, dailyRecap, PERIODS, _test: { summaryText, csv, moneyText } };
+module.exports = { command, walletCommand, syncStaffSellers, dailyRecap, PERIODS, _test: { summaryText, csv, moneyText } };

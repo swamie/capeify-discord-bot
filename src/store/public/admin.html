@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark">
+<title>Dashboard | Capeify</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{path}}/admin.css">
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="/">Cape<span>ify</span></a>
+  <nav>
+    <a href="#sales">Sales</a>
+    <a href="#stock">Stock</a>
+    <a href="#orders">Orders</a>
+  </nav>
+</header>
+
+<div class="periods-bar">
+  <div class="periods" id="periods" role="group" aria-label="Period">
+    <button type="button" data-days="7">7 days</button>
+    <button type="button" data-days="30">30 days</button>
+    <button type="button" data-days="90">90 days</button>
+    <button type="button" data-days="0">All time</button>
+  </div>
+  <p class="range" id="range"></p>
+  <p class="banner" id="banner" role="alert" hidden></p>
+</div>
+
+<main>
+  <div class="period-part" id="sales">
+    <section aria-label="Totals">
+      <div class="tiles" id="tiles"></div>
+      <p class="owed" id="owed"></p>
+    </section>
+
+    <section class="panel">
+      <div class="head">
+        <h2 id="money-title">Daily sales</h2>
+        <ul class="legend">
+          <li><i class="key paid"></i>Total sales (full bar)</li>
+          <li><i class="key kept"></i>Capeify earnings</li>
+        </ul>
+      </div>
+      <div class="chart" id="money-chart"></div>
+      <details class="as-table"><summary>View as table</summary><div class="scroll" id="money-table"></div></details>
+    </section>
+
+    <div class="pair wide-left">
+      <section class="panel">
+        <h2>Best sellers</h2>
+        <div id="capes"></div>
+      </section>
+      <section class="panel">
+        <h2>Insights</h2>
+        <ul class="notes" id="notes"></ul>
+      </section>
+    </div>
+
+    <div class="pair wide-left">
+      <section class="panel">
+        <div class="head">
+          <h2>Purchase times</h2>
+          <p class="scale" id="busy-scale"></p>
+        </div>
+        <p class="sub" id="busy-sub"></p>
+        <div class="chart" id="busy-chart"></div>
+        <details class="as-table"><summary>View as table</summary><div class="scroll" id="busy-table"></div></details>
+      </section>
+      <section class="panel">
+        <h2>Order status</h2>
+        <p class="sub">Orders created in this period</p>
+        <div id="outcomes"></div>
+      </section>
+    </div>
+
+    <div class="pair">
+      <section class="panel">
+        <h2>Payment methods</h2>
+        <div id="coins"></div>
+      </section>
+      <section class="panel">
+        <h2>Sales channels</h2>
+        <div id="sources"></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="pair wide-right" id="stock">
+    <section class="panel">
+      <h2>List codes</h2>
+      <p class="sub">Added to Capeify's own stock on Discord and the website.</p>
+      <form id="list-form">
+        <label for="list-cape">Cape</label>
+        <select id="list-cape" required></select>
+        <label for="list-price">Price per code</label>
+        <input id="list-price" inputmode="decimal" autocomplete="off" placeholder="3.99" required aria-describedby="list-price-note">
+        <p class="hint" id="list-price-note"></p>
+        <label for="list-codes">Codes (one per line)</label>
+        <textarea id="list-codes" rows="7" spellcheck="false" autocomplete="off" autocapitalize="off" required aria-describedby="list-count"></textarea>
+        <p class="hint" id="list-count"></p>
+        <button class="main" id="list-go">List codes</button>
+      </form>
+      <div class="job" id="job" role="status"></div>
+    </section>
+    <section class="panel">
+      <h2>Inventory</h2>
+      <div id="stock-list"></div>
+    </section>
+  </div>
+
+  <div class="period-part">
+    <div class="pair">
+      <section class="panel">
+        <h2>Suppliers</h2>
+        <div id="suppliers"></div>
+      </section>
+      <section class="panel">
+        <h2>Buyers</h2>
+        <div id="buyers"></div>
+      </section>
+    </div>
+  </div>
+
+  <section class="panel" id="orders">
+    <div class="head">
+      <h2>Recent orders</h2>
+      <div class="pager">
+        <button type="button" id="newer" disabled>Newer</button>
+        <span id="page-at"></span>
+        <button type="button" id="older">Older</button>
+      </div>
+    </div>
+    <div id="order-list"></div>
+  </section>
+</main>
+
+<div class="tip" id="tip" hidden></div>
+<script src="{{path}}/admin.js"></script>
+</body>
+</html>

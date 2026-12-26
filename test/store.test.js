@@ -74,6 +74,32 @@ test('website shows the same lowest price and stock as the Discord shop', async 
   assert.deepEqual(p.prices, products.cheapest(pid, 25).map((c) => c.price_cents));
 });
 
+test('capes are listed in the same order as the Discord shop panel, sold out ones last', async () => {
+  const shop = require('../src/features/shop');
+  shelf([700]);
+  shelf([4000, 90]);
+  shelf([700]);
+  shelf([90000]);
+  const { products: list } = await fetch(`${base}/api/catalog`).then((r) => r.json());
+  const inStock = list.filter((p) => p.stock);
+  const panel = JSON.parse(JSON.stringify(shop.shopPanel().payload().components));
+  const menu = JSON.stringify(panel).match(/"options":(\[.*?\])/)[1];
+  assert.deepEqual(inStock.map((p) => String(p.id)), JSON.parse(menu.replace(/,"emoji":\{[^}]*\}/g, '')).map((o) => o.value));
+  const prices = inStock.map((p) => p.minPrice);
+  assert.deepEqual(prices, [...prices].sort((a, b) => b - a), 'most expensive first');
+  assert.ok(list.slice(inStock.length).every((p) => p.stock === 0) && list.length > inStock.length);
+});
+
+test('old links: /reviews moved to the vouches, creator links go home, unknown API paths do not', async () => {
+  const go = async (p) => { const r = await fetch(base + p, { redirect: 'manual' }); return [r.status, r.headers.get('location')]; };
+  assert.deepEqual(await go('/reviews'), [301, '/vouches']);
+  assert.deepEqual(await go('/jooonah'), [302, '/']);
+  assert.deepEqual(await go('/some/other/page?x=1'), [302, '/']);
+  const api = await fetch(`${base}/api/nope`);
+  assert.equal(api.status, 404);
+  assert.equal((await api.json()).error, 'not_found');
+});
+
 test('last code: a website order blocks a Discord order', async () => {
   const pid = shelf([250]);
   const r = await post('/api/checkout', { productId: pid, quantity: 1, coin: 'ltc', expectedTotalCents: withFee(250) }, asVisitor());
@@ -152,6 +178,9 @@ test('private order page: payment screen, codes only after delivery, only with t
   assert.equal(v.address, `ltc1qtest${ref}`);
   assert.ok(v.qr.startsWith('data:image/png;base64,'));
   assert.equal(v.codes, undefined, 'no codes before payment');
+  assert.deepEqual([v.subtotalCents, v.feeCents, v.totalCents], [300, withFee(300) - 300, withFee(300)]);
+  assert.equal(v.confirmations, 1);
+  assert.deepEqual([v.canVouch, v.vouched, v.problemSent], [false, false, false]);
 
   assert.equal((await getOrder('x'.repeat(43))).status, 404);
   assert.equal((await fetch(`${base}/api/order`)).status, 404);
@@ -218,7 +247,7 @@ test('bad input is rejected', async () => {
 });
 
 test('pages are served with strict security headers and no em dashes', async () => {
-  for (const p of ['/', '/checkout', '/order']) {
+  for (const p of ['/', '/checkout', '/order', '/vouches']) {
     const r = await fetch(base + p);
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
@@ -232,7 +261,7 @@ test('pages are served with strict security headers and no em dashes', async () 
 });
 
 test('website orders are not swept up as half-opened Discord orders', () => {
-  assert.ok(orders.openWebCount() > 0, 'there are open website orders with no ticket');
+  assert.ok(orders.webUnpaid().open > 0, 'there are open website orders with no ticket');
   assert.equal(orders.halfOpened(Date.now()).filter((o) => o.source === 'web').length, 0);
 });
 
@@ -248,7 +277,7 @@ test('old site links still work: capes have their short key', async () => {
   const home = cat.products.find((p) => p.name === 'Home Cape');
   assert.equal(home.key, 'home');
   assert.ok(home.texture);
-  assert.equal(cat.reviews.length, 3, 'falls back to the saved reviews when Discord has none yet');
+  assert.deepEqual(cat.vouches, { count: 0, latest: [] }, 'no vouches yet means none are shown, never made up ones');
 });
 
 test('email delivery: needs a valid email, and sends the codes once after delivery', async () => {
@@ -291,7 +320,7 @@ async function inMaintenance(fn) {
 
 test('maintenance: every public page is the maintenance page, with 503 and Retry-After', async () => {
   await inMaintenance(async () => {
-    for (const p of ['/', '/index.html', '/checkout', '/?cape=home', '/creators/x.jpg', '/no-such-page']) {
+    for (const p of ['/', '/index.html', '/checkout', '/vouches', '/reviews', '/?cape=home', '/creators/x.jpg', '/no-such-page']) {
       const r = await fetch(base + p);
       assert.equal(r.status, 503, p);
       assert.ok(Number(r.headers.get('retry-after')) > 0, `${p} has Retry-After`);
@@ -322,6 +351,7 @@ test('maintenance: new website orders and the catalog are refused on the server'
     const cat = await fetch(`${base}/api/catalog`);
     assert.equal(cat.status, 503);
     assert.equal((await cat.json()).error, 'maintenance');
+    assert.equal((await fetch(`${base}/api/vouches`)).status, 503);
   });
 });
 
@@ -353,4 +383,13 @@ test('maintenance: an order opened before the switch still loads, can be followe
     assert.equal(v.codes.length, 1);
     assert.match(v.codes[0].code, /^CODE-/);
   });
+});
+
+test('every cape on sale has its own picture', () => {
+  for (const name of ['Aurora Cape', 'Builder Cape', "Crafter's Cape", 'Copper Cape', 'Experience Cape', 'Followers Cape', 'Home Cape', 'Menace Cape', 'Moonlight Trail', 'Purple Heart Cape']) {
+    if (!products.all().some((p) => p.name === name)) products.add(name, '', '');
+  }
+  const list = store.catalog().filter((p) => /Cape$|Trail$/.test(p.name) && p.texture);
+  assert.ok(list.length >= 10);
+  assert.equal(new Set(list.map((p) => p.texture.join())).size, list.length);
 });
