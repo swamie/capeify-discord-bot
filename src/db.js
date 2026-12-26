@@ -656,6 +656,8 @@ const trust = {
   reopenReport: (id) => db.prepare(`UPDATE reports SET status = 'open' WHERE id = ? AND status = 'handling'`).run(id).changes > 0,
   /** Reports the bot was in the middle of when it stopped. */
   halfReports: () => db.prepare(`SELECT * FROM reports WHERE status = 'handling' ORDER BY id`).all(),
+  /** Forgets reports nobody was told about. */
+  dropReports: (ids) => tx(() => { for (const id of ids) db.prepare(`DELETE FROM reports WHERE id = ? AND status = 'open'`).run(id); }),
   finishReport: (id, status) => db.prepare(`UPDATE reports SET status = ? WHERE id = ? AND status = 'handling'`).run(status, id),
   /** Takes a bad code's supplier share back: from the hold if it's still there, otherwise out of their balance (it can go negative). */
   clawBack(codeId) {

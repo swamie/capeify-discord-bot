@@ -342,8 +342,9 @@ function codeLines(orderId) {
     : t('order.replaced_code', { n: i + 1 })));
 }
 
-/** DMs codes to the buyer and posts a code-free note with the Reveal button in the ticket. */
+/** DMs codes to the buyer and posts a code-free note with the Reveal button in the ticket. A website buyer's order page already has them, so they only get the email. */
 async function sendCodesToBuyer(client, o, { title, dmLines }) {
+  if (o.source === 'web') return { reached: true, mailed: await require('../store/email').sendCodes(o.id, { force: true }).catch(() => false) };
   const how = await sendPrivately(client, o, new Card().text(title).text(dmLines.join('\n')).text(t('order.delivered_footer')));
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   let noted = false;
@@ -879,24 +880,27 @@ async function fillVouchNames(client) {
 
 // ---------- get staff from the website ----------
 /**
- * The order page's version of the ticket's Get staff button. Once before delivery and once after. message is what the buyer typed, already cleaned to one line.
+ * The order page's version of the ticket's Get staff button. Once before delivery and once after, when it is a report on the order's codes.
+ * message is what the buyer typed, already cleaned to one line.
  * Returns { ok } or { error: 'already' | 'failed' }. After 'failed' the buyer can try again.
  */
 async function webProblem(client, o, message) {
   if (!orders.claimProblem(o.id)) return { error: 'already' };
-  const role = guild.get('staffRole');
-  const delivered = o.status === 'delivered';
   try {
-    const frozeLine = delivered ? `\n${await funds.holdOrder(client, o.id, 'bot', '', { quiet: true })}` : '';
-    const state = o.status !== 'pending' ? o.status.replace(/_/g, ' ') : o.pay_seen_at ? 'payment seen' : 'not paid yet';
-    const card = new Card().text(t('order.problem_web_staff', { staff: role ? `<@&${role}>` : '', id: o.id, qty: o.quantity, product: products.get(o.product_id)?.label || 'cape', state, message: forDiscord(message) }) + frozeLine);
-    if (delivered) card.row(funds.releaseButton(o.id), funds.freezeButton(o.id));
-    if (await guild.log(client, card.payload({ allowedMentions: { parse: [], roles: role ? [role] : [] } }), 'actions')) return { ok: true };
+    const report = o.status === 'delivered' && orderCodes(o.id).some((c) => c.status === 'sold');
+    if (await (report ? require('./trust').webReport(client, o, message) : askStaff(client, o, message))) return { ok: true };
   } catch (e) {
     console.error(`order #${o.id} get staff`, e.message);
   }
   orders.releaseProblem(o);
   return { error: 'failed' };
+}
+
+function askStaff(client, o, message) {
+  const role = guild.get('staffRole');
+  const state = o.status !== 'pending' ? o.status.replace(/_/g, ' ') : o.pay_seen_at ? 'payment seen' : 'not paid yet';
+  const card = new Card().text(t('order.problem_web_staff', { staff: role ? `<@&${role}>` : '', id: o.id, qty: o.quantity, product: products.get(o.product_id)?.label || 'cape', state, message: forDiscord(message) }));
+  return guild.log(client, card.payload({ allowedMentions: { parse: [], roles: role ? [role] : [] } }), 'actions');
 }
 
 // ---------- staff: replace a bad code ----------

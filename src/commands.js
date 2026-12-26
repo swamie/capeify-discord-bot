@@ -463,17 +463,13 @@ async function run(interaction) {
       if (r.error) {
         // Nothing to swap in: the code is flagged and the supplier's share is back, so the buyer is owed a refund.
         await vet.refundOwed(interaction.client, o, r.bad.price_cents);
-        return interaction.reply(note(`There's no other code at that price or less, so the buyer is owed a refund of ${usd(r.bad.price_cents)}. They've been told, and it's in staff-actions.${r.clawed ? " The supplier's share was taken back." : ''}`));
+        return interaction.reply(note(`There's no other code at that price or less, so the buyer is owed a refund of ${usd(r.bad.price_cents)}. ${o.source === 'web' ? `They haven't been messaged, because it's a website order. Reach them through the Discord by order number: their order page says they are owed a refund and to give #${o.id}. It's in staff-actions too.` : "They've been told, and it's in staff-actions."}${r.clawed ? " The supplier's share was taken back." : ''}`));
       }
-      // The new code goes to the buyer only (DM + Reveal button). Staff never see it.
+      // The new code goes to the buyer only (DM + Reveal button, or their order page). Staff never see it.
+      const sent = await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
       let deliveryNote = '';
-      if (o.source === 'web') {
-        const mailed = await require('./store/email').sendCodes(o.id, { force: true }).catch(() => false);
-        deliveryNote = mailed ? ' Updated on their website order page and emailed.' : ' Updated on their website order page.';
-      } else {
-        const sent = await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.replacement_title', { id: o.id }), dmLines: [t('order.delivered_code', { n: r.n, code: r.code })] });
-        if (!sent.reached) deliveryNote = ' Could not reach the buyer by DM or ticket: run `/order deliver` once their DMs are open.';
-      }
+      if (o.source === 'web') deliveryNote = ` Updated on their website order page${sent.mailed ? ' and emailed' : ''}.`;
+      else if (!sent.reached) deliveryNote = ' Could not reach the buyer by DM or ticket: run `/order deliver` once their DMs are open.';
       shop.refreshShop(interaction.client);
       if (r.soldTo) await shop.tellSupplierSold(interaction.client, r.soldTo, products.get(o.product_id), o.id);
       return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}${deliveryNote}`));
