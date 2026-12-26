@@ -547,12 +547,16 @@
 
   // ---------- recent orders ----------
   const STATUS = { delivered: 'Delivered', expired: 'Ran out of time', cancelled: 'Cancelled', open: 'Open', held: 'Waiting for staff' };
-  let page = 1;
-  async function loadOrders() {
+  let page = 0; // the page on screen, none yet
+  let turning = false;
+  async function loadOrders(want) {
+    if (turning) return;
+    turning = true;
     $('order-list').classList.add('loading');
     try {
-      const { data } = await api(`orders?page=${page}`);
+      const { data } = await api(`orders?page=${want}`);
       page = data.page;
+      banner('orders');
       fill('order-list', data.orders.length ? table(['Order', 'Buyer', 'Item', 'Status', { text: 'Total', right: true }, { text: 'Fee', right: true }, 'Coin', 'From', 'Vouched', 'Opened'],
         data.orders.map((o) => [{ text: `#${o.id}`, cls: 'name' }, { text: o.buyer, cls: 'wrap' }, o.item, el('span', `state ${o.status}`, STATUS[o.status]), money(o.totalCents), money(o.feeCents), o.coin, SOURCE[o.source] || o.source, o.vouched ? 'Yes' : { text: 'No', soft: true }, { text: when(o.at), soft: true }]), 'orders') : el('p', 'none', 'No orders yet.'));
       $('page-at').textContent = `Page ${num(data.page)} of ${num(data.pages)}`;
@@ -562,11 +566,12 @@
       banner('orders', e.message);
     }
     $('order-list').classList.remove('loading');
+    turning = false;
   }
-  $('newer').addEventListener('click', () => { page--; loadOrders(); });
-  $('older').addEventListener('click', () => { page++; loadOrders(); });
+  $('newer').addEventListener('click', () => loadOrders(page - 1));
+  $('older').addEventListener('click', () => loadOrders(page + 1));
 
   loadReport();
   loadStock().catch((e) => banner('stock', e.message));
-  loadOrders();
+  loadOrders(1);
 })();
