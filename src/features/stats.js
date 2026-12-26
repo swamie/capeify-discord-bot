@@ -101,7 +101,8 @@ async function syncStaffSellers(client, ids = suppliers.sellers()) {
   if (!g) return;
   let all = true;
   for (const id of ids) {
-    const m = await g.members.fetch({ user: id, force: true }).catch((e) => (e?.code === 10007 ? 'left' : null));
+    // 10007: not in the server. 10013: the account doesn't exist any more.
+    const m = await g.members.fetch({ user: id, force: true }).catch((e) => ([10007, 10013].includes(e?.code) ? 'left' : null));
     if (m) suppliers.setStaff(id, m !== 'left' && guild.isStaff(m));
     else all = false;
   }

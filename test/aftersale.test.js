@@ -174,6 +174,52 @@ test('a replacement from the other kind of seller moves the fee with it', () => 
   assert.equal(orders.get(o.id).staff_fee_cents, 0);
 });
 
+test('a refund on an order from two kinds of seller moves the whole fee to the code that is left', () => {
+  suppliers.setStatus('731', 'approved');
+  for (const [bad, left] of [['house', 0], ['731', 1]]) {
+    codes.add(pid, 'house', 1000, [`TWO-${++n}`]);
+    codes.add(pid, '731', 1000, [`TWO-${++n}`]);
+    const o = orders.reserve(`two${n}`, pid, 2, 'ltc', 30);
+    const { codes: got } = orders.fulfill(o.id);
+    assert.equal(orders.get(o.id).staff_fee_cents, o.fee_cents / 2);
+    trust.clawBack(got.find((c) => c.supplier_id === bad).id);
+    assert.equal(orders.get(o.id).staff_fee_cents, left * o.fee_cents);
+  }
+});
+
+test('a deleted Discord account does not hold up sorting the past sales', async () => {
+  setting.set('staffsales.past', null);
+  suppliers.setStatus('741', 'approved');
+  const { fetch } = client.guilds;
+  client.guilds.fetch = async () => ({ members: { fetch: async () => { throw Object.assign(new Error('Unknown User'), { code: 10013 }); } } });
+  try { await stats.syncStaffSellers(client); } finally { client.guilds.fetch = fetch; }
+  assert.equal(setting.get('staffsales.past'), '1');
+});
+
+test('cancelling an order stops its code checks', async () => {
+  const microsoft = require('../src/checkers/microsoft');
+  const codecheck = require('../src/codecheck');
+  const real = { check: microsoft.check, tokenCount: microsoft.tokenCount, enabled: config.codeCheck.microsoft.enabled };
+  suppliers.setStatus('751', 'approved');
+  codes.add(pid, '751', 1000, Array.from({ length: 25 }, () => `STOP-${++n}`));
+  const o = orders.reserve('stop', pid, 25, 'ltc', 30);
+  let asked = 0;
+  config.codeCheck.microsoft.enabled = true;
+  microsoft.tokenCount = () => 1;
+  microsoft.check = async () => { if (++asked === 3) orders.release(o.id, 'cancelled', { unpaid: true }); return { state: 'ok', item: products.get(pid).name }; };
+  try {
+    const r = await shop.screenOrder(client, o, true);
+    assert.equal(asked, 3);
+    assert.equal(r.ok, false);
+    assert.equal(db.prepare(`SELECT COUNT(*) n FROM codes WHERE supplier_id = '751' AND status = 'available'`).get().n, 25, 'every code is back on sale');
+    assert.deepEqual(sent, [], 'and nobody is told their code failed');
+    assert.ok(codecheck.useMicrosoft());
+  } finally {
+    Object.assign(microsoft, { check: real.check, tokenCount: real.tokenCount });
+    config.codeCheck.microsoft.enabled = real.enabled;
+  }
+});
+
 test('a lower price only pings suppliers when it is the one that sells first', async () => {
   for (const s of ['801', '802', '803']) suppliers.setStatus(s, 'approved');
   codes.add(pid, '801', 1, ['CHEAP-1']);

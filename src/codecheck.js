@@ -148,8 +148,10 @@ async function checkOne(code, product) {
   return { state: 'unknown', final: true, reason: r.ids?.productId ? `couldn't tell which cape it is (product id ${sigOf(r.ids)} isn't one the bot knows yet, teach it with /tokens learn)` : "couldn't tell which cape it is" };
 }
 
-function recordOk(row, orderId) {
-  if (row.status !== 'reserved' || row.order_id !== orderId) return false;
+/** Read again before every code: an order cancelled halfway through must not keep the checker busy. */
+function recordOk(id, orderId) {
+  const row = db.prepare('SELECT status, order_id, supplier_id FROM codes WHERE id = ?').get(id);
+  if (row?.status !== 'reserved' || row.order_id !== orderId) return false;
   if (row.supplier_id === 'house') return true;
   const s = db.prepare('SELECT status FROM suppliers WHERE user_id = ?').get(row.supplier_id);
   return s?.status === 'approved';
@@ -197,7 +199,7 @@ async function pool(items, n, fn) {
 async function checkOrder(orderId) {
   const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved' ORDER BY price_cents, id`).all(orderId);
   const out = { good: [], bad: [], unknown: [] };
-  const results = await checkWithRetries(rows, (row) => (recordOk(row, orderId) ? checkOne(codes.reveal(row), products.get(row.product_id)) : { state: 'record' }));
+  const results = await checkWithRetries(rows, (row) => (recordOk(row.id, orderId) ? checkOne(codes.reveal(row), products.get(row.product_id)) : { state: 'record' }));
   rows.forEach((row, i) => {
     const r = results[i];
     if (r.state === 'record') out.bad.push({ row, why: 'record' });

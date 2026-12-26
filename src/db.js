@@ -725,7 +725,10 @@ const sales = {
     db.exec('UPDATE sales SET staff = 1 WHERE supplier_id IN (SELECT user_id FROM suppliers WHERE staff = 1)');
     for (const { id } of db.prepare('SELECT DISTINCT order_id id FROM sales WHERE staff = 1').all()) sales.splitFee(id);
   }),
-  markBad: (codeId) => db.prepare('UPDATE sales SET bad = 1 WHERE code_id = ?').run(codeId),
+  markBad(codeId) {
+    const s = db.prepare('UPDATE sales SET bad = 1 WHERE code_id = ? RETURNING order_id').get(codeId);
+    if (s) sales.splitFee(s.order_id);
+  },
   /** codes.house and orders.fees are Capeify's earnings, so they leave staff sales out. Everything else counts every sale. */
   stats(from, to = now()) {
     const w = 'sold_at >= ? AND sold_at < ?';
