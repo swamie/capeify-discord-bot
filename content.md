@@ -2053,7 +2053,7 @@ Sold out
 Loading...
 
 ## web.trust_title
-Why people trust
+Buying from
 
 ## web.trust_body
 Codes are checked before delivery. Open a ticket if anything goes wrong.
@@ -2086,10 +2086,10 @@ Real Support
 Message us on Discord and a staff member will help.
 
 ## web.creators_title
-Backed by creators you
+Featured
 
 ## web.creators_title_blue
-watch
+creators
 
 ## web.creators_body
 Minecraft creators who use our capes.
@@ -2119,13 +2119,13 @@ Get your code
 Your code shows on your order page once the payment confirms.
 
 ## web.vouches_title
-What buyers
+Customer
 
 ## web.vouches_title_blue
-say
+vouches
 
 ## web.vouches_body
-Vouches from buyers in our Discord and on this site.
+Posted by buyers on Discord and on this site.
 
 ## web.vouches_all
 See all vouches
@@ -2359,13 +2359,13 @@ Waiting for payment
 Send exactly {amount} {coin}. Your codes are held for you until the timer runs out.
 
 ## web.state_confirming
-Payment seen
+Payment detected
 
 ## web.state_confirming_body
 We've seen your {coin} payment, so the timer is stopped. It needs {confirmations} on the network, then your codes show here. You don't need to do anything.
 
 ## web.state_partial
-Part paid
+Partially paid
 
 ## web.state_partial_body
 Part of your {coin} payment arrived, but not all of it. Send the rest to the same address. Not sure how much is missing? Press Get staff before you send more.
@@ -2374,7 +2374,7 @@ Part of your {coin} payment arrived, but not all of it. Send the rest to the sam
 Part of your {coin} payment arrived. {missing} {coin} is still missing. Send that to the same address. Exchanges often take their fee out of the amount, so check what arrives.
 
 ## web.state_held
-Waiting on staff
+Under review
 
 ## web.state_held_body
 Your payment is in. Staff are checking your code before it goes out.
@@ -2458,7 +2458,7 @@ Copied
 Time left
 
 ## web.timer_stopped
-Timer stopped, payment seen
+Timer stopped, payment detected
 
 ## web.cancel_order
 Cancel order
@@ -2485,10 +2485,10 @@ How did it go?
 Vouch
 
 ## web.vouched_title
-Vouched, thank you
+Thanks for your vouch
 
 ## web.vouched_body
-Your vouch is up.
+It has been posted.
 
 ## web.staff_button
 Get staff
@@ -2506,10 +2506,10 @@ My code says it was already used
 Send to staff
 
 ## web.staff_sent_title
-Staff know
+Message sent
 
 ## web.staff_sent_body
-Join our Discord and give them your order number, #{ref}. They answer you there.
+Join our Discord and give staff your order number, #{ref}. They will reply there.
 
 ## web.box_empty
 Type something first.

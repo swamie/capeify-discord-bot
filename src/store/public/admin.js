@@ -26,6 +26,7 @@
   const share = (part, whole) => (part && part / whole < 0.005 ? 'under 1%' : `${Math.round((part / (whole || 1)) * 100)}%`);
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const utcDay = (key) => { const d = new Date(`${key}T00:00:00Z`); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
+  const salesTitle = (r) => (r.range.step === 'week' ? 'Weekly sales' : 'Daily sales');
   const when = (ms) => {
     const d = new Date(ms);
     const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -37,7 +38,7 @@
   };
 
   // ---------- talking to the server ----------
-  const SIGNED_OUT = 'Your login ran out. Reload the page to sign in again.';
+  const SIGNED_OUT = 'Session expired. Reload the page to sign in again.';
   const trouble = new Map(); // what failed to load -> why
   /** Shows the latest problem. Each part clears only its own, so orders loading doesn't hide that the report didn't. */
   function banner(part, why) {
@@ -164,9 +165,9 @@
         const half = text.length * 3.6;
         s.append(svg('text', { class: 'cap', x: Math.max(left + half, Math.min(x + w / 2, width - half)), y: y(whole) - 6, 'text-anchor': 'middle' }, text));
       }
-      return { node: g, lines: [['', week ? `Week from ${utcDay(d.day)}` : utcDay(d.day)], [money(d.paidCents), 'paid', 'var(--paid)'], [money(d.keptCents), 'kept', 'var(--kept)'], [num(d.orders), d.orders === 1 ? 'order' : 'orders'], [num(d.codes), d.codes === 1 ? 'code' : 'codes']] };
+      return { node: g, lines: [['', week ? `Week of ${utcDay(d.day)}` : utcDay(d.day)], [money(d.paidCents), 'total sales', 'var(--paid)'], [money(d.keptCents), 'Capeify earnings', 'var(--kept)'], [num(d.orders), d.orders === 1 ? 'order' : 'orders'], [num(d.codes), d.codes === 1 ? 'code' : 'codes']] };
     });
-    readable(s, marks, `Money per ${r.range.step}: ${money(r.totals.paidCents)} paid by buyers, ${money(r.totals.keptCents)} kept by Capeify.`);
+    readable(s, marks, `${salesTitle(r)}: ${money(r.totals.paidCents)} total sales, ${money(r.totals.keptCents)} Capeify earnings.`);
     return box.replaceChildren(s);
   }
 
@@ -202,10 +203,10 @@
       });
     });
     for (let h = 0; h < 24; h += width < 420 ? 6 : 3) s.append(svg('text', { x: left + cw * h + 1, y: ch * 7 + 18 }, hour(h)));
-    readable(s, marks, `Orders by weekday and hour, ${count(r.totals.orders, 'order')} in all.`, 24);
+    readable(s, marks, `Orders by weekday and hour, ${count(r.totals.orders, 'order')} in total.`, 24);
     box.replaceChildren(s);
-    $('busy-sub').textContent = r.totals.orders === 0 ? 'No orders in this period.' : r.totals.orders < 10 ? `Your time. ${count(r.totals.orders, 'order')} so far, too few to show a pattern yet.` : 'Orders for each hour of the week, your time.';
-    fill('busy-scale', ...(most ? [el('span', '', '1'), ...HEAT.slice(1).map((c) => { const i = el('i'); i.style.background = c; return i; }), el('span', '', `${num(most)} orders an hour`)] : []));
+    $('busy-sub').textContent = r.totals.orders === 0 ? 'No orders in this period.' : r.totals.orders < 10 ? `Local time. At least 10 orders needed for a trend, ${num(r.totals.orders)} so far.` : 'Orders by weekday and hour, local time.';
+    fill('busy-scale', ...(most ? [el('span', '', '1'), ...HEAT.slice(1).map((c) => { const i = el('i'); i.style.background = c; return i; }), el('span', '', `${num(most)} orders per hour`)] : []));
     if (most === 1) fill('busy-scale');
     fill('busy-table', table(['', ...Array.from({ length: 24 }, (_, h) => ({ text: String(h).padStart(2, '0'), right: true }))],
       grid.map((row, d) => [WEEK[d], ...row.map((n) => ({ text: num(n), right: true, soft: !n }))]), 'small'));
@@ -256,43 +257,43 @@
       const line = el('p', '');
       const change = fair && p[key] ? Math.round(((t[key] - p[key]) / p[key]) * 100) : 0;
       if (change) line.append(el('span', change > 0 ? 'up' : 'down', `${change > 0 ? '▲' : '▼'} ${num(Math.abs(change))}% `));
-      line.append(`${show(p[key])} before`);
+      line.append(`from ${show(p[key])}`);
       return line;
     };
-    const parts = [[t.cutCents, 'cut from suppliers'], [t.feeCents, 'service fees'], [t.ownCents, 'our own stock']].filter(([c]) => c);
+    const parts = [[t.cutCents, 'supplier commission'], [t.feeCents, 'service fees'], [t.ownCents, 'own stock']].filter(([c]) => c);
     fill('tiles',
-      tile('Paid by buyers', money(t.paidCents), was('paidCents', money), { big: true }),
-      tile('Kept by Capeify', money(t.keptCents), was('keptCents', money), { big: true, extra: parts.map(([c, what]) => `${money(c)} ${what}`).join(', ') }),
+      tile('Total sales', money(t.paidCents), was('paidCents', money), { big: true }),
+      tile('Capeify earnings', money(t.keptCents), was('keptCents', money), { big: true, extra: parts.map(([c, what]) => `${money(c)} ${what}`).join(', ') }),
       tile('Orders', num(t.orders), was('orders', num)),
       tile('Codes sold', num(t.codes), was('codes', num)),
-      tile('Buyers', num(t.buyers), was('buyers', num), { extra: t.repeatBuyers ? `${num(t.repeatBuyers)} bought more than once` : null }),
-      tile('Average order', money(t.avgOrderCents), was('avgOrderCents', money)));
+      tile('Buyers', num(t.buyers), was('buyers', num), { extra: t.repeatBuyers ? `${num(t.repeatBuyers)} repeat` : null }),
+      tile('Average order value', money(t.avgOrderCents), was('avgOrderCents', money)));
     const b = (cents) => el('b', '', money(cents));
-    fill('owed', 'Suppliers earned ', b(t.supplierCents), ' and were paid out ', b(r.money.paidOutCents), ' in this period. ',
-      ...(t.badCents ? ['Codes that turned out bad came to ', b(t.badCents), '. '] : []),
-      'Right now they are owed ', b(r.money.owedCents), ...(r.money.requestedCents ? [', of which ', b(r.money.requestedCents), ' is waiting to be paid out'] : []), '.');
+    fill('owed', 'Supplier earnings: ', b(t.supplierCents), '. Payouts: ', b(r.money.paidOutCents), '. ',
+      ...(t.badCents ? ['Faulty codes: ', b(t.badCents), '. '] : []),
+      'Current supplier balance: ', b(r.money.owedCents), ...(r.money.requestedCents ? [', including ', b(r.money.requestedCents), ' in pending payouts'] : []), '.');
   }
 
   function lasts(c) {
-    if (!c.active) return { text: 'Not in the shop', soft: true };
+    if (!c.active) return { text: 'Not listed', soft: true };
     if (!c.stock) return { text: 'Sold out', cls: c.codes ? 'low' : 'soft' };
-    if (!c.codes) return { text: 'None sold', soft: true };
-    if (c.codes < 2) return { text: 'Hard to say yet', soft: true };
-    if (c.weeksLeft < 1) return { text: 'Under a week', cls: 'low' };
-    return c.weeksLeft > 26 ? 'Over 6 months' : `About ${count(Math.round(c.weeksLeft), 'week')}`;
+    if (!c.codes) return { text: 'No sales', soft: true };
+    if (c.codes < 2) return { text: 'Not enough data', soft: true };
+    if (c.weeksLeft < 1) return { text: 'Under 1 week', cls: 'low' };
+    return c.weeksLeft > 26 ? '6+ months' : `${count(Math.round(c.weeksLeft), 'week')}`;
   }
   function drawCapes(r) {
     const most = Math.max(1, ...r.capes.map((c) => c.codes));
-    fill('capes', table(['Cape', 'Sold', { text: '', right: true }, { text: 'Sales', right: true }, { text: 'Kept', right: true }, { text: 'In stock', right: true }, 'Will last', 'Last sold'],
+    fill('capes', table(['Cape', 'Codes sold', { text: '', right: true }, { text: 'Sales', right: true }, { text: 'Earnings', right: true }, { text: 'Stock', right: true }, 'Est. supply', 'Last sale'],
       r.capes.map((c) => ({
         cls: c.codes ? '' : 'zero',
-        cells: [{ text: c.name, cls: 'name' }, { text: bar(c.codes, most), cls: 'bar' }, { text: num(c.codes), label: 'Sold' }, money(c.salesCents), money(c.keptCents), num(c.stock), lasts(c), { text: c.lastSoldAt ? ago(c.lastSoldAt) : 'Never', soft: true }],
+        cells: [{ text: c.name, cls: 'name' }, { text: bar(c.codes, most), cls: 'bar' }, { text: num(c.codes), label: 'Codes sold' }, money(c.salesCents), money(c.keptCents), num(c.stock), lasts(c), { text: c.lastSoldAt ? ago(c.lastSoldAt) : 'Never', soft: true }],
       })), 'stack'));
-    for (const td of $('capes').querySelectorAll('td:nth-child(3)')) td.dataset.label = 'Sold';
+    for (const td of $('capes').querySelectorAll('td:nth-child(3)')) td.dataset.label = 'Codes sold';
   }
 
   const SOURCE = { discord: 'Discord', web: 'Website' };
-  const OUTCOME = { delivered: 'Delivered', expired: 'Ran out of time', cancelled: 'Cancelled', open: 'Still open', held: 'Waiting for staff' };
+  const OUTCOME = { delivered: 'Delivered', expired: 'Expired', cancelled: 'Cancelled', open: 'Open', held: 'On hold' };
   function drawLists(r) {
     const t = r.totals;
     const none = 'No sales in this period.';
@@ -301,15 +302,15 @@
     fill('outcomes', bars(Object.entries(OUTCOME).map(([k, name]) => [name, r.outcomes[k], num(r.outcomes[k]), share(r.outcomes[k], opened)]).filter((x, i) => x[1] || i < 3), 'No orders in this period.'));
     fill('coins', bars(r.coins.map((c) => [c.label, c.cents, money(c.cents), count(c.orders, 'order')]), none));
     fill('sources', bars(r.sources.map((s) => [SOURCE[s.source] || s.source, s.cents, money(s.cents), count(s.orders, 'order')]), none));
-    fill('suppliers', r.suppliers.length ? table(['Supplier', { text: 'Codes', right: true }, { text: 'Sales', right: true }, { text: 'Earned', right: true }],
+    fill('suppliers', r.suppliers.length ? table(['Supplier', { text: 'Codes', right: true }, { text: 'Sales', right: true }, { text: 'Earnings', right: true }],
       r.suppliers.map((s) => [{ text: s.name, cls: 'name' }, num(s.codes), money(s.salesCents), money(s.own ? s.salesCents : s.earnedCents)]), 'stack') : el('p', 'none', none));
-    fill('buyers', r.buyers.length ? table(['Buyer', { text: 'Orders', right: true }, { text: 'Codes', right: true }, { text: 'Paid', right: true }],
+    fill('buyers', r.buyers.length ? table(['Buyer', { text: 'Orders', right: true }, { text: 'Codes', right: true }, { text: 'Spent', right: true }],
       r.buyers.map((b) => [{ text: b.name, cls: 'name' }, num(b.orders), num(b.codes), money(b.spentCents)]), 'stack') : el('p', 'none', none));
-    fill('money-table', table([r.range.step === 'week' ? 'Week from' : 'Day', { text: 'Paid', right: true }, { text: 'Kept', right: true }, { text: 'Orders', right: true }, { text: 'Codes', right: true }],
+    fill('money-table', table([r.range.step === 'week' ? 'Week of' : 'Day', { text: 'Total sales', right: true }, { text: 'Earnings', right: true }, { text: 'Orders', right: true }, { text: 'Codes', right: true }],
       [...r.days].reverse().map((d) => [utcDay(d.day), money(d.paidCents), money(d.keptCents), num(d.orders), num(d.codes)]), 'small'));
-    $('money-title').textContent = `Money per ${r.range.step}`;
+    $('money-title').textContent = salesTitle(r);
     const day = (ms) => utcDay(new Date(ms).toISOString().slice(0, 10));
-    $('range').textContent = t.orders || r.range.days ? `${day(r.range.from)} to ${day(r.range.to)}. Days run on UTC time.` : '';
+    $('range').textContent = t.orders || r.range.days ? `${day(r.range.from)} to ${day(r.range.to)} (UTC)` : '';
   }
 
   let shown = null;
@@ -368,38 +369,38 @@
     return /^(\d+\.?\d*|\.\d+)$/.test(s) ? Math.round(Number(s) * 100) : null;
   }
 
-  /** One line for our codes on sale, one for those waiting for a check, and one for each price in open orders. */
+  /** One line for our codes on sale, one for those pending verification, and one for each price in open orders. */
   function oursLines(ours) {
     const rows = (state) => ours.filter((r) => r.state === state);
     const line = (list, where, after = '') => {
       if (!list.length) return null;
       const [low, high] = [list[0].priceCents, list.at(-1).priceCents];
       const at = low === high ? `at ${money(low)}` : `from ${money(low)} to ${money(high)}`;
-      return el('p', '', `${num(list.reduce((n, r) => n + r.count, 0))} of ours ${where} ${at}${after}`);
+      return el('p', '', `Own stock: ${num(list.reduce((n, r) => n + r.count, 0))} ${where} ${at}${after}`);
     };
-    const after = (r) => (r.leaving ? ', off sale if the order falls through' : r.nextCents ? `, then ${money(r.nextCents)} if the order falls through` : '');
-    return el('div', '', line(rows('available'), 'on sale'), line(rows('review'), 'waiting for a check'), ...rows('reserved').map((r) => line([r], 'in open orders', after(r))));
+    const after = (r) => (r.leaving ? ', removed if the order is not completed' : r.nextCents ? `, then ${money(r.nextCents)} if the order is not completed` : '');
+    return el('div', '', line(rows('available'), 'listed'), line(rows('review'), 'pending verification'), ...rows('reserved').map((r) => line([r], 'reserved', after(r))));
   }
 
   function priceSays(d) {
-    const waiting = !d.inReview ? '' : d.inReview === d.count ? ', still waiting for a check' : `, ${num(d.inReview)} still waiting for a check`;
+    const waiting = !d.inReview ? '' : d.inReview === d.count ? ', pending verification' : `, ${num(d.inReview)} pending verification`;
     return [
-      d.count ? `${count(d.count, 'code')} now at ${money(d.priceCents)}${waiting}. Buyers pay ${money(buyerPays(d.priceCents))}.` : '',
-      d.reserved ? `Codes in open orders (${num(d.reserved)}) keep the old price unless the order falls through.` : '',
-    ].filter(Boolean).join(' ') || 'We have no codes of this cape left to change.';
+      d.count ? `${count(d.count, 'code')} now at ${money(d.priceCents)}${waiting}. Buyer price: ${money(buyerPays(d.priceCents))}.` : '',
+      d.reserved ? `${count(d.reserved, 'reserved code')} will keep the old price unless the order is not completed.` : '',
+    ].filter(Boolean).join(' ') || 'No own stock left for this cape.';
   }
   const pullSays = (d) => [
-    d.count || !d.reserved ? `Took down ${count(d.count, 'code')}.` : '',
-    d.reserved ? `Codes in open orders (${num(d.reserved)}) come off if the order falls through.` : '',
+    d.count || !d.reserved ? `Removed ${count(d.count, 'code')}.` : '',
+    d.reserved ? `${count(d.reserved, 'reserved code')} will be removed if the order is not completed.` : '',
   ].filter(Boolean).join(' ');
 
   function oursForm(c, answer) {
     const price = el('input');
     price.inputMode = 'decimal';
     price.placeholder = 'Price';
-    price.setAttribute('aria-label', `New price for our ${c.name} codes`);
-    const save = el('button', 'plain', 'Change price');
-    const down = el('button', 'plain', 'Take down');
+    price.setAttribute('aria-label', `New price for own ${c.name} stock`);
+    const save = el('button', 'plain', 'Update price');
+    const down = el('button', 'plain', 'Remove');
     down.type = 'button';
     const form = el('form', '', price, save, down);
     const act = async (path, body, tell) => {
@@ -424,9 +425,9 @@
     down.addEventListener('click', () => {
       if (!sure) {
         sure = true;
-        down.textContent = 'Take down all of ours?';
+        down.textContent = 'Confirm removal';
         down.classList.add('risky');
-        setTimeout(() => { sure = false; down.textContent = 'Take down'; down.classList.remove('risky'); }, 5000);
+        setTimeout(() => { sure = false; down.textContent = 'Remove'; down.classList.remove('risky'); }, 5000);
         return;
       }
       act('pull', { productId: c.productId }, pullSays);
@@ -438,9 +439,9 @@
     const n = c.groups.reduce((a, g) => a + g.count, 0);
     const mine = (state) => c.ours.reduce((a, r) => a + (r.state === state ? r.count : 0), 0);
     const [reserved, inReview] = [c.reserved - mine('reserved'), c.inReview - mine('review')];
-    const waiting = [reserved ? `${num(reserved)} from suppliers in open orders` : '', inReview ? `${num(inReview)} from suppliers waiting for a check` : '', c.active ? '' : 'not in the shop'].filter(Boolean);
+    const waiting = [reserved ? `${num(reserved)} supplier codes reserved` : '', inReview ? `${num(inReview)} supplier codes pending verification` : '', c.active ? '' : 'not listed'].filter(Boolean);
     const row = el('div', 'stock-row',
-      el('div', 'stock-top', el('b', '', c.name), el('span', '', n ? `${num(n)} for sale, buyers pay from ${money(c.groups[0].buyerCents)}` : 'Sold out')),
+      el('div', 'stock-top', el('b', '', c.name), el('span', '', n ? `${num(n)} in stock, from ${money(c.groups[0].buyerCents)}` : 'Sold out')),
       waiting.length ? el('p', 'sub', waiting.join(', ')) : null);
     const answer = el('p', 'done-line', said.productId === c.productId ? said.text : '');
     answer.setAttribute('role', 'status');
@@ -452,7 +453,7 @@
     row.append(answer);
     if (n) {
       row.append(el('details', '', el('summary', '', `All prices (${num(c.groups.length)})`),
-        table(['Seller', { text: 'Listed at', right: true }, { text: 'Buyers pay', right: true }, { text: 'Codes', right: true }],
+        table(['Seller', { text: 'List price', right: true }, { text: 'Buyer price', right: true }, { text: 'Codes', right: true }],
           c.groups.map((g) => [{ text: g.seller, cls: 'name' }, money(g.priceCents), money(g.buyerCents), num(g.count)]), 'small')));
     }
     return row;
@@ -478,13 +479,13 @@
     const cape = stock?.capes.find((c) => c.productId === Number($('list-cape').value));
     const cents = typedCents($('list-price').value);
     const lowest = cape?.groups[0];
-    $('list-price-note').textContent = cents && stock ? `Buyers pay ${money(buyerPays(cents))} with the service fee.${lowest ? ` The cheapest one now is ${money(lowest.buyerCents)}.` : ''}`
-      : lowest ? `The cheapest one on sale is listed at ${money(lowest.priceCents)}. Buyers pay ${money(lowest.buyerCents)}.` : cape ? 'None on sale right now.' : '';
+    $('list-price-note').textContent = cents && stock ? `Buyer price: ${money(buyerPays(cents))} including service fee.${lowest ? ` Current lowest: ${money(lowest.buyerCents)}.` : ''}`
+      : lowest ? `Current lowest list price: ${money(lowest.priceCents)}. Buyer price: ${money(lowest.buyerCents)}.` : cape ? 'Out of stock.' : '';
     const n = pasted().length;
     const max = stock?.maxCodes || 200;
-    $('list-count').textContent = n > max ? `${num(n)} codes. The most at once is ${max}.` : n ? count(n, 'code') : '';
+    $('list-count').textContent = n > max ? `${num(n)} codes. Maximum ${max} per listing.` : n ? count(n, 'code') : '';
     $('list-count').classList.toggle('wrong', n > max);
-    $('list-go').textContent = checking ? 'Checking' : n ? `Check and list ${count(n, 'code')}` : 'Check and list';
+    $('list-go').textContent = checking ? 'Verifying' : n ? `List ${count(n, 'code')}` : 'List codes';
     $('list-go').disabled = checking || n > max;
   }
   for (const id of ['list-cape', 'list-price', 'list-codes']) $(id).addEventListener('input', listHints);
@@ -494,19 +495,19 @@
       const p = el('progress');
       p.max = job.total;
       p.value = job.done;
-      return [el('p', '', `Checked ${num(job.done)} of ${count(job.total, 'code')}. You can leave this page, it carries on.`), p];
+      return [el('p', '', `Verified ${num(job.done)} of ${count(job.total, 'code')}. Verification continues if you leave this page.`), p];
     }
     const r = job.result || {};
     if (job.state === 'failed') {
-      return [el('p', 'wrong', r.error || (r.added ? `It stopped partway. ${count(r.added, 'code')} went on sale. Paste the rest again.` : 'The check stopped, so nothing was listed. Try again in a minute.'))];
+      return [el('p', 'wrong', r.error || (r.added ? `Listing interrupted. ${count(r.added, 'code')} listed. Paste the remaining codes again.` : 'Verification failed. No codes were listed. Try again in a minute.'))];
     }
     const lines = [
-      r.held ? `${count(r.held, 'code')} could not be checked yet. The bot keeps trying and puts the good ones on sale.` : '',
-      r.skipped ? `${count(r.skipped, 'code')} skipped, already listed.` : '',
+      r.held ? `${count(r.held, 'code')} pending verification. Valid codes are listed automatically.` : '',
+      r.skipped ? `${count(r.skipped, 'code')} skipped (already listed).` : '',
       ...r.failed.map((why) => `Not listed: ${why}`),
       ...r.already.map((a) => `${a.code} not listed: ${a.why}${a.cape ? ` (${a.cape})` : ''}`),
     ].filter(Boolean);
-    return [el('p', '', r.added ? `${count(r.added, 'code')} on sale now.` : 'No codes were listed.'), el('ul', '', ...lines.map((l) => el('li', '', l)))];
+    return [el('p', '', r.added ? `${count(r.added, 'code')} listed.` : 'No codes were listed.'), el('ul', '', ...lines.map((l) => el('li', '', l)))];
   }
   async function follow(id) {
     checking = true;
@@ -520,7 +521,7 @@
         if (data.state !== 'checking') break;
       } catch (e) {
         if (++failed < 5) { await new Promise((r) => setTimeout(r, 2000)); continue; }
-        fill('job', el('p', 'wrong', `${e.message} Look at the stock list before you paste the codes again.`));
+        fill('job', el('p', 'wrong', `${e.message} Check the inventory before pasting the codes again.`));
         break;
       }
       await new Promise((r) => setTimeout(r, 1000));
@@ -548,7 +549,7 @@
   });
 
   // ---------- recent orders ----------
-  const STATUS = { delivered: 'Delivered', expired: 'Ran out of time', cancelled: 'Cancelled', open: 'Open', held: 'Waiting for staff' };
+  const STATUS = { delivered: 'Delivered', expired: 'Expired', cancelled: 'Cancelled', open: 'Open', held: 'On hold' };
   let page = 0; // the page on screen, none yet
   let turning = false;
   async function loadOrders(want) {
@@ -559,7 +560,7 @@
       const { data } = await api(`orders?page=${want}`);
       page = data.page;
       banner('orders');
-      fill('order-list', data.orders.length ? table(['Order', 'Buyer', 'Item', 'Status', { text: 'Total', right: true }, { text: 'Fee', right: true }, 'Coin', 'From', 'Vouched', 'Opened'],
+      fill('order-list', data.orders.length ? table(['Order', 'Buyer', 'Item', 'Status', { text: 'Total', right: true }, { text: 'Fee', right: true }, 'Payment', 'Channel', 'Vouched', 'Created'],
         data.orders.map((o) => [{ text: `#${o.id}`, cls: 'name' }, { text: o.buyer, cls: 'wrap' }, o.item, el('span', `state ${o.status}`, STATUS[o.status]), money(o.totalCents), money(o.feeCents), o.coin, SOURCE[o.source] || o.source, o.vouched ? 'Yes' : { text: 'No', soft: true }, { text: when(o.at), soft: true }]), 'orders') : el('p', 'none', 'No orders yet.'));
       $('page-at').textContent = `Page ${num(data.page)} of ${num(data.pages)}`;
       $('newer').disabled = data.page <= 1;

@@ -190,28 +190,28 @@ test('under 5 orders there is one note, whatever else is true', () => {
 });
 
 test('the best seller is named with its share, and a tie names both', () => {
-  assert.ok(has(notes(base({ capes: [capeRow('Home Cape', { codes: 9 }), capeRow('B', { codes: 3 })] })), /^Home Cape is the best seller: 9 of 20 codes \(45%\)\.$/));
-  assert.ok(has(notes(base({ capes: [capeRow('A', { codes: 7 }), capeRow('B', { codes: 7 })] })), /^A and B sold the most, 7 codes each\.$/));
+  assert.ok(has(notes(base({ capes: [capeRow('Home Cape', { codes: 9 }), capeRow('B', { codes: 3 })] })), /^Home Cape is the best seller with 9 of 20 codes \(45%\)\.$/));
+  assert.ok(has(notes(base({ capes: [capeRow('A', { codes: 7 }), capeRow('B', { codes: 7 })] })), /^A and B are tied as best sellers with 7 codes each\.$/));
 });
 
 test('change is only compared when both periods have 5 orders', () => {
-  assert.ok(has(notes(base({ previous: { orders: 5, paidCents: 16000 } })), /^Buyers paid 25% more than in the 30 days before \(\$160\.00\)\.$/));
-  assert.ok(has(notes(base({ previous: { orders: 5, paidCents: 40000 } })), /50% less/));
-  assert.ok(!has(notes(base({ previous: { orders: 4, paidCents: 16000 } })), /Buyers paid/));
+  assert.ok(has(notes(base({ previous: { orders: 5, paidCents: 16000 } })), /^Sales are up 25% on the previous 30 days \(\$160\.00\)\.$/));
+  assert.ok(has(notes(base({ previous: { orders: 5, paidCents: 40000 } })), /Sales are down 50%/));
+  assert.ok(!has(notes(base({ previous: { orders: 4, paidCents: 16000 } })), /Sales are/));
 });
 
 test('busy times need 10 orders, a real peak, and use the viewer\'s time zone', () => {
   const friday9pm = Date.parse('2026-12-25T21:30:00Z');
   const peak = Array.from({ length: 10 }, (_, i) => friday9pm - (i % 3) * 7 * DAY);
   const utc = notes(base({ soldAt: peak }), 'UTC');
-  assert.ok(has(utc, /^Friday is the busiest day: 10 of 10 orders \(100%\)\.$/));
-  assert.ok(has(utc, /between 19:00 and 22:00 your time: 10 of 10/));
-  assert.ok(has(notes(base({ soldAt: peak }), 'Australia/Sydney'), /^Saturday is the busiest day/));
-  assert.ok(!has(notes(base({ soldAt: peak.slice(1) })), /busiest|between/), '9 orders say nothing');
+  assert.ok(has(utc, /^Friday is the busiest weekday with 10 of 10 orders \(100%\)\.$/));
+  assert.ok(has(utc, /Peak hours are 19:00 to 22:00 local time with 10 of 10/));
+  assert.ok(has(notes(base({ soldAt: peak }), 'Australia/Sydney'), /^Saturday is the busiest weekday/));
+  assert.ok(!has(notes(base({ soldAt: peak.slice(1) })), /busiest|Peak/), '9 orders say nothing');
   const even = Array.from({ length: 24 * 7 * 5 }, (_, i) => NOW - i * 3600000);
-  assert.ok(!has(notes(base({ soldAt: even })), /busiest|between/), 'spread evenly: there is no busy time');
+  assert.ok(!has(notes(base({ soldAt: even })), /busiest|Peak/), 'spread evenly: there is no busy time');
   const week = { days: 7, from: NOW - 6 * DAY, to: NOW, countedFrom: NOW - 6 * DAY };
-  assert.ok(!has(notes(base({ range: week, soldAt: peak })), /busiest day/), 'one Friday says nothing about Fridays');
+  assert.ok(!has(notes(base({ range: week, soldAt: peak })), /busiest weekday/), 'one Friday says nothing about Fridays');
 });
 
 test('nearly out, sold out, not selling and unpaid orders each get a line', () => {
@@ -219,10 +219,10 @@ test('nearly out, sold out, not selling and unpaid orders each get a line', () =
     capes: [capeRow('Fast', { codes: 9, stock: 2, perWeek: 4.5, weeksLeft: 0.4 }), capeRow('Fine', { codes: 5, stock: 50, perWeek: 2, weeksLeft: 25 }), capeRow('Gone', { codes: 4 }), capeRow('Quiet', { stock: 6 }), capeRow('Empty')],
     outcomes: { delivered: 20, expired: 12, cancelled: 8, open: 1, held: 0 },
   }));
-  assert.ok(has(said, /^Fast could sell out within a week: 2 left, and about 5 sell a week\.$/));
-  assert.ok(has(said, /^Sold out, but selling in this period: Gone\.$/));
-  assert.ok(has(said, /^In stock, but none sold in this period: Quiet\.$/));
-  assert.ok(has(said, /^12 of 40 orders ran out of time without being paid \(30%\)\.$/));
+  assert.ok(has(said, /^Fast has under 1 week of stock: 2 left at about 5 sales per week\.$/));
+  assert.ok(has(said, /^Sold out despite recent sales: Gone\.$/));
+  assert.ok(has(said, /^In stock with no sales in this period: Quiet\.$/));
+  assert.ok(has(said, /^12 of 40 orders expired unpaid \(30%\)\.$/));
   assert.ok(!has(said, /Fine|Empty/));
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });

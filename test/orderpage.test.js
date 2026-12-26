@@ -183,7 +183,7 @@ test('part paid: the page asks for what is missing, never for the whole amount a
 
   assert.equal(await partPaid(id, 12000000), 'partial');
   await page.pass(5000);
-  assert.equal(page.$('stateTitle').textContent, 'Part paid');
+  assert.equal(page.$('stateTitle').textContent, 'Partially paid');
   assert.match(page.$('stateBody').textContent, /0\.005 LTC is still missing/);
   assert.deepEqual([page.$('amountLbl').textContent, page.$('amount').textContent, page.copy('amount')], ['Still missing', '0.005 LTC', '0.005']);
   assert.deepEqual(['address', 'pay', 'qr', 'qrNote', 'payNote'].map((k) => page.$(k).shown), [true, true, false, false, false]);

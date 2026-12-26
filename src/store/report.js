@@ -133,10 +133,10 @@ function busyNotes(soldAt, tz, spanDays) {
   const n = soldAt.length;
   const day = byDay.indexOf(Math.max(...byDay));
   // One week holds each weekday once, so a busy Friday there says nothing about Fridays.
-  if (spanDays >= 14 && standsOut(byDay[day], n / 7)) out.push(`${WEEKDAYS[day]} is the busiest day: ${byDay[day]} of ${plural(n, 'order')} (${pct(byDay[day], n)}).`);
+  if (spanDays >= 14 && standsOut(byDay[day], n / 7)) out.push(`${WEEKDAYS[day]} is the busiest weekday with ${byDay[day]} of ${plural(n, 'order')} (${pct(byDay[day], n)}).`);
   const windows = byHour.map((_, h) => Array.from({ length: BUSY_HOURS }, (_x, i) => byHour[(h + i) % 24]).reduce((a, b) => a + b));
   const h = windows.indexOf(Math.max(...windows));
-  if (standsOut(windows[h], (n * BUSY_HOURS) / 24)) out.push(`Most orders come between ${hourName(h)} and ${hourName(h + BUSY_HOURS)} your time: ${windows[h]} of ${n.toLocaleString('en-US')} (${pct(windows[h], n)}).`);
+  if (standsOut(windows[h], (n * BUSY_HOURS) / 24)) out.push(`Peak hours are ${hourName(h)} to ${hourName(h + BUSY_HOURS)} local time with ${windows[h]} of ${plural(n, 'order')} (${pct(windows[h], n)}).`);
   return out;
 }
 
@@ -144,32 +144,32 @@ function busyNotes(soldAt, tz, spanDays) {
 function notes(r, tz = 'UTC') {
   const { totals: t, previous: before, outcomes: o } = r;
   if (t.orders < MIN_ORDERS) {
-    return [`${t.orders ? `Only ${plural(t.orders, 'order')}` : 'No orders'} in this period. Notes show up here from ${MIN_ORDERS} orders, once there is enough to compare.`];
+    return [`${t.orders ? `Only ${plural(t.orders, 'order')}` : 'No orders'} in this period. Insights need at least ${MIN_ORDERS}.`];
   }
   const spanDays = (r.range.to - r.range.countedFrom) / DAY;
   const out = [];
   const top = r.capes.filter((c) => c.codes && c.codes === r.capes[0].codes);
-  if (top.length === 1) out.push(`${top[0].name} is the best seller: ${top[0].codes} of ${plural(t.codes, 'code')} (${pct(top[0].codes, t.codes)}).`);
-  else if (top.length > 1) out.push(`${list(top.map((c) => c.name))} sold the most, ${plural(top[0].codes, 'code')} each.`);
+  if (top.length === 1) out.push(`${top[0].name} is the best seller with ${top[0].codes} of ${plural(t.codes, 'code')} (${pct(top[0].codes, t.codes)}).`);
+  else if (top.length > 1) out.push(`${list(top.map((c) => c.name))} are tied as best sellers with ${plural(top[0].codes, 'code')} each.`);
 
   if (before && before.orders >= MIN_ORDERS && before.paidCents) {
     const change = Math.round(((t.paidCents - before.paidCents) / before.paidCents) * 100);
-    const was = `the ${r.range.days} days before (${money(before.paidCents)})`;
-    out.push(change ? `Buyers paid ${Math.abs(change)}% ${change > 0 ? 'more' : 'less'} than in ${was}.` : `Buyers paid about the same as in ${was}.`);
+    const was = `the previous ${r.range.days} days (${money(before.paidCents)})`;
+    out.push(change ? `Sales are ${change > 0 ? 'up' : 'down'} ${Math.abs(change)}% on ${was}.` : `Sales are level with ${was}.`);
   }
   if (r.soldAt.length >= MIN_ORDERS_FOR_TIMES) out.push(...busyNotes(r.soldAt, tz, spanDays));
 
   const selling = r.capes.filter((c) => c.active && c.codes >= 2);
   for (const c of selling.filter((x) => x.stock && x.weeksLeft < NEARLY_OUT_WEEKS).slice(0, 3)) {
-    out.push(`${c.name} could sell out within a week: ${c.stock} left, and about ${Math.round(c.perWeek)} sell a week.`);
+    out.push(`${c.name} has under 1 week of stock: ${c.stock} left at about ${Math.round(c.perWeek)} sales per week.`);
   }
   const soldOut = selling.filter((c) => !c.stock);
-  if (soldOut.length) out.push(`Sold out, but selling in this period: ${list(soldOut.map((c) => c.name))}.`);
+  if (soldOut.length) out.push(`Sold out despite recent sales: ${list(soldOut.map((c) => c.name))}.`);
   const quiet = r.capes.filter((c) => c.stock && !c.codes);
-  if (quiet.length && spanDays >= 7) out.push(`In stock, but none sold in this period: ${list(quiet.map((c) => c.name))}.`);
+  if (quiet.length && spanDays >= 7) out.push(`In stock with no sales in this period: ${list(quiet.map((c) => c.name))}.`);
 
   const ended = o.delivered + o.expired + o.cancelled;
-  if (o.expired && ended >= MIN_ORDERS) out.push(`${o.expired} of ${plural(ended, 'order')} ran out of time without being paid (${pct(o.expired, ended)}).`);
+  if (o.expired && ended >= MIN_ORDERS) out.push(`${o.expired} of ${plural(ended, 'order')} expired unpaid (${pct(o.expired, ended)}).`);
   return out;
 }
 
