@@ -263,10 +263,15 @@ const orders = {
   halfOpened: (before) => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND channel_id IS NULL
     AND COALESCE(source, 'discord') = 'discord' AND created_at < ?`).all(before),
   byWebToken: (hash) => db.prepare('SELECT * FROM orders WHERE web_token_hash = ?').get(hash),
-  /** Unpaid website orders still holding codes, overall or from one IP hash. */
-  openWebCount: (ipHash) => (ipHash
-    ? db.prepare(`SELECT COUNT(*) n FROM orders WHERE source = 'web' AND status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial') AND web_ip_hash = ?`).get(ipHash).n
-    : db.prepare(`SELECT COUNT(*) n FROM orders WHERE source = 'web' AND status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial')`).get().n),
+  /**
+   * What unpaid website orders take up, from one visitor (their IP hash) or from everyone:
+   * orders and codes held right now, and in the last 24 hours the orders that ended unpaid and the ones that messaged staff.
+   */
+  webUnpaid: (ipHash = null) => db.prepare(`SELECT COALESCE(SUM(held), 0) open, COALESCE(SUM(held * quantity), 0) codes,
+      COALESCE(SUM(status IN ('expired', 'cancelled') AND pay_seen_at IS NULL AND created_at > @day), 0) ended,
+      COALESCE(SUM(status != 'delivered' AND pay_seen_at IS NULL AND web_problem_at > @day), 0) messages
+    FROM (SELECT *, status = 'pending' AND (pay_seen_at IS NULL OR last_status = 'partial') AS held FROM orders
+      WHERE source = 'web' AND (@ip IS NULL OR web_ip_hash = @ip))`).get({ '@day': now() - 24 * 3600000, '@ip': ipHash }),
   openFor: (userId) => db.prepare(`SELECT * FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId),
   update: (id, fields) => {
     const keys = Object.keys(fields);

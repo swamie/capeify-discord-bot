@@ -2310,6 +2310,9 @@ Someone just bought the last ones. The stock has been updated.
 ## web.too_many_open
 You already have unpaid orders open. Pay or cancel one of them first.
 
+## web.too_many_unpaid
+You've opened a lot of orders today without paying for them. Try again tomorrow, or buy in our Discord.
+
 ## web.slow_down
 Too many tries. Wait a minute and try again.
 
@@ -2495,6 +2498,9 @@ Type something first.
 
 ## web.box_failed
 That didn't send. Try again in a minute.
+
+## web.staff_full
+We can't send more messages from here today. Join our Discord and give staff your order number, #{ref}.
 
 ## web.back_to_shop
 Back to shop

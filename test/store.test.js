@@ -261,7 +261,7 @@ test('pages are served with strict security headers and no em dashes', async () 
 });
 
 test('website orders are not swept up as half-opened Discord orders', () => {
-  assert.ok(orders.openWebCount() > 0, 'there are open website orders with no ticket');
+  assert.ok(orders.webUnpaid().open > 0, 'there are open website orders with no ticket');
   assert.equal(orders.halfOpened(Date.now()).filter((o) => o.source === 'web').length, 0);
 });
 
