@@ -2,7 +2,7 @@
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType, MessageFlags } = require('discord.js');
 const STAT_PERIODS = Object.entries(require('./features/stats').PERIODS).map(([value, p]) => ({ name: p.label, value }));
 const config = require('../config.json');
-const { Card, note, usd, usdExact, t, asEdit, capLines } = require('./ui');
+const { Card, note, usd, usdExact, buyerTag, t, asEdit, capLines } = require('./ui');
 const ansi = require('./ansi');
 const content = require('./content');
 const { products, orders, codes, setting, db } = require('./db');
@@ -406,8 +406,8 @@ async function run(interaction) {
         const msg = await ch.messages.fetch(o.message_id).catch(() => null);
         if (msg) await msg.edit({ ...asEdit(shop.orderCard(orders.get(o.id), 'order.status_cancelled').payload()), attachments: [] }).catch(() => {});
       }
-      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cancelled order #${o.id} for <@${o.user_id}>. Its codes are back on sale.`).payload(), 'orders');
-      return interaction.reply(note(`Cancelled order #${o.id}. Its codes are back on sale and <@${o.user_id}> can open a new one.${o.pay_seen_at ? ' A payment was already seen on it, so refund that by hand.' : ''}`));
+      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cancelled order #${o.id} for ${buyerTag(o.user_id)}. Its codes are back on sale.`).payload(), 'orders');
+      return interaction.reply(note(`Cancelled order #${o.id}. Its codes are back on sale and ${buyerTag(o.user_id)} can open a new one.${o.pay_seen_at ? ` A payment was already seen on it, so refund that by hand.${o.source === 'web' ? ' Their order page tells them they are owed it and to press Get staff or join the Discord.' : ''}` : ''}`));
     }
     if (sub === 'info') {
       const cs = codes.forOrder(id);
@@ -424,13 +424,13 @@ async function run(interaction) {
         const cardColor = o.status === 'delivered' ? ansi.NEON.green : o.status === 'pending' ? ansi.NEON.yellow : ansi.NEON.red;
         return interaction.reply(new Card().color(cardColor).text([
           `### Order #${o.id}`,
-          `Buyer: <@${o.user_id}>${o.channel_id ? ` · Ticket: <#${o.channel_id}>` : ''}`,
+          `Buyer: ${buyerTag(o.user_id)}${o.channel_id ? ` · Ticket: <#${o.channel_id}>` : ''}`,
           ansi.block(rows),
         ].join('\n')).payload({ ephemeral: true }));
       }
       return interaction.reply(note([
         `### Order #${o.id}`,
-        `Buyer: <@${o.user_id}>, status: **${o.status}**`,
+        `Buyer: ${buyerTag(o.user_id)}, status: **${o.status}**`,
         `${o.quantity}x ${products.get(o.product_id)?.name}, ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
         `Payment: ${o.provider || '-'} ${o.payment_id || ''}`,
         o.channel_id ? `Ticket: <#${o.channel_id}>` : '',
@@ -442,7 +442,7 @@ async function run(interaction) {
         if (o.source === 'web') return interaction.reply(note("Already delivered. Website orders show their codes on the buyer's order page."));
         // The bot can stop, or Discord can refuse the DM and the ticket note, after the codes are sold: send the same codes again, to the buyer only.
         const sent = await shop.sendCodesToBuyer(interaction.client, o, { title: t('order.dm_intro', { id: o.id }), dmLines: shop.codeLines(o.id) });
-        await interaction.reply(note(`Already delivered. Sent the same codes to <@${o.user_id}> again (DM and a Reveal button in the ticket). Staff can't see them.`));
+        await interaction.reply(note(`Already delivered. Sent the same codes to ${buyerTag(o.user_id)} again (DM and a Reveal button in the ticket). Staff can't see them.`));
         if (sent.reached) await shop.askForVouch(interaction.client, o, sent.ticket);
         return;
       }

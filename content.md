@@ -201,10 +201,10 @@ Payment seen, waiting for confirmation (0/{n})
 {user} your **{coin}** payment for order #{id} hasn't been confirmed by the network yet. Your order is safe and stays open. Your code is sent as soon as it confirms.
 
 ## order.payment_seen_staff
-Payment seen for order #{id} ({coin}), waiting for confirmation (0/{n}).{link} <@{user}>{where}
+Payment seen for order #{id} ({coin}), waiting for confirmation (0/{n}).{link} {buyer}
 
 ## order.payment_slow_staff
-Order #{id}'s {coin} payment is still unconfirmed after {minutes} minutes. {why}{link} The order stays open and delivers by itself once it confirms. <@{user}>{where}
+Order #{id}'s {coin} payment is still unconfirmed after {minutes} minutes. {why}{link} The order stays open and delivers by itself once it confirms. {buyer}
 
 ## order.payment_slow_fee
 The buyer paid a low network fee ({rate} sat/vB, the usual is {usual}), so miners are slow to pick it up.

@@ -142,6 +142,9 @@ const note = (str) => new Card().text(str).payload({ ephemeral: true });
 /** Turns a payload into one safe for edits (no ephemeral flag). */
 const asEdit = (p) => ({ ...p, flags: V2 });
 
+/** How a buyer is written in anything staff read. A website buyer has no Discord account, so there is nobody to mention. */
+const buyerTag = (userId) => (String(userId).startsWith('web:') ? 'a website buyer' : `<@${userId}>`);
+
 const coinById = (id) => config.coins.find((c) => c.id === id);
 
-module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, note, banner, usd, parseUsd, usdExact, ACCENT, V2, ButtonStyle, coinById, t };
+module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, note, banner, usd, parseUsd, usdExact, ACCENT, V2, ButtonStyle, buyerTag, coinById, t };
