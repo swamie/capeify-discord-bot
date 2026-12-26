@@ -105,7 +105,9 @@ async function recheckOne(client, r) {
   const codecheck = require('../codecheck');
   const rows = db.prepare(`SELECT * FROM codes WHERE review_id = ? AND status = 'review'`).all(r.id);
   const product = products.get(r.product_id);
-  if (!rows.length || !product || suppliers.get(r.supplier_id)?.status !== 'approved') {
+  const house = r.supplier_id === 'house';
+  const from = house ? 'House stock' : `<@${r.supplier_id}>`;
+  if (!rows.length || !product || !(house || suppliers.get(r.supplier_id)?.status === 'approved')) {
     trust.setRecheck(r.id, { unchecked: 0 });
     if (rows.length) await editCard(client, r.card, reviewCard(trust.review(r.id), rows.length, '**Not re-checked:** the supplier or cape is gone, so the bot stopped. Approve or reject by hand.'));
     return;
@@ -137,12 +139,12 @@ async function recheckOne(client, r) {
   const p = product;
   const summary = `Re-checked: **${onSale}** on sale${good.length - onSale ? `, **${good.length - onSale}** passed and wait for approval` : ''}${bad.length ? `, **${bad.length}** failed (${bad.slice(0, 5).map((b) => b.why).join('; ')}${bad.length > 5 ? '; …' : ''})` : ''}${unknown ? `, **${unknown}** still couldn't be checked (${gaveUp ? 'the bot stopped trying, approve or reject by hand' : 'trying again later'})` : ''}.`;
   const review = trust.review(r.id);
-  const card = left ? reviewCard(review, left, summary) : new Card().text(`### Listing review #${r.id}`).text(`<@${r.supplier_id}>, **${p.label}** at **${usd(r.price_cents)}**\n${summary}\n-# Done by the bot, nothing to approve.`).payload();
+  const card = left ? reviewCard(review, left, summary) : new Card().text(`### Listing review #${r.id}`).text(`${from}, **${p.label}** at **${usd(r.price_cents)}**\n${summary}\n-# Done by the bot, nothing to approve.`).payload();
   if (!(await editCard(client, r.card, card))) {
     const msg = await guild.log(client, card, 'actions');
     if (msg) trust.setRecheck(r.id, { card: `${msg.channelId}:${msg.id}` });
   }
-  if (bad.some((b) => b.wrongItem)) await guild.log(client, new Card().text(`<@${r.supplier_id}> listed ${bad.filter((b) => b.wrongItem).length} code(s) as **${p.label}** that unlock a different cape (found on re-check). Consider \`/vet strike\`.`).payload(), 'suppliers');
+  if (bad.some((b) => b.wrongItem)) await guild.log(client, new Card().text(`${from} listed ${bad.filter((b) => b.wrongItem).length} code(s) as **${p.label}** that unlock a different cape (found on re-check).${house ? '' : ' Consider `/vet strike`.'}`).payload(), 'suppliers');
   await notifySupplier(client, r.supplier_id, t('supply.recheck_done', { product: p.label, live: onSale, waiting: good.length - onSale, failed: bad.length, unknown }));
   const sup = require('./suppliers');
   if (onSale) {

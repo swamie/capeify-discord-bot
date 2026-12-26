@@ -117,11 +117,15 @@ const isApproved = (id) => suppliers.get(id)?.status === 'approved';
 const agreedKey = (id) => `suprules.${id}`;
 const agreedAt = (id) => Number(setting.get(agreedKey(id))) || null;
 const canSell = (id) => isApproved(id) && Boolean(agreedAt(id));
+const isHouse = (id) => id === 'house';
+const nameFor = (id) => (isHouse(id) ? 'House stock' : `<@${id}>`);
 
 function parsePrice(raw) {
   const cents = parseUsd(raw);
   return cents === null || cents < Math.round(SHOP.minPriceUsd * 100) || cents > Math.round(SHOP.maxPriceUsd * 100) ? null : cents;
 }
+/** One code per line, the same code twice counts once. */
+const splitCodes = (text) => [...new Set(String(text).split(/\r?\n/).map((s) => s.trim()).filter(Boolean))];
 
 // ---------- slash command: /supply ----------
 async function command(interaction) {
@@ -153,10 +157,7 @@ async function command(interaction) {
     const p = products.get(pid);
     if (!p) return interaction.reply(note(t('common.error')));
     if (sub === 'remove') {
-      const n = codes.pull(uid, pid);
-      refreshShop(interaction.client);
-      refreshPanel(interaction.client, uid);
-      if (n) await logPull(interaction.client, uid, p, n, []);
+      const { count: n } = await pullStock(interaction.client, uid, p);
       return interaction.reply(note(t('supply.removed', { count: n, product: p.label })));
     }
     return setPrice(interaction, uid, p, parsePrice(interaction.options.getNumber('price')));
@@ -167,19 +168,33 @@ async function command(interaction) {
   }
 }
 
+/** Takes every code of one cape off sale. Codes in an open order come off if that order falls through. */
+async function pullStock(client, uid, p) {
+  const count = codes.pull(uid, p.id);
+  refreshShop(client);
+  refreshPanel(client, uid);
+  if (count) await logPull(client, uid, p, count, []);
+  return { count, reserved: codes.reservedFor(uid, p.id) };
+}
+
+/** Changes one cape's price. House stock has no wait between changes, so a mistyped price can be fixed at once. */
+function repriceStock(client, uid, p, cents) {
+  const from = codes.lowestOf(uid, p.id);
+  const wait = from === cents || isHouse(uid) ? 0 : prices.repriceWait(uid, p.id);
+  if (wait) return { wait };
+  const count = codes.reprice(uid, p.id, cents);
+  if (count && from !== cents) {
+    prices.repriced(uid, p.id);
+    prices.note(p.id, { uid, kind: 'price', from, to: cents, count });
+  }
+  refreshShop(client);
+  return { count, reserved: codes.reservedFor(uid, p.id) };
+}
 
 async function setPrice(interaction, uid, p, cents) {
   if (!cents) return interaction.reply(note(t('supply.bad_price', { min: usd(SHOP.minPriceUsd * 100), max: usd(SHOP.maxPriceUsd * 100) })));
-  const from = codes.lowestOf(uid, p.id);
-  const wait = from === cents ? 0 : prices.repriceWait(uid, p.id);
+  const { wait, count: n, reserved: busy } = repriceStock(interaction.client, uid, p, cents);
   if (wait) return interaction.reply(note(t('supply.price_wait', { product: p.label, time: humanTime(wait / 1000) })));
-  const n = codes.reprice(uid, p.id, cents);
-  if (n && from !== cents) {
-    prices.repriced(uid, p.id);
-    prices.note(p.id, { uid, kind: 'price', from, to: cents, count: n });
-  }
-  refreshShop(interaction.client);
-  const busy = codes.reservedFor(uid, p.id);
   await interaction.reply(note([t('supply.price_updated', { count: n, product: p.label }), n ? priceBreakdown(uid, p.id, cents) : supplierPricePair(cents), busy ? t('supply.price_reserved', { count: busy }) : ''].filter(Boolean).join('\n')));
   await refreshPanel(interaction.client, uid);
   if (n) await pingUndercut(interaction.client, p.id, cents, uid).catch((e) => console.warn('undercut', e.message));
@@ -537,7 +552,7 @@ async function logPull(client, uid, p, n, list) {
   prices.note(p.id, { uid, kind: 'pulled', count: n });
   const left = codes.listingsFor(uid).filter((r) => r.product_id === p.id).reduce((a, r) => a + r.count, 0);
   const shown = list.slice(0, 15).map(maskCode).join(', ');
-  await guild.log(client, new Card().text(t('supply.pulled_log', { mention: `<@${uid}>`, count: n, product: p.label, codes: shown ? ` (${shown}${list.length > 15 ? ', …' : ''})` : '', left })).payload(), 'suppliers');
+  await guild.log(client, new Card().text(t('supply.pulled_log', { mention: nameFor(uid), count: n, product: p.label, codes: shown ? ` (${shown}${list.length > 15 ? ', …' : ''})` : '', left })).payload(), 'suppliers');
 }
 
 async function pullPicked(interaction, uid, pid) {
@@ -893,69 +908,80 @@ function precheckListing(uid, { pid, cents, pasted }, { dry = false } = {}) {
     else if (row) already.push({ code: c, row });
     else raw.push(c);
   }
-  if (!raw.length) return { error: alreadyText(already) || t('supply.none_added') };
+  if (!raw.length) return { error: alreadyText(already) || t('supply.none_added'), already };
   const gate = vet.gate(uid, pid, cents, raw.length, { dry });
   if (gate.error) return { error: gate.error };
   return { raw, already, gate };
 }
 
-async function listCodes(interaction, uid, l) {
-  // Discord only lets the bot edit this message for 15 minutes; a long check posts the result in their desk instead.
-  const say = (txt) => interaction.editReply(asEdit(note(txt))).catch(() => notifySupplier(interaction.client, uid, txt));
+/**
+ * Checks pasted codes and puts the good ones on sale. uid is a supplier, or 'house' for Capeify's own stock.
+ * Returns { error, already? } or { added, skipped, failed: [why], held, already: [{ code, row }], status }.
+ * l.added is set once codes are listed, so a caller can tell how far it got if something throws after that.
+ */
+async function listStock(client, uid, l, { onProgress = null, onRetry = null } = {}) {
   const { pid, cents } = l;
   const pre = precheckListing(uid, l);
   if (pre.error) {
     console.log(`Listing: ${uid} stopped before checking: ${pre.error.split('\n')[0].slice(0, 120)}`);
-    return say(pre.error);
+    return { error: pre.error, already: pre.already };
   }
   const { already, gate: g } = pre;
   for (const c of pre.raw) {
     const row = codes.find(c);
     if (row && row.status === 'removed' && row.supplier_id === uid) codes.forget(row.id);
   }
-  let lastEdit = Date.now();
-  const retrying = async (count) => {
-    lastEdit = Date.now();
-    await interaction.editReply(asEdit(note(t('supply.checking_retry', { count })))).catch(() => {});
-  };
-  const progress = async (done, total) => {
-    if (!done || Date.now() - lastEdit < 8000) return;
-    lastEdit = Date.now();
-    await interaction.editReply(asEdit(note(t('supply.checking_progress', { done, count: total, time: humanTime(codecheck.estimateSeconds(total - done)) })))).catch(() => {});
-  };
   let chk;
   try {
-    chk = await codecheck.checkListing(pid, pre.raw, progress, retrying);
+    chk = await codecheck.checkListing(pid, pre.raw, onProgress, onRetry);
   } catch (e) {
     if (g.reviewId) trust.dropReview(g.reviewId);
     throw e;
   }
-  if (!isApproved(uid)) {
+  if (!isHouse(uid) && !isApproved(uid)) {
     if (g.reviewId) trust.dropReview(g.reviewId);
-    return say(t('supplier.not_supplier'));
+    return { error: t('supplier.not_supplier') };
   }
   console.log(`Listing: ${uid} checked ${pre.raw.length}: ${chk.good.length} good, ${chk.bad.length} failed, ${chk.unknown.length} unchecked`);
   const list = chk.good;
   const p = products.get(pid);
   if (chk.bad.length) {
     const wrong = chk.bad.filter((b) => b.wrongItem);
-    await guild.log(interaction.client, new Card().text(`<@${uid}> tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? '\n**Listed as the wrong cape.** Consider `/vet strike`.' : ''}`).payload(), 'suppliers');
+    await guild.log(client, new Card().text(`${nameFor(uid)} tried to list ${chk.bad.length} ${p?.label} code(s) that failed the check:\n${capLines(chk.bad.map((b) => `- ${b.why}`), 3000)}${wrong.length ? `\n**Listed as the wrong cape.**${isHouse(uid) ? '' : ' Consider `/vet strike`.'}` : ''}`).payload(), 'suppliers');
   }
   const { added, skipped } = list.length ? codes.add(pid, uid, cents, list, g.status, g.reviewId || null) : { added: 0, skipped: 0 };
   l.added = added;
-  await vet.afterAdd(interaction.client, g, added);
-  const held = chk.unknown.length ? await vet.holdUnchecked(interaction.client, uid, pid, cents, chk.unknown, chk.unknownWhy) : 0;
+  await vet.afterAdd(client, g, added);
+  const held = chk.unknown.length ? await vet.holdUnchecked(client, uid, pid, cents, chk.unknown, chk.unknownWhy) : 0;
   if (added && g.status === 'available') prices.note(pid, { uid, kind: 'listed', to: cents, count: added });
-  refreshShop(interaction.client);
-  refreshPanel(interaction.client, uid);
-  if (added && g.status === 'available') pingUndercut(interaction.client, pid, cents, uid).catch(() => {});
-  const skippedTxt = skipped ? t('supply.skipped', { count: skipped }) : '';
-  const failedTxt = chk.bad.length ? `\n${t('supply.check_failed', { count: chk.bad.length, list: capLines(chk.bad.map((b) => `- ${b.why}`), 1500) })}` : '';
-  const heldTxt = held ? `\n${t('supply.check_held', { count: held })}` : '';
-  const alreadyTxt = already.length ? `\n${alreadyText(already)}` : '';
+  refreshShop(client);
+  refreshPanel(client, uid);
+  if (added && g.status === 'available') pingUndercut(client, pid, cents, uid).catch(() => {});
+  return { added, skipped, failed: chk.bad.map((b) => b.why), held, already, status: g.status };
+}
+
+async function listCodes(interaction, uid, l) {
+  // Discord only lets the bot edit this message for 15 minutes; a long check posts the result in their desk instead.
+  const say = (txt) => interaction.editReply(asEdit(note(txt))).catch(() => notifySupplier(interaction.client, uid, txt));
+  let lastEdit = Date.now();
+  const onRetry = async (count) => {
+    lastEdit = Date.now();
+    await interaction.editReply(asEdit(note(t('supply.checking_retry', { count })))).catch(() => {});
+  };
+  const onProgress = async (done, total) => {
+    if (!done || Date.now() - lastEdit < 8000) return;
+    lastEdit = Date.now();
+    await interaction.editReply(asEdit(note(t('supply.checking_progress', { done, count: total, time: humanTime(codecheck.estimateSeconds(total - done)) })))).catch(() => {});
+  };
+  const r = await listStock(interaction.client, uid, l, { onProgress, onRetry });
+  if (r.error) return say(r.error);
+  const skippedTxt = r.skipped ? t('supply.skipped', { count: r.skipped }) : '';
+  const failedTxt = r.failed.length ? `\n${t('supply.check_failed', { count: r.failed.length, list: capLines(r.failed.map((why) => `- ${why}`), 1500) })}` : '';
+  const heldTxt = r.held ? `\n${t('supply.check_held', { count: r.held })}` : '';
+  const alreadyTxt = r.already.length ? `\n${alreadyText(r.already)}` : '';
   const newHold = Math.max(TR.newSupplierHoldHours || 0, SHOP.supplierHoldHours || 0);
   const holdnote = newHold > 0 ? ' and their money is held a bit longer' : '';
-  return say(t(g.status === 'review' && added ? 'supply.added_review' : 'supply.added', { added, prices: supplierPricePair(cents), skipped: skippedTxt, holdnote }) + failedTxt + heldTxt + alreadyTxt);
+  return say(t(r.status === 'review' && r.added ? 'supply.added_review' : 'supply.added', { added: r.added, prices: supplierPricePair(l.cents), skipped: skippedTxt, holdnote }) + failedTxt + heldTxt + alreadyTxt);
 }
 
 async function handle(interaction) {
@@ -993,7 +1019,7 @@ async function handle(interaction) {
     const l = {
       pid: Number(interaction.fields.getStringSelectValues('product')[0]),
       cents: parsePrice(interaction.fields.getTextInputValue('price')),
-      pasted: [...new Set(interaction.fields.getTextInputValue('codes').split(/\r?\n/).map((s) => s.trim()).filter(Boolean))],
+      pasted: splitCodes(interaction.fields.getTextInputValue('codes')),
     };
     const pre = precheckListing(uid, l, { dry: true });
     if (pre.error) return interaction.reply(note(pre.error));
@@ -1192,4 +1218,4 @@ async function removeSupplier(client, g, uid, byId) {
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { refreshRulesCards, refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, supplierPricePair, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { cashoutCard, salesPage, breakdownLine, panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { listStock, repriceStock, pullStock, parsePrice, splitCodes, maskCode, statusWhy: STATUS_WHY, refreshRulesCards, refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, supplierPricePair, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { cashoutCard, salesPage, breakdownLine, panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
