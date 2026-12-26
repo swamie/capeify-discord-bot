@@ -2,7 +2,7 @@
 
 capeify.com is behind Cloudflare (proxied) and points at this server, where nginx passes it to the old site on port 3000. These steps point it at the bot instead. DNS does not change.
 
-The site opens in maintenance mode, because `store.maintenance` in `config.json` is `true`. The dashboard works straight away.
+To start with the shop closed, set `store.maintenance` in `config.json` to `true` first. The dashboard works either way.
 
 ## Steps
 
@@ -38,7 +38,7 @@ The site opens in maintenance mode, because `store.maintenance` in `config.json`
    ```
    Keep the `cloudflare-only.conf` include. Without it anyone could send their own `CF-Connecting-IP` and get around the limits. Then `sudo nginx -t && sudo systemctl reload nginx`.
 8. Check that capeify.com shows the maintenance page, that the dashboard asks for the Cloudflare login, and that `curl http://127.0.0.1:8080/api/admin/report` answers 403.
-9. To open the shop, set `store.maintenance` to `false` and restart the bot. Buy the cheapest cape to test it.
+9. If you started closed, set `store.maintenance` to `false` and restart the bot. Buy the cheapest cape to test it.
 
 ## Going back
 

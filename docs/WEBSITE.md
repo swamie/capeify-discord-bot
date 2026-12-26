@@ -32,7 +32,7 @@ The website store is the Discord shop as a website. It runs inside the bot. It s
 
 ## Maintenance mode
 
-`store.maintenance` in `config.json` puts the website behind a maintenance page. It is on right now.
+`store.maintenance` in `config.json` puts the website behind a maintenance page.
 
 It is separate from the Discord `/maintenance` command. The Discord shop stays open.
 
@@ -72,8 +72,6 @@ The store only runs if `STORE_PORT` is set in `.env` or `store.enabled` is `true
 
 ## The old site
 
-Until the switch in `DEPLOY-STORE.md` is done, capeify.com is a separate Next.js app on the same server: `~/enderwebsite123/capeify-preview`, service `capeify-preview`. It is not in this repo.
-
-It has been in maintenance mode since 26 December 2026, through `MAINTENANCE_MODE=1` in its `.env.local`. It had no unsold codes and no open orders on that day.
+capeify.com moved to this store on 26 December 2026. Before that it was a separate Next.js app on the same server: `~/enderwebsite123/capeify-preview`, service `capeify-preview`. It is not in this repo. It still runs on port 3000, in maintenance mode, so nginx can be pointed back at it.
 
 The new site does not carry over card and PayPal payments, discount codes or referral counting. Creators' links (`capeify.com/<name>`) still open the shop.
