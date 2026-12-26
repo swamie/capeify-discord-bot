@@ -983,6 +983,7 @@ function replaceById(orderId, codeId) {
       soldTo = { supplierId: row.supplier_id, price: row.price_cents, share, hold, immediate };
     }
     sales.record(row, o, soldTo?.share ?? 0, true);
+    sales.splitFee(orderId);
     return { code: codes.reveal(row), n: orderCodes(orderId).findIndex((c) => c.id === row.id) + 1, clawed, back, supplier: bad.supplier_id, bad, order: o, soldTo };
   });
 }

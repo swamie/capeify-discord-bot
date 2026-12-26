@@ -146,6 +146,7 @@
     renderHero();
     renderGrid();
     if (first) {
+      if (location.hash === '#orders') $('orders').scrollIntoView();
       renderCreators();
       renderVouches();
     }

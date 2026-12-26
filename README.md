@@ -92,7 +92,7 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 |---|---|
 | Customer role | Every Discord buyer gets the role in `config.json` > `shop.customerRoleId`. Earlier buyers are caught up at start. Website buyers have no Discord account, so they don't get it. |
 | Automatic vouch | If a buyer hasn't vouched 24 hours after delivery (`shop.autoVouchHours`, 0 turns it off), the bot posts the sale in the vouches channel, marked as automatic and without the buyer's name. A real vouch later replaces it. It isn't shown on the website. |
-| Staff sales | Sales by anyone with the staff role or Administrator, and codes listed on the dashboard, are left out of `/wallet`, "Capeify kept" in `/stats summary` and earnings on the dashboard, along with the fees on them. Each sale keeps what its seller was at the time. |
+| Staff sales | Sales by anyone with the staff role or Administrator, and codes listed on the dashboard, are left out of `/wallet`, "Capeify kept" in `/stats summary` and earnings on the dashboard, along with the fees on them. Each sale keeps what its seller was at the time; sales from before this existed are sorted once, by who is staff at the first start. |
 | Undercut pings | A supplier is only pinged when a new price is now the first to sell. |
 
 ## Website store

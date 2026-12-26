@@ -440,7 +440,7 @@
     const n = c.groups.reduce((a, g) => a + g.count, 0);
     const mine = (state) => c.ours.reduce((a, r) => a + (r.state === state ? r.count : 0), 0);
     const [reserved, inReview] = [c.reserved - mine('reserved'), c.inReview - mine('review')];
-    const waiting = [reserved ? `${num(reserved)} supplier codes reserved` : '', inReview ? `${num(inReview)} supplier codes pending verification` : '', c.active ? '' : 'not listed'].filter(Boolean);
+    const waiting = [reserved ? `${count(reserved, 'supplier code')} reserved` : '', inReview ? `${count(inReview, 'supplier code')} pending verification` : '', c.active ? '' : 'not listed'].filter(Boolean);
     const row = el('div', 'stock-row',
       el('div', 'stock-top', el('b', '', c.name), el('span', '', n ? `${num(n)} in stock, from ${money(c.groups[0].buyerCents)}` : 'Sold out')),
       waiting.length ? el('p', 'sub', waiting.join(', ')) : null);

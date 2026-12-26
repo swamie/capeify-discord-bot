@@ -95,13 +95,19 @@ function walletText() {
 }
 
 /** Marks which suppliers are staff right now, so their next sales are left out of what Capeify made. */
-async function syncStaffSellers(client) {
-  const gid = process.env.GUILD_ID || client.guilds.cache.first()?.id;
+async function syncStaffSellers(client, ids = suppliers.sellers()) {
+  const gid = process.env.GUILD_ID || client.guilds?.cache?.first()?.id;
   const g = gid && (await client.guilds.fetch(gid).catch(() => null));
   if (!g) return;
-  for (const id of suppliers.sellers()) {
+  let all = true;
+  for (const id of ids) {
     const m = await g.members.fetch({ user: id, force: true }).catch((e) => (e?.code === 10007 ? 'left' : null));
     if (m) suppliers.setStaff(id, m !== 'left' && guild.isStaff(m));
+    else all = false;
+  }
+  if (all && ids.length === suppliers.sellers().length && !setting.get('staffsales.past')) {
+    sales.markPastStaff();
+    setting.set('staffsales.past', '1');
   }
 }
 

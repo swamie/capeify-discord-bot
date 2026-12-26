@@ -389,8 +389,6 @@ const orders = {
       if (rows.length < o.quantity) return { order: o, codes: rows, short: true };
       const t = now();
       const shares = [];
-      const sub = rows.reduce((s, c) => s + c.price_cents, 0);
-      const byStaff = rows.reduce((s, c) => s + (suppliers.isStaff(c.supplier_id) ? c.price_cents : 0), 0);
       for (const c of rows) {
         db.prepare(`UPDATE codes SET status = 'sold', sold_at = ?, pending_price_cents = NULL WHERE id = ?`).run(t, c.id);
         if (c.supplier_id !== 'house') {
@@ -404,7 +402,8 @@ const orders = {
           sales.record({ ...c, sold_at: t }, o, share);
         } else sales.record({ ...c, sold_at: t }, o, 0);
       }
-      db.prepare(`UPDATE orders SET status = 'delivered', paid_at = ?, staff_fee_cents = ? WHERE id = ?`).run(t, sub ? Math.round(((o.fee_cents || 0) * byStaff) / sub) : 0, id);
+      db.prepare(`UPDATE orders SET status = 'delivered', paid_at = ? WHERE id = ?`).run(t, id);
+      sales.splitFee(id);
       db.prepare(`INSERT INTO customers (user_id, spent_cents, orders) VALUES (?, ?, 1)
         ON CONFLICT(user_id) DO UPDATE SET spent_cents = spent_cents + excluded.spent_cents, orders = orders + 1`).run(o.user_id, o.total_cents);
       return { order: orders.get(id), codes: rows, shares };
@@ -417,9 +416,10 @@ const orders = {
   markTold: (id) => db.prepare('UPDATE orders SET told_at = ? WHERE id = ? AND told_at IS NULL').run(now(), id),
   claimVouchAsk: (id) => db.prepare(`UPDATE orders SET vouch_asked_at = ? WHERE id = ? AND vouch_asked_at IS NULL
     AND status = 'delivered' AND COALESCE(vouched, 0) = 0`).run(now(), id).changes > 0,
-  /** Delivered orders with no vouch: paid between the two times, at least one good code, nothing reported and waiting. */
+  /** Orders with no vouch whose buyer got their codes between the two times, with at least one good code and nothing reported and waiting. */
   unvouched: (from, to) => db.prepare(`SELECT o.*, (SELECT COUNT(*) FROM codes c WHERE c.order_id = o.id AND c.status = 'sold') good FROM orders o
-    WHERE o.status = 'delivered' AND COALESCE(o.vouched, 0) = 0 AND o.auto_vouch IS NULL AND o.paid_at >= ? AND o.paid_at < ? AND good > 0
+    WHERE o.status = 'delivered' AND COALESCE(o.vouched, 0) = 0 AND o.auto_vouch IS NULL
+      AND CASE o.source WHEN 'web' THEN o.paid_at ELSE o.told_at END BETWEEN ? AND ? AND good > 0
       AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.order_id = o.id AND r.status IN ('open', 'handling')) ORDER BY o.id`).all(from, to),
   claimAutoVouch: (id) => db.prepare(`UPDATE orders SET auto_vouch = '' WHERE id = ? AND auto_vouch IS NULL AND COALESCE(vouched, 0) = 0`).run(id).changes > 0,
   setAutoVouch: (id, messageId) => db.prepare('UPDATE orders SET auto_vouch = ? WHERE id = ?').run(messageId, id),
@@ -448,7 +448,8 @@ const suppliers = {
   /** Listed by a staff member, or on the dashboard as house stock. */
   isStaff: (id) => id === 'house' || Boolean(suppliers.get(id)?.staff),
   setStaff: (id, on) => db.prepare('UPDATE suppliers SET staff = ? WHERE user_id = ?').run(on ? 1 : 0, id),
-  sellers: () => db.prepare(`SELECT user_id FROM suppliers WHERE status = 'approved'`).all().map((r) => r.user_id),
+  /** Everyone who sells or has sold. */
+  sellers: () => db.prepare(`SELECT user_id FROM suppliers WHERE status = 'approved' OR user_id IN (SELECT supplier_id FROM sales)`).all().map((r) => r.user_id),
   setStatus: (id, status) =>
     db.prepare(`INSERT INTO suppliers (user_id, status, created_at) VALUES (?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET status = excluded.status`).run(id, status, now()),
@@ -716,6 +717,14 @@ const sales = {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(code.sold_at || now(), order.id, code.id, code.product_id, p?.name || null, code.supplier_id,
       order.user_id, code.price_cents, supplierCents, code.price_cents - supplierCents, order.coin, order.source || 'discord', replacement ? 1 : 0, suppliers.isStaff(code.supplier_id) ? 1 : 0);
   },
+  /** The part of an order's service fee that belongs to staff sales, by price. An order with no good code left keeps what it had. */
+  splitFee: (orderId) => db.prepare(`UPDATE orders SET staff_fee_cents = COALESCE((SELECT ROUND(orders.fee_cents * 1.0 * SUM(CASE WHEN staff THEN price_cents ELSE 0 END) / SUM(price_cents))
+    FROM sales WHERE order_id = orders.id AND bad = 0), staff_fee_cents) WHERE id = ?`).run(orderId),
+  /** Sales from before sellers were marked as staff, sorted by who is staff now. */
+  markPastStaff: () => tx(() => {
+    db.exec('UPDATE sales SET staff = 1 WHERE supplier_id IN (SELECT user_id FROM suppliers WHERE staff = 1)');
+    for (const { id } of db.prepare('SELECT DISTINCT order_id id FROM sales WHERE staff = 1').all()) sales.splitFee(id);
+  }),
   markBad: (codeId) => db.prepare('UPDATE sales SET bad = 1 WHERE code_id = ?').run(codeId),
   /** codes.house and orders.fees are Capeify's earnings, so they leave staff sales out. Everything else counts every sale. */
   stats(from, to = now()) {

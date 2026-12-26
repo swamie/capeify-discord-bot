@@ -48,7 +48,7 @@ function sold({ buyer = `${1000 + ++n}`, source = 'discord', ago = 0, qty = 1 } 
   codes.add(pid, 'S', 1000, Array.from({ length: qty }, () => `AFTER-${++n}`));
   const o = orders.reserve(buyer, pid, qty, 'ltc', 30, { source });
   orders.fulfill(o.id);
-  db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(Date.now() - ago, o.id);
+  db.prepare('UPDATE orders SET paid_at = ?1, told_at = ?1 WHERE id = ?2').run(Date.now() - ago, o.id);
   return orders.get(o.id);
 }
 
@@ -109,6 +109,7 @@ test('no automatic vouch for orders that vouched, are reported, were refunded or
   assert.equal(orders.get(old.id).auto_vouch, null);
 
   setting.set('autovouch.from', Date.now() - 40 * HOUR);
+  orders.update(sold({ ago: 25 * HOUR }).id, { told_at: null }); // paid, but the codes never reached the buyer
   vouches.claim(sold({ ago: 25 * HOUR }), 'hi', 'x');
   const reported = sold({ ago: 25 * HOUR });
   const code = codes.forOrder(reported.id)[0];
@@ -138,6 +139,39 @@ test('sellers with the staff role are marked staff, and unmarked when they lose 
   roles.delete('701');
   await stats.syncStaffSellers(client);
   assert.equal(suppliers.isStaff('701'), false, 'left the server');
+});
+
+test('sales from before the update are sorted once every seller could be looked up, fees included', async () => {
+  setting.set('staffsales.past', null);
+  for (const s of ['711', '712']) suppliers.setStatus(s, 'approved');
+  const make = (by) => { codes.add(pid, by, 1000, [`PAST-${++n}`]); const o = orders.reserve(`p${n}`, pid, 1, 'ltc', 30); orders.fulfill(o.id); return o.id; };
+  const a = make('711');
+  const b = make('712');
+  const h = make('house');
+  db.exec("UPDATE orders SET staff_fee_cents = 0; UPDATE suppliers SET status = 'removed' WHERE user_id = '711'");
+  roles.set('711', new Map([['777', 1]]));
+  const { fetch } = client.guilds;
+  client.guilds.fetch = async () => { const g = await fetch(); return { members: { fetch: async (q) => { if (q.user === '712') throw new Error('503'); return g.members.fetch(q); } } }; };
+  await stats.syncStaffSellers(client);
+  assert.equal(orders.get(h).staff_fee_cents, 0, 'waits until everyone is known');
+  client.guilds.fetch = fetch;
+  await stats.syncStaffSellers(client);
+  assert.deepEqual([a, b, h].map((id) => orders.get(id).staff_fee_cents === orders.get(id).fee_cents), [true, false, true]);
+  const s = require('../src/db').sales.stats(0, Date.now() + 1000);
+  assert.deepEqual([s.codes.house, s.orders.fees, s.staff.n], [100, orders.get(b).fee_cents, 2]);
+});
+
+test('a replacement from the other kind of seller moves the fee with it', () => {
+  suppliers.setStatus('721', 'approved');
+  suppliers.setStatus('722', 'approved');
+  suppliers.setStaff('721', true);
+  codes.add(pid, '721', 1000, ['SWAP-1']);
+  const o = orders.reserve('swap', pid, 1, 'ltc', 30);
+  orders.fulfill(o.id);
+  assert.equal(orders.get(o.id).staff_fee_cents, o.fee_cents);
+  codes.add(pid, '722', 1000, ['SWAP-2']);
+  assert.ok(shop.replaceCode(o.id, 1).code);
+  assert.equal(orders.get(o.id).staff_fee_cents, 0);
 });
 
 test('a lower price only pings suppliers when it is the one that sells first', async () => {

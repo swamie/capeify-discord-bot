@@ -855,6 +855,7 @@ async function handleTicket(interaction) {
     const role = guild.get('supplierRole');
     if (role) await interaction.guild.members.fetch(target).then((m) => m.roles.add(role)).catch(() => {});
     await interaction.update({ ...asEdit(applicationCard(target, appData(interaction.channel.id), t('apply.accepted', { staff: `<@${uid}>`, time: stamp() })).payload()), attachments: [] });
+    require('./stats').syncStaffSellers(client, [target]).catch(() => {});
     await interaction.channel.send({ ...rulesCard(target).payload(), allowedMentions: { users: [target] } });
     await interaction.channel.send({ content: t('apply.accepted_ping', { mention: `<@${target}>` }), allowedMentions: { users: [target] } });
     const who = await client.users.fetch(target).catch(() => null);
@@ -1015,7 +1016,9 @@ async function handle(interaction) {
     if (ok && role) await interaction.guild.members.fetch(target).then((m) => m.roles.add(role)).catch(() => {});
     const u = await interaction.client.users.fetch(target).catch(() => null);
     if (u) await u.send(asEdit(note(t(ok ? 'supplier.approved_dm' : 'supplier.denied_dm', vars())))).catch(() => {});
-    return interaction.update(asEdit(new Card().text(`${ok ? 'Approved' : 'Denied'} <@${target}> by <@${uid}>`).payload()));
+    await interaction.update(asEdit(new Card().text(`${ok ? 'Approved' : 'Denied'} <@${target}> by <@${uid}>`).payload()));
+    if (ok) require('./stats').syncStaffSellers(interaction.client, [target]).catch(() => {});
+    return;
   }
   if (id.startsWith('sup:addmodal:')) {
     if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
