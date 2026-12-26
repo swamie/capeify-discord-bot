@@ -11,7 +11,9 @@
     "payoutAutoRefund": false,
     "minPayoutUsd": 10,
     "minPriceUsd": 0.01,
-    "maxPriceUsd": 5000
+    "maxPriceUsd": 5000,
+    "customerRoleId": "1475274495895011549",
+    "autoVouchHours": 24
   },
   "codeCheck": {
     "url": "",

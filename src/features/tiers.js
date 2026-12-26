@@ -25,6 +25,24 @@ async function applyTier(guild, userId) {
   }
 }
 
+/** Gives a buyer the customer role. Runs after each purchase; the hourly catch-up only tries buyers who never got it. */
+async function giveCustomerRole(client, userId) {
+  const role = config.shop.customerRoleId;
+  if (!role || String(userId).startsWith('web:')) return false; // a website buyer has no Discord account
+  const gid = process.env.GUILD_ID || client.guilds?.cache?.first()?.id;
+  const guild = gid && (await client.guilds.fetch(gid).catch(() => null));
+  const member = guild && (await guild.members.fetch(userId).catch(() => null));
+  if (!member) return false;
+  await member.roles.add(role);
+  customers.roleGiven(userId);
+  return true;
+}
+
+/** Buyers from before the role existed here, or whose turn failed. Someone who left the server is tried again. */
+async function catchUpCustomerRoles(client) {
+  for (const id of customers.withoutRole()) await giveCustomerRole(client, id).catch((e) => console.warn(`Customer role for ${id}:`, e.message));
+}
+
 async function handle(interaction) {
   if (interaction.customId !== 'tiers:check') return;
   const c = customers.get(interaction.user.id);
@@ -33,4 +51,4 @@ async function handle(interaction) {
   return interaction.reply(note(t('tiers.mine', { spent: usd(c.spent_cents), orders: c.orders, tier: cur ? cur.name : t('tiers.none'), next: nextTxt })));
 }
 
-module.exports = { applyTier, tierFor, handle };
+module.exports = { applyTier, giveCustomerRole, catchUpCustomerRoles, tierFor, handle };

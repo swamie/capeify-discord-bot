@@ -8,7 +8,7 @@ const { products, orders, codes, customers, vouches, setting, db, tx, trust, sal
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
 const payments = require('../payments');
-const { applyTier } = require('./tiers');
+const { applyTier, giveCustomerRole } = require('./tiers');
 const codecheck = require('../codecheck');
 const funds = require('./funds');
 const prices = require('./prices');
@@ -491,6 +491,7 @@ async function deliver(client, orderId, { force = false } = {}) {
 
   await dmSupplierShares(client, res.shares, p, o.id);
 
+  await giveCustomerRole(client, o.user_id).catch((e) => console.error(`order #${o.id} customer role`, e.message));
   if (ch?.guild) await applyTier(ch.guild, o.user_id).catch((e) => console.error('tier', e.message));
   await guild.log(client, new Card().text(`Delivered order #${o.id} to ${buyerTag(o.user_id)}, ${o.quantity}x ${p?.label}, ${usdExact(o.total_cents)}, codes sent privately (${how.dmOk ? 'DM' : 'no DM'}${how.reveal ? ' + reveal button' : ''})`).payload(), 'orders');
   refreshShop(client);
@@ -840,12 +841,50 @@ async function addVouch(client, o, by, comment, shown = comment) {
     // The nonce stops Discord posting it twice when a send that looked failed had in fact gone through.
     const msg = await ch.send({ ...card.payload(), nonce: `vouch-${o.id}`, enforceNonce: true });
     vouches.setMessage(number, msg.id);
+    const { auto_vouch: auto } = orders.get(o.id);
+    if (auto) await ch.messages.delete(auto).catch(() => {}); // the buyer's own words replace the automatic post
   } catch (e) {
     console.error(`order #${o.id} vouch`, e.message);
     vouches.giveBack(number);
     return { error: 'failed' };
   }
   return { number, channelId: ch.id };
+}
+
+function autoVouchCard(o) {
+  return new Card().banner('strip-vouch')
+    .text([t('vouch.auto_header', { brand: t('brand.name') }), t('vouch.card_item', { qty: o.good, product: products.get(o.product_id)?.label || 'cape' })].join('\n'))
+    .divider()
+    .text(t('vouch.auto_body', { hours: AUTO_VOUCH_HOURS }))
+    .text(t('vouch.card_footer', { date: `<t:${Math.floor(o.paid_at / 1000)}:D>` }));
+}
+
+const AUTO_VOUCH_HOURS = Number(SHOP.autoVouchHours) || 0;
+/**
+ * Posts the sale in the vouches channel when the buyer hasn't vouched in time. It says it is automatic and doesn't name the buyer.
+ * Orders already past their time when this first runs are left alone, so old sales don't flood the channel.
+ */
+async function autoVouches(client, at = Date.now()) {
+  const chId = guild.get('vouches');
+  if (!AUTO_VOUCH_HOURS || !chId) return 0;
+  const due = at - AUTO_VOUCH_HOURS * 3600000;
+  if (!setting.get('autovouch.from')) setting.set('autovouch.from', due);
+  const list = orders.unvouched(Number(setting.get('autovouch.from')), due);
+  const ch = list.length && (await client.channels.fetch(chId).catch(() => null));
+  if (!ch) return 0;
+  let posted = 0;
+  for (const o of list) {
+    if (!orders.claimAutoVouch(o.id)) continue;
+    try {
+      const msg = await ch.send({ ...autoVouchCard(o).payload(), nonce: `autovouch-${o.id}`, enforceNonce: true });
+      orders.setAutoVouch(o.id, msg.id);
+      posted++;
+    } catch (e) {
+      console.error(`order #${o.id} automatic vouch`, e.message);
+      orders.setAutoVouch(o.id, null);
+    }
+  }
+  return posted;
 }
 
 const logVouch = (client, o, number, who) =>
@@ -1071,4 +1110,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
+module.exports = { autoVouches, redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };

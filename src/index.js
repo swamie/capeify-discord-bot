@@ -107,6 +107,13 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(safe(() => panels.checkTagEntries(client)), 5 * 60 * 1000);
   const tag = require('./features/tag');
   setTimeout(safe(() => tag.syncRole(client)), 60 * 1000);
+  const { syncStaffSellers } = require('./features/stats');
+  const { catchUpCustomerRoles } = require('./features/tiers');
+  safe(() => syncStaffSellers(client))();
+  setInterval(safe(() => syncStaffSellers(client)), 10 * 60 * 1000);
+  safe(() => catchUpCustomerRoles(client))();
+  setInterval(safe(() => catchUpCustomerRoles(client)), 60 * 60 * 1000);
+  setInterval(safe(() => shop.autoVouches(client)), 10 * 60 * 1000);
   setInterval(safe(() => tag.syncRole(client)), Math.max(5, config.giveaways?.tagRoleSyncMinutes || 30) * 60 * 1000);
 });
 

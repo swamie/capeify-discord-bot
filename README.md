@@ -86,6 +86,15 @@ Cape names use the server's own emojis, matched by name (Purple Heart Cape uses 
 - If a buyer hits **Get staff** on a delivered order, the supplier's money for that order is frozen automatically. Staff get Release/Freeze buttons in the staff log.
 - Tier roles update by themselves after every order based on total spend (`config.json` > `tiers`, add the role IDs).
 
+## After a sale
+
+| What | How |
+|---|---|
+| Customer role | Every Discord buyer gets the role in `config.json` > `shop.customerRoleId`. Earlier buyers are caught up at start. Website buyers have no Discord account, so they don't get it. |
+| Automatic vouch | If a buyer hasn't vouched 24 hours after delivery (`shop.autoVouchHours`, 0 turns it off), the bot posts the sale in the vouches channel, marked as automatic and without the buyer's name. A real vouch later replaces it. It isn't shown on the website. |
+| Staff sales | Sales by anyone with the staff role or Administrator, and codes listed on the dashboard, are left out of `/wallet`, "Capeify kept" in `/stats summary` and earnings on the dashboard, along with the fees on them. Each sale keeps what its seller was at the time. |
+| Undercut pings | A supplier is only pinged when a new price is now the first to sell. |
+
 ## Website store
 
 The Discord shop as a website, for capeify.com, built into the bot. Same process, same database, same stock, same order flow.
@@ -100,6 +109,7 @@ The Discord shop as a website, for capeify.com, built into the bot. Same process
 | Look | Same design as the old capeify.com (layout, colours, Outfit + Plus Jakarta Sans fonts, real cape textures). Old links like `/checkout?cape=home` still work. |
 | Email | Optional. With `RESEND_API_KEY` set, checkout asks for an email and the codes are emailed after delivery, like the old site. |
 | Vouches | After delivery the order page asks for a vouch, once per order. It is posted in the Discord vouches channel as "Website buyer". The home page shows the latest 3 vouches and `/vouches` shows all of them, from Discord and the site. |
+| Losing the page | The codes stay on the order's private link. The browser keeps the link under My orders, and the order page has Download codes and Copy link. |
 | Get staff | One message per order from the order page to the staff actions channel, with the staff ping. On a delivered order it is a report on each of its codes, like the ticket's report form: the supplier can't cash out until staff press Replace, Refund or Not valid on the card. A replacement code or a refund they are owed shows on their order page. The buyer is told to join the Discord with their order number. |
 | Limits | Visitors are counted by IPv4 address or IPv6 /64. Unpaid orders can hold 25 codes per visitor and 100 in all. In any 24 hours, a visitor can leave 20 orders unpaid and everyone together 400, then checkout refuses new ones. Without a payment, a visitor can send staff 2 messages in 24 hours and everyone together 10. Change them in `config.json` > `store`. |
 | Old links | `/reviews` goes to `/vouches`. Any page that doesn't exist goes to the home page, so creators' old links still work. |

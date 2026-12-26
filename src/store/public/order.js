@@ -112,6 +112,7 @@
         list.appendChild(li);
       });
     }
+    $('saveCodes').classList.toggle('hidden', !(v.codes || []).some((c) => c.code));
     $('vouchBox').classList.toggle('hidden', !v.canVouch || refunded);
     $('vouched').classList.toggle('hidden', !v.vouched);
     $('helpBtn').classList.toggle('hidden', v.problemSent || helpOpen);
@@ -132,6 +133,14 @@
     if (r.ok) render(r.data);
   }
 
+  $('saveCodes').addEventListener('click', () => {
+    const lines = ['Capeify ' + C.t('order_title', { ref: view.ref }), view.quantity + ' x ' + view.product, '', ...view.codes.filter((c) => c.code).map((c) => c.code), '', C.t('order_save') + ': ' + location.href, ''];
+    const a = C.el('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/plain' }));
+    a.download = 'capeify-order-' + view.ref + '.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
   $('copyLink').addEventListener('click', (e) => C.copyText(location.href, e.currentTarget));
   document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => {
     if (view) C.copyText(b.dataset.copy === 'amount' ? view.missing || view.amount : view.address, b);
@@ -180,6 +189,7 @@
   });
 
   C.loadCopy().then(async () => {
+    if (!token && C.savedOrders().length) return location.replace('/#orders');
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return setState(C.t('state_missing'), C.t('state_missing_body'));
     await refresh();
     if (view) C.saveOrder({ token, ref: view.ref, product: view.product, qty: view.quantity, at: view.createdAt });

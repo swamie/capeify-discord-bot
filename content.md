@@ -412,6 +412,13 @@ Your vouch couldn't be posted. Try again in a minute.
 ## vouch.website_buyer
 Website buyer
 
+## vouch.auto_header
+**{brand}** · Automatic vouch
+
+## vouch.auto_body
+> Verified purchase, delivered by the bot.
+-# Posted automatically because the buyer didn't leave a vouch within {hours} hours.
+
 ## vouch.card_header
 **{brand}** · Vouch #{number}
 
@@ -2326,10 +2333,13 @@ Something went wrong. Try again, or ask in our Discord.
 Order #{ref}
 
 ## web.order_private
-This page is private. Anyone with the link can see your codes, so don't share it.
+Refreshing or closing this page is safe. Your codes stay on this link and under My orders on this device. Keep the link private and save it if you switch device.
 
 ## web.order_save
 Save this link
+
+## web.save_codes
+Download codes
 
 ## web.order_copy_link
 Copy link

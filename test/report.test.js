@@ -38,7 +38,7 @@ async function wallet() {
   await commands.run({ commandName: 'wallet', user: { id: '9' }, member: { permissions: { has: () => true } }, options: { getSubcommand: () => null }, reply: async (p) => replies.push(p) });
   const text = JSON.stringify(replies[0].components.map((c) => c.toJSON()));
   const cents = (label) => Math.round(Number(text.match(new RegExp(`${label}\\$(\\d+\\.\\d\\d)`))[1]) * 100);
-  return { total: cents('# '), cut: cents('Our cut when suppliers sell a cape: \\*\\*'), fees: cents('Service fees buyers paid: \\*\\*'), own: cents('Capes we sold ourselves: \\*\\*') };
+  return { total: cents('# '), cut: cents('Our cut when suppliers sell a cape: \\*\\*'), fees: cents('Service fees buyers paid: \\*\\*') };
 }
 
 test('an empty shop gives zeros and one note, not an error', () => {
@@ -59,13 +59,17 @@ test('all time says exactly what /wallet says, with fees, house stock and a refu
   sale(at, { cents: 2000, qty: 2 });
   sale(at, { cents: 49 });
   sale(at, { from: 'house', cents: 700 });
+  suppliers.setStatus('T', 'approved');
+  suppliers.setStaff('T', true);
+  sale(at, { from: 'T', cents: 102500 });
   trust.clawBack(sale(at, { cents: 1500 }).codeIds[0]);
   const r = report(0).totals;
   const w = await wallet();
-  assert.deepEqual([r.keptCents, r.cutCents, r.feeCents, r.ownCents], [w.total, w.cut, w.fees, w.own]);
-  assert.equal(r.paidCents, r.keptCents + r.supplierCents + r.badCents, 'every dollar buyers paid is accounted for');
-  assert.equal(r.orders, 4);
-  assert.equal(r.codes, 4, 'the refunded code is not a sale');
+  assert.deepEqual([r.keptCents, r.cutCents, r.feeCents], [w.total, w.cut, w.fees]);
+  assert.equal(r.paidCents, r.keptCents + r.staffKeptCents + r.supplierCents + r.badCents, 'every dollar buyers paid is accounted for');
+  assert.equal(r.staffSalesCents, 103200);
+  assert.equal(r.orders, 5);
+  assert.equal(r.codes, 5, 'the refunded code is not a sale');
 });
 
 test('the days and the capes add up to the totals, by day and by week', () => {
@@ -130,7 +134,7 @@ test('money owed is balances, money on hold and open payout requests together', 
   sale(at, { cents: 10000 });
   sale(at, { cents: 2000 });
   db.prepare(`UPDATE ledger SET state = 'frozen' WHERE amount_cents = 1800`).run();
-  db.prepare('UPDATE suppliers SET balance_cents = balance_cents - 1800').run();
+  db.prepare('UPDATE suppliers SET balance_cents = balance_cents - 1800 WHERE user_id = \'S\'').run();
   suppliers.requestPayout('S', 4000, 'ltc', 'addr');
   const { money } = report(7);
   assert.deepEqual(money, { owedCents: 10800, paidOutCents: 0, requestedCents: 4000 });

@@ -1,5 +1,5 @@
 // The numbers behind the admin dashboard. Reads the same tables as /stats and /wallet, so they always agree.
-// Money kept by Capeify = service fees on delivered orders + the cut and house stock on sold codes (sales.stats).
+// Money kept by Capeify = service fees on delivered orders + the cut on sold codes, without sales by staff (sales.stats).
 const config = require('../../config.json');
 const { db, sales, products } = require('../db');
 const { withFee } = require('../fees');
@@ -22,11 +22,10 @@ const OUTCOME = `CASE WHEN o.status = 'delivered' THEN 'delivered' WHEN o.status
 
 function totals(from, to) {
   const s = sales.stats(from, to);
-  const own = db.prepare(`SELECT COALESCE(SUM(house_cents),0) c FROM sales WHERE supplier_id = 'house' AND ${SOLD}`).get(from, to).c;
   const buyers = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(orders > 1),0) again FROM (SELECT COUNT(*) orders, MAX(paid_at) last FROM orders
     WHERE status = 'delivered' AND paid_at < ? GROUP BY user_id) WHERE last >= ?`).get(to, from);
   return {
-    paidCents: s.orders.paid, keptCents: s.orders.fees + s.codes.house, feeCents: s.orders.fees, cutCents: s.codes.house - own, ownCents: own,
+    paidCents: s.orders.paid, keptCents: s.orders.fees + s.codes.house, feeCents: s.orders.fees, cutCents: s.codes.house, staffSalesCents: s.staff.gross, staffKeptCents: s.staff.kept,
     supplierCents: s.codes.suppliers, badCents: s.bad.cents, orders: s.orders.n, codes: s.codes.n, buyers: buyers.n, repeatBuyers: buyers.again,
     avgOrderCents: s.orders.n ? Math.round(s.orders.paid / s.orders.n) : 0,
   };
@@ -39,11 +38,11 @@ function timeline(from, to, weekly) {
   for (let d = start(from); d <= to; d += weekly ? WEEK : DAY) rows.set(d, { day: dayKey(d), paidCents: 0, keptCents: 0, orders: 0, codes: 0 });
   const byDay = (col) => `date(${col} / 1000, 'unixepoch') day`;
   const at = (day) => rows.get(start(Date.parse(`${day}T00:00:00Z`)));
-  for (const r of db.prepare(`SELECT ${byDay('paid_at')}, COUNT(*) n, SUM(total_cents) paid, SUM(COALESCE(fee_cents,0)) fees FROM orders WHERE ${PAID} GROUP BY day`).all(from, to)) {
+  for (const r of db.prepare(`SELECT ${byDay('paid_at')}, COUNT(*) n, SUM(total_cents) paid, SUM(COALESCE(fee_cents,0) - COALESCE(staff_fee_cents,0)) fees FROM orders WHERE ${PAID} GROUP BY day`).all(from, to)) {
     const d = at(r.day);
     d.paidCents += r.paid; d.keptCents += r.fees; d.orders += r.n;
   }
-  for (const r of db.prepare(`SELECT ${byDay('sold_at')}, COUNT(*) n, SUM(house_cents) house FROM sales WHERE ${SOLD} GROUP BY day`).all(from, to)) {
+  for (const r of db.prepare(`SELECT ${byDay('sold_at')}, COUNT(*) n, SUM(CASE WHEN staff THEN 0 ELSE house_cents END) house FROM sales WHERE ${SOLD} GROUP BY day`).all(from, to)) {
     const d = at(r.day);
     d.keptCents += r.house; d.codes += r.n;
   }
@@ -52,8 +51,8 @@ function timeline(from, to, weekly) {
 
 /** Every cape in the shop, plus any removed one that sold in the period, best seller first. */
 function capes(from, to) {
-  const sold = new Map(db.prepare(`SELECT product_id id, COUNT(*) n, SUM(price_cents) cents, SUM(house_cents) house FROM sales WHERE ${SOLD} GROUP BY product_id`).all(from, to).map((r) => [r.id, r]));
-  const fees = new Map(db.prepare(`SELECT product_id id, SUM(COALESCE(fee_cents,0)) c FROM orders WHERE ${PAID} GROUP BY product_id`).all(from, to).map((r) => [r.id, r.c]));
+  const sold = new Map(db.prepare(`SELECT product_id id, COUNT(*) n, SUM(price_cents) cents, SUM(CASE WHEN staff THEN 0 ELSE house_cents END) house FROM sales WHERE ${SOLD} GROUP BY product_id`).all(from, to).map((r) => [r.id, r]));
+  const fees = new Map(db.prepare(`SELECT product_id id, SUM(COALESCE(fee_cents,0) - COALESCE(staff_fee_cents,0)) c FROM orders WHERE ${PAID} GROUP BY product_id`).all(from, to).map((r) => [r.id, r.c]));
   const last = new Map(db.prepare('SELECT product_id id, MAX(sold_at) at FROM sales WHERE bad = 0 GROUP BY product_id').all().map((r) => [r.id, r.at]));
   const weeks = Math.max(1, (to - from) / WEEK);
   const shop = products.stock();

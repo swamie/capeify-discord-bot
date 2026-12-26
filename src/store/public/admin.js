@@ -260,7 +260,7 @@
       line.append(`from ${show(p[key])}`);
       return line;
     };
-    const parts = [[t.cutCents, 'supplier commission'], [t.feeCents, 'service fees'], [t.ownCents, 'own stock']].filter(([c]) => c);
+    const parts = [[t.cutCents, 'supplier commission'], [t.feeCents, 'service fees']].filter(([c]) => c);
     fill('tiles',
       tile('Total sales', money(t.paidCents), was('paidCents', money), { big: true }),
       tile('Capeify earnings', money(t.keptCents), was('keptCents', money), { big: true, extra: parts.map(([c, what]) => `${money(c)} ${what}`).join(', ') }),
@@ -271,6 +271,7 @@
     const b = (cents) => el('b', '', money(cents));
     fill('owed', 'Supplier earnings: ', b(t.supplierCents), '. Payouts: ', b(r.money.paidOutCents), '. ',
       ...(t.badCents ? ['Faulty codes: ', b(t.badCents), '. '] : []),
+      ...(t.staffSalesCents ? ['Staff sales (excluded from earnings): ', b(t.staffSalesCents), '. '] : []),
       'Current supplier balance: ', b(r.money.owedCents), ...(r.money.requestedCents ? [', including ', b(r.money.requestedCents), ' in pending payouts'] : []), '.');
   }
 
