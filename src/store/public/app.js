@@ -105,7 +105,7 @@
         img.alt = c.name;
         av.appendChild(img);
       } else {
-        av.appendChild(C.el('span', 'font-black blue of', c.name.slice(0, 1).toUpperCase()));
+        av.appendChild(C.el('span', 'font-black blue of', [...c.name][0].toUpperCase()));
       }
       a.appendChild(av);
       a.appendChild(C.el('p', 'text-sm font-bold text-white mb-0.5 of', c.name));

@@ -77,7 +77,7 @@
   C.vouchCard = (v) => {
     const card = C.el('div', 'vouch rounded-xl p-4');
     const top = C.el('div', 'flex items-center gap-2.5 mb-3');
-    top.appendChild(C.el('div', 'ini w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 of', v.name.slice(0, 1).toUpperCase()));
+    top.appendChild(C.el('div', 'ini w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 of', [...v.name][0].toUpperCase()));
     top.appendChild(C.el('span', 'text-xs font-bold text-white truncate of', v.name));
     top.appendChild(C.el('span', 'text-[11px] w30 ml-auto shrink-0 pj', new Date(v.at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })));
     card.appendChild(top);

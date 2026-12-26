@@ -384,3 +384,12 @@ test('maintenance: an order opened before the switch still loads, can be followe
     assert.match(v.codes[0].code, /^CODE-/);
   });
 });
+
+test('every cape on sale has its own picture', () => {
+  for (const name of ['Aurora Cape', 'Builder Cape', "Crafter's Cape", 'Copper Cape', 'Experience Cape', 'Followers Cape', 'Home Cape', 'Menace Cape', 'Moonlight Trail', 'Purple Heart Cape']) {
+    if (!products.all().some((p) => p.name === name)) products.add(name, '', '');
+  }
+  const list = store.catalog().filter((p) => /Cape$|Trail$/.test(p.name) && p.texture);
+  assert.ok(list.length >= 10);
+  assert.equal(new Set(list.map((p) => p.texture.join())).size, list.length);
+});
