@@ -357,8 +357,32 @@
     return /^(\d+\.?\d*|\.\d+)$/.test(s) ? Math.round(Number(s) * 100) : null;
   }
 
-  function oursLine(c, ours, answer) {
-    const total = ours.reduce((n, g) => n + g.count, 0);
+  /** One line for our codes on sale, one for those waiting for a check, and one for each price in open orders. */
+  function oursLines(ours) {
+    const rows = (state) => ours.filter((r) => r.state === state);
+    const line = (list, where, after = '') => {
+      if (!list.length) return null;
+      const [low, high] = [list[0].priceCents, list.at(-1).priceCents];
+      const at = low === high ? `at ${money(low)}` : `from ${money(low)} to ${money(high)}`;
+      return el('p', '', `${num(list.reduce((n, r) => n + r.count, 0))} of ours ${where} ${at}${after}`);
+    };
+    const after = (r) => (r.leaving ? ', off sale if the order falls through' : r.nextCents ? `, then ${money(r.nextCents)} if the order falls through` : '');
+    return el('div', '', line(rows('available'), 'on sale'), line(rows('review'), 'waiting for a check'), ...rows('reserved').map((r) => line([r], 'in open orders', after(r))));
+  }
+
+  function priceSays(d) {
+    const waiting = !d.inReview ? '' : d.inReview === d.count ? ', still waiting for a check' : `, ${num(d.inReview)} still waiting for a check`;
+    return [
+      d.count ? `${count(d.count, 'code')} now at ${money(d.priceCents)}${waiting}. Buyers pay ${money(buyerPays(d.priceCents))}.` : '',
+      d.reserved ? `Codes in open orders (${num(d.reserved)}) keep the old price unless the order falls through.` : '',
+    ].filter(Boolean).join(' ') || 'We have no codes of this cape left to change.';
+  }
+  const pullSays = (d) => [
+    d.count || !d.reserved ? `Took down ${count(d.count, 'code')}.` : '',
+    d.reserved ? `Codes in open orders (${num(d.reserved)}) come off if the order falls through.` : '',
+  ].filter(Boolean).join(' ');
+
+  function oursForm(c, answer) {
     const price = el('input');
     price.inputMode = 'decimal';
     price.placeholder = 'Price';
@@ -381,7 +405,7 @@
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      act('price', { productId: c.productId, price: price.value }, (d) => `${count(d.count, 'code')} now at ${money(d.priceCents)}. Buyers pay ${money(buyerPays(d.priceCents))}.${d.reserved ? ` Codes in open orders (${num(d.reserved)}) keep the old price unless the order falls through.` : ''}`);
+      act('price', { productId: c.productId, price: price.value }, priceSays);
     });
     let sure = false;
     down.addEventListener('click', () => {
@@ -392,22 +416,26 @@
         setTimeout(() => { sure = false; down.textContent = 'Take down'; down.classList.remove('risky'); }, 5000);
         return;
       }
-      act('pull', { productId: c.productId }, (d) => `Took down ${count(d.count, 'code')}.${d.reserved ? ` Codes in open orders (${num(d.reserved)}) come off too if the order falls through.` : ''}`);
+      act('pull', { productId: c.productId }, pullSays);
     });
-    const at = ours.length === 1 ? `at ${money(ours[0].priceCents)}` : `from ${money(ours[0].priceCents)} to ${money(ours.at(-1).priceCents)}`;
-    return el('div', 'ours', el('span', '', `${num(total)} of ours ${at}`), form);
+    return form;
   }
 
   function stockRow(c) {
     const n = c.groups.reduce((a, g) => a + g.count, 0);
-    const ours = c.groups.filter((g) => g.own);
-    const waiting = [c.reserved ? `${num(c.reserved)} in open orders` : '', c.inReview ? `${num(c.inReview)} waiting for a check` : '', c.active ? '' : 'not in the shop'].filter(Boolean);
+    const mine = (state) => c.ours.reduce((a, r) => a + (r.state === state ? r.count : 0), 0);
+    const [reserved, inReview] = [c.reserved - mine('reserved'), c.inReview - mine('review')];
+    const waiting = [reserved ? `${num(reserved)} from suppliers in open orders` : '', inReview ? `${num(inReview)} from suppliers waiting for a check` : '', c.active ? '' : 'not in the shop'].filter(Boolean);
     const row = el('div', 'stock-row',
       el('div', 'stock-top', el('b', '', c.name), el('span', '', n ? `${num(n)} for sale, buyers pay from ${money(c.groups[0].buyerCents)}` : 'Sold out')),
       waiting.length ? el('p', 'sub', waiting.join(', ')) : null);
     const answer = el('p', 'done-line', said.productId === c.productId ? said.text : '');
     answer.setAttribute('role', 'status');
-    if (ours.length) row.append(oursLine(c, ours, answer));
+    if (c.ours.length) {
+      // Codes in an open order that already come off afterwards have nothing left to change.
+      const canChange = c.ours.some((r) => r.state !== 'reserved' || !r.leaving);
+      row.append(el('div', 'ours', oursLines(c.ours), canChange ? oursForm(c, answer) : null));
+    }
     row.append(answer);
     if (n) {
       row.append(el('details', '', el('summary', '', `All prices (${num(c.groups.length)})`),

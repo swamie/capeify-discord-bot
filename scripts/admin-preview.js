@@ -82,6 +82,9 @@ tx(() => {
     if (i % 3 === 0) codes.add(c.id, 'house', PRICE[i] - 50, newCodes(4));
   });
   codes.add(capes[1].id, '501', 899, newCodes(3), 'review');
+  codes.add(capes[4].id, 'house', 649, newCodes(1));
+  orders.reserve('99998', capes[4].id, 1, 'ltc', 30);
+  codes.add(capes[4].id, 'house', 69, newCodes(2), 'review');
   orders.reserve('99999', capes[3].id, 2, 'ltc', 30);
   suppliers.requestPayout('501', 1000, 'ltc', 'preview');
 });
