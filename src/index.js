@@ -84,15 +84,18 @@ client.once(Events.ClientReady, async (c) => {
   await require('./features/trust').recoverReports(client, unfinished.reports).catch((e) => console.error('recoverReports', e));
   shop.refreshShop(client);
   shop.redoVouchCards(client).catch((e) => console.warn('Vouch cards:', e.message));
+  shop.fillVouchNames(client).catch((e) => console.warn('Vouch names:', e.message));
   supplierFeature.refreshRulesCards(client).catch((e) => console.warn('Supplier rules:', e.message));
 
   try {
     require('./store/server').start({
+      client,
       screen: (o) => shop.screenOrder(client, o, true, { maxTotalCents: o.total_cents }),
       provider: payments.active(),
       refresh: () => shop.refreshShop(client),
       log: (text) => guild.log(client, new Card().text(text).payload(), 'orders').catch(() => {}),
-      nameOf: (id) => { const u = client.users.cache.get(id); return u ? (u.globalName || u.username) : null; },
+      vouch: (o, comment) => shop.webVouch(client, o, comment),
+      problem: (o, message) => shop.webProblem(client, o, message),
     });
   } catch (e) {
     console.error('Website store failed to start:', e);

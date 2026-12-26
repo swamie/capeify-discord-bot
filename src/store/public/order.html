@@ -35,7 +35,7 @@
         </div>
         <p class="text-sm leading-relaxed mb-8 w45 pj" id="stateBody"></p>
 
-        <div class="hidden flex-col sm:flex-row gap-6 mb-8" id="pay">
+        <div class="hidden flex-col sm:flex-row gap-6 mb-3" id="pay">
           <img id="qr" class="qr rounded-2xl shrink-0 mx-auto" alt="QR code" width="216" height="216">
           <div class="flex-1 min-w-0 flex flex-col gap-3">
             <div class="copy-row rounded-xl px-4 py-3">
@@ -46,21 +46,59 @@
               <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.address_label}}</p>
               <div class="flex items-center justify-between gap-3"><code class="text-sm font-bold text-white break-all" id="address"></code><button class="copy-btn shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold of" data-copy="address">{{web.copy}}</button></div>
             </div>
+            <p class="text-xs leading-relaxed w40 pj">{{web.qr_note}}</p>
+          </div>
+        </div>
+        <div class="hidden mb-8" id="facts">
+          <div class="grid grid-cols-2 gap-3 mb-3">
             <div class="copy-row rounded-xl px-4 py-3">
               <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.network_label}}</p>
               <p class="text-sm font-semibold text-white pj" id="network"></p>
             </div>
-            <div class="timer rounded-xl px-4 py-3 flex items-center justify-between" id="timer">
-              <span class="flex items-center gap-2 text-xs font-semibold w60 of"><i data-icon="clock"></i><span id="timerLbl">{{web.time_left}}</span></span>
-              <strong class="text-2xl font-black text-white of" id="timeLeft"></strong>
+            <div class="copy-row rounded-xl px-4 py-3">
+              <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.confirmations_label}}</p>
+              <p class="text-sm font-semibold text-white pj" id="confirmations"></p>
             </div>
           </div>
+          <div class="timer rounded-xl px-4 py-3 flex items-center justify-between" id="timer">
+            <span class="flex items-center gap-2 text-xs font-semibold w60 of"><i data-icon="clock"></i><span id="timerLbl">{{web.time_left}}</span></span>
+            <strong class="text-2xl font-black text-white of" id="timeLeft"></strong>
+          </div>
+          <p class="text-xs leading-relaxed mt-3 w40 pj" id="payNote">{{web.pay_note}}</p>
         </div>
 
         <ul class="hidden flex-col gap-3 mb-8" id="codes"></ul>
 
+        <form class="summary hidden rounded-2xl p-6 mb-4" id="vouchBox">
+          <label class="block text-base font-bold text-white mb-1 of" for="vouchText">{{web.vouch_title}}</label>
+          <p class="text-xs leading-relaxed mb-4 w40 pj">{{web.vouch_body}}</p>
+          <div class="flex flex-col sm:flex-row gap-3">
+            <input id="vouchText" type="text" maxlength="120" autocomplete="off" placeholder="{{web.vouch_placeholder}}" class="field flex-1 min-w-0 px-4 py-3 rounded-xl text-sm outline-none pj">
+            <button class="btn-main shrink-0 px-6 py-3 rounded-xl text-sm font-bold text-white of" id="vouchBtn">{{web.vouch_button}}</button>
+          </div>
+          <p class="text-xs mt-3 red pj hidden" id="vouchErr" role="alert"></p>
+        </form>
+        <div class="ok-box hidden rounded-2xl p-6 mb-4" id="vouched">
+          <p class="text-base font-bold text-white mb-1 of">{{web.vouched_title}}</p>
+          <p class="text-xs leading-relaxed w50 pj">{{web.vouched_body}} <a href="/vouches" class="blue">{{web.vouches_all}}</a></p>
+        </div>
+
+        <form class="summary hidden rounded-2xl p-6 mb-4" id="helpBox">
+          <label class="block text-base font-bold text-white mb-1 of" for="helpText">{{web.staff_title}}</label>
+          <p class="text-xs leading-relaxed mb-4 w40 pj">{{web.staff_body}}</p>
+          <textarea id="helpText" rows="3" maxlength="300" placeholder="{{web.staff_placeholder}}" class="field w-full px-4 py-3 rounded-xl text-sm outline-none pj"></textarea>
+          <button class="copy-btn mt-3 px-6 py-3 rounded-xl text-sm font-bold of" id="helpSend">{{web.staff_send}}</button>
+          <p class="text-xs mt-3 red pj hidden" id="helpErr" role="alert"></p>
+        </form>
+        <div class="ok-box hidden rounded-2xl p-6 mb-4" id="helpSent">
+          <p class="text-base font-bold text-white mb-1 of">{{web.staff_sent_title}}</p>
+          <p class="text-xs leading-relaxed mb-4 w50 pj" id="helpSentBody"></p>
+          <a href="{{web.discord_url}}" target="_blank" rel="noopener noreferrer" class="copy-btn inline-block px-4 py-2 rounded-lg text-xs font-semibold of">{{web.help_discord}}</a>
+        </div>
+
         <div class="flex flex-wrap gap-3">
-          <button class="btn-ghost hidden px-6 py-3 rounded-xl text-sm font-bold of" id="cancelBtn">{{web.cancel_order}}</button>
+          <button class="btn-ghost hidden px-6 py-3 rounded-xl text-sm font-bold of" id="helpBtn">{{web.staff_button}}</button>
+          <button class="btn-quiet hidden px-6 py-3 rounded-xl text-sm font-bold of" id="cancelBtn">{{web.cancel_order}}</button>
         </div>
       </div>
 
@@ -74,6 +112,10 @@
               <p class="text-xs mt-0.5 w30 pj" id="sumQty"></p>
               <p class="text-xs mt-2 w30 pj" id="sumCoin"></p>
             </div>
+          </div>
+          <div class="space-y-3 mb-6 pb-6 sep">
+            <div class="flex justify-between"><span class="text-sm w40 pj">{{web.summary_subtotal}}</span><span class="text-sm font-semibold text-white of" id="sumSub"></span></div>
+            <div class="flex justify-between"><span class="text-sm w40 pj">{{web.summary_fee}}</span><span class="text-sm font-semibold text-white of" id="sumFee"></span></div>
           </div>
           <div class="flex justify-between items-baseline"><span class="text-base font-bold text-white of">{{web.summary_total}}</span><span class="text-2xl font-black text-white of" id="sumTotal"></span></div>
         </div>

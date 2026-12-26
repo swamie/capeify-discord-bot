@@ -1,4 +1,4 @@
-// Private order page: payment screen, live status, and the codes once delivered.
+// Private order page, the web version of the Discord order ticket: payment, live status, codes, vouch and Get staff.
 (function () {
   const C = window.Capeify;
   const $ = C.$;
@@ -7,6 +7,7 @@
   let poll = null;
   let clock = null;
   let cancelArmed = false;
+  let helpOpen = false;
   const DONE = ['delivered', 'expired', 'cancelled'];
   const STEP = { preparing: 1, waiting: 1, partial: 2, confirming: 2, held: 2, delivered: 3 };
 
@@ -40,6 +41,8 @@
     $('sumName').textContent = v.product;
     $('sumQty').textContent = C.t('order_summary_qty', { qty: v.quantity }) || ('x ' + v.quantity);
     $('sumCoin').textContent = v.coin ? v.coin.name + ' (' + v.coin.label + ')' : '';
+    $('sumSub').textContent = C.money(v.subtotalCents);
+    $('sumFee').textContent = C.money(v.feeCents);
     $('sumTotal').textContent = C.money(v.totalCents);
     if (v.email) {
       $('emailed').textContent = C.t('order_emailed', { email: v.email });
@@ -55,18 +58,23 @@
     });
     $('track').classList.toggle('hidden', !step);
 
-    let body = C.t('state_' + v.state + '_body', { amount: v.amount, coin: v.coin && v.coin.label });
+    const confirmations = C.t(v.confirmations === 1 ? 'confirmations_one' : 'confirmations_many', { n: v.confirmations });
+    let body = C.t('state_' + v.state + '_body', { amount: v.amount, coin: v.coin && v.coin.label, confirmations });
     if (v.state === 'cancelled' && v.reason) body = C.t('state_' + v.reason + '_body') || body;
     setState(C.t('state_' + v.state), body, ['preparing', 'confirming'].includes(v.state));
 
-    const paying = Boolean(v.address);
+    // Once the whole payment is seen there is nothing left to send, so the address goes away.
+    const paying = v.state === 'waiting' || v.state === 'partial';
     $('pay').classList.toggle('hidden', !paying);
     $('pay').classList.toggle('flex', paying);
-    if (paying) {
+    $('payNote').classList.toggle('hidden', !paying);
+    $('facts').classList.toggle('hidden', !v.address);
+    if (v.address) {
       if (v.qr && $('qr').src !== v.qr) $('qr').src = v.qr;
       $('amount').textContent = v.amount + ' ' + v.coin.label;
       $('address').textContent = v.address;
       $('network').textContent = v.coin.network;
+      $('confirmations').textContent = confirmations;
       tick();
     }
 
@@ -89,6 +97,12 @@
         list.appendChild(li);
       });
     }
+    $('vouchBox').classList.toggle('hidden', !v.canVouch);
+    $('vouched').classList.toggle('hidden', !v.vouched);
+    $('helpBtn').classList.toggle('hidden', v.problemSent || helpOpen);
+    $('helpBox').classList.toggle('hidden', v.problemSent || !helpOpen);
+    $('helpSent').classList.toggle('hidden', !v.problemSent);
+    $('helpSentBody').textContent = C.t('staff_sent_body', { ref: v.ref });
     $('cancelBtn').classList.toggle('hidden', !v.canCancel);
     if (DONE.includes(v.state)) stop();
   }
@@ -100,7 +114,6 @@
     if (r.status === 404) {
       stop();
       setState(C.t('state_missing'), C.t('state_missing_body'));
-      $('pay').classList.add('hidden');
       return;
     }
     if (r.ok) render(r.data);
@@ -122,6 +135,30 @@
     await C.api('/api/order/cancel', { method: 'POST', headers: { 'content-type': 'application/json', 'x-order-token': token }, body: '{}' });
     b.disabled = false;
     refresh();
+  });
+
+  /** Sends one of the two boxes to staff's Discord. The page then shows what the server says, so a second tab can't send it twice. */
+  function box(formId, inputId, btnId, errId, path, field) {
+    $(formId).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = $(inputId).value.trim();
+      const showErr = (msg) => { $(errId).textContent = msg; $(errId).classList.toggle('hidden', !msg); };
+      if (!text) return showErr(C.t('box_empty'));
+      showErr('');
+      $(btnId).disabled = true;
+      const r = await C.api(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-order-token': token }, body: JSON.stringify({ [field]: text }) })
+        .catch(() => ({ status: 0 }));
+      $(btnId).disabled = false;
+      if (r.ok || r.status === 409) return refresh();
+      showErr(C.t(r.status === 429 ? 'slow_down' : 'box_failed'));
+    });
+  }
+  box('vouchBox', 'vouchText', 'vouchBtn', 'vouchErr', '/api/order/vouch', 'comment');
+  box('helpBox', 'helpText', 'helpSend', 'helpErr', '/api/order/problem', 'message');
+  $('helpBtn').addEventListener('click', () => {
+    helpOpen = true;
+    render(view);
+    $('helpText').focus();
   });
 
   C.loadCopy().then(async () => {

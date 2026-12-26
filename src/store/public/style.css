@@ -6,17 +6,20 @@
 .of { font-family: 'Outfit', sans-serif; }
 .pj { font-family: 'Plus Jakarta Sans', sans-serif; }
 .blue { color: var(--blue); }
-.w35 { color: rgba(255, 255, 255, 0.35); }
-.w30 { color: rgba(255, 255, 255, 0.3); }
-.w40 { color: rgba(255, 255, 255, 0.4); }
-.w45 { color: rgba(255, 255, 255, 0.45); }
-.w50 { color: rgba(255, 255, 255, 0.5); }
-.w60 { color: rgba(255, 255, 255, 0.6); }
-.w25 { color: rgba(255, 255, 255, 0.25); }
-.w15 { color: rgba(255, 255, 255, 0.15); }
+.w35 { color: rgba(255, 255, 255, 0.55); }
+.w30 { color: rgba(255, 255, 255, 0.5); }
+.w40 { color: rgba(255, 255, 255, 0.6); }
+.w45 { color: rgba(255, 255, 255, 0.65); }
+.w50 { color: rgba(255, 255, 255, 0.7); }
+.w60 { color: rgba(255, 255, 255, 0.75); }
+.w25 { color: rgba(255, 255, 255, 0.5); }
+.w15 { color: rgba(255, 255, 255, 0.45); }
 .red { color: var(--red); }
 .green { color: var(--green); }
 .hidden { display: none !important; }
+.p-1 { padding: 0.25rem; }
+.pt-2 { padding-top: 0.5rem; }
+.py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
 svg.i { width: 1em; height: 1em; flex-shrink: 0; }
 
 /* nav */
@@ -25,11 +28,11 @@ svg.i { width: 1em; height: 1em; flex-shrink: 0; }
 .nav-inner { height: 70px; }
 .pill-btn { background: rgba(51, 191, 255, 0.1); color: var(--blue); border: 1px solid rgba(51, 191, 255, 0.2); transition: background 0.2s; }
 .pill-btn:hover { background: rgba(51, 191, 255, 0.18); }
-.back-link { color: rgba(255, 255, 255, 0.4); transition: color 0.2s; }
+.back-link { color: rgba(255, 255, 255, 0.6); transition: color 0.2s; }
 .back-link:hover { color: #fff; }
 
 /* hero */
-.hero { min-height: 100vh; background: radial-gradient(ellipse 80% 60% at 50% 40%, #0f1e30 0%, #0a0e17 70%); }
+.hero { min-height: 100vh; overflow: hidden; background: radial-gradient(ellipse 80% 60% at 50% 40%, #0f1e30 0%, #0a0e17 70%); }
 .hero-grid { background-image: linear-gradient(rgba(51, 191, 255, 0.018) 1px, transparent 1px), linear-gradient(90deg, rgba(51, 191, 255, 0.018) 1px, transparent 1px); background-size: 80px 80px; }
 .hero-glow { width: 500px; height: 500px; left: 12%; top: 50%; transform: translateY(-50%); background: radial-gradient(circle, rgba(51, 191, 255, 0.09) 0%, transparent 65%); filter: blur(60px); }
 .hero-stage { height: 560px; max-width: 460px; perspective: 1100px; display: flex; align-items: center; justify-content: center; }
@@ -46,6 +49,8 @@ svg.i { width: 1em; height: 1em; flex-shrink: 0; }
 .btn-main.off, .btn-main:disabled { background: rgba(255, 255, 255, 0.1); box-shadow: none; cursor: not-allowed; }
 .btn-ghost { color: var(--blue); border: 1px solid rgba(51, 191, 255, 0.25); background: rgba(51, 191, 255, 0.06); transition: 0.3s; }
 .btn-ghost:hover { background: rgba(51, 191, 255, 0.12); }
+.btn-quiet { color: rgba(255, 255, 255, 0.5); border: 1px solid rgba(255, 255, 255, 0.1); transition: 0.2s; }
+.btn-quiet:hover { color: #fff; border-color: rgba(255, 255, 255, 0.25); }
 .dot { width: 8px; height: 8px; background: rgba(255, 255, 255, 0.15); border: 0; }
 .dot.on { width: 24px; background: var(--blue); }
 .feat-i { color: rgba(51, 191, 255, 0.6); font-size: 13px; }
@@ -68,9 +73,10 @@ svg.i { width: 1em; height: 1em; flex-shrink: 0; }
 .avatar span { font-size: 28px; }
 .step-n { color: rgba(51, 191, 255, 0.15); }
 .fade-line { width: 60%; background: linear-gradient(90deg, transparent, rgba(51, 191, 255, 0.1), transparent); }
-.review { background: rgba(255, 255, 255, 0.02); border: 1px solid var(--line); }
-.review .ini { background: rgba(51, 191, 255, 0.1); color: var(--blue); }
-.stars { color: #fbbf24; font-size: 12px; }
+.vouch { background: rgba(255, 255, 255, 0.02); border: 1px solid var(--line); }
+.vouch .ini { background: rgba(51, 191, 255, 0.1); color: var(--blue); }
+#pager .gone { visibility: hidden; }
+.vouch .say { overflow-wrap: anywhere; }
 .faq-wrap { background: linear-gradient(180deg, #0a0e17, #0d1420, #0a0e17); }
 .faq-box { background: rgba(255, 255, 255, 0.02); border: 1px solid var(--line); }
 .faq-item { border-bottom: 1px solid rgba(51, 191, 255, 0.08); }
@@ -84,13 +90,15 @@ svg.i { width: 1em; height: 1em; flex-shrink: 0; }
 .cta-btn { background: linear-gradient(135deg, #33BFFF, #1a8fd4); box-shadow: 0 8px 30px rgba(51, 191, 255, 0.3); transition: all 0.3s; }
 .cta-h { text-shadow: 0 0 60px rgba(51, 191, 255, 0.2); }
 footer.foot { background: #080b12; border-top: 1px solid rgba(51, 191, 255, 0.04); }
-.foot a { color: rgba(255, 255, 255, 0.3); transition: color 0.2s; }
+.foot a { color: rgba(255, 255, 255, 0.6); transition: color 0.2s; }
 .foot a:hover { color: #fff; }
 .foot .sub { border-top: 1px solid rgba(255, 255, 255, 0.04); }
-.w12 { color: rgba(255, 255, 255, 0.12); }
+.w12 { color: rgba(255, 255, 255, 0.45); }
 
 /* checkout */
 .field { background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(51, 191, 255, 0.1); transition: border 0.2s; color: #fff; }
+.field::placeholder { color: rgba(255, 255, 255, 0.45); }
+textarea.field { display: block; resize: vertical; min-height: 84px; line-height: 1.5; }
 .field:focus { border-color: rgba(51, 191, 255, 0.45); }
 .field.bad { border-color: rgba(255, 107, 107, 0.5); }
 .qty { height: 46px; }
@@ -124,7 +132,7 @@ input:checked + .check { background: var(--blue); border-color: var(--blue); col
 .timer { background: rgba(51, 191, 255, 0.06); border: 1px solid rgba(51, 191, 255, 0.12); }
 .timer.low strong { color: #fbbf24; }
 .timer.stopped { background: rgba(74, 222, 128, 0.06); border-color: rgba(74, 222, 128, 0.2); }
-.track li { border-top: 3px solid rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.3); }
+.track li { border-top: 3px solid rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.5); }
 .track li.done { border-color: var(--green); color: rgba(255, 255, 255, 0.8); }
 .track li.now { border-color: var(--blue); color: #fff; }
 .code-row { background: rgba(74, 222, 128, 0.05); border: 1px solid rgba(74, 222, 128, 0.2); }
@@ -136,3 +144,4 @@ input:checked + .check { background: var(--blue); border-color: var(--blue); col
 
 @media (max-width: 1023px) { .hero-stage { height: 420px; } .cape3d { width: 160px; height: 256px; } }
 .min-h-screen { min-height: 100vh; }
+@media (max-width: 420px) { .nav .pill-btn svg { display: none; } }

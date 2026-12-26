@@ -22,8 +22,7 @@
   function renderCapeList() {
     const list = $('capeList');
     list.textContent = '';
-    const sorted = cat.products.slice().sort((a, b) => (b.stock > 0) - (a.stock > 0));
-    for (const p of sorted) {
+    for (const p of cat.products) {
       const b = C.el('button', 'flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm' + (p.id === current ? ' on' : ''));
       b.type = 'button';
       b.appendChild(C.cape(p.texture, 'mini-cape'));

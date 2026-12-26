@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{web.vouches_page_title}} | Capeify</title>
+<meta name="description" content="{{web.vouches_body}}">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/base.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="min-h-screen">
+  <nav class="nav solid">
+    <div class="nav-inner max-w-5xl mx-auto px-6 md:px-10 flex items-center justify-between">
+      <a href="/" class="text-2xl font-extrabold tracking-tight text-white of">Cape<span class="blue">ify</span></a>
+      <a href="/" class="back-link flex items-center gap-1.5 text-sm pj"><i data-icon="arrow-left"></i> {{web.back_to_shop}}</a>
+    </div>
+  </nav>
+
+  <div class="max-w-5xl mx-auto px-6 md:px-10 py-12 md:py-16">
+    <h1 class="text-3xl md:text-4xl font-black text-white mb-2 of">{{web.vouches_page_title}} <span class="blue" id="count"></span></h1>
+    <p class="text-sm mb-10 w35 pj">{{web.vouches_body}}</p>
+    <p class="text-sm w40 pj" id="note">{{web.loading}}</p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="vouchList"></div>
+    <div class="hidden items-center justify-between gap-4 mt-8 text-sm pj" id="pager">
+      <a class="btn-ghost px-4 py-2 rounded-lg text-xs font-semibold of" id="newer">{{web.vouches_newer}}</a>
+      <span class="text-xs w40" id="pageNo"></span>
+      <a class="btn-ghost px-4 py-2 rounded-lg text-xs font-semibold of" id="older">{{web.vouches_older}}</a>
+    </div>
+  </div>
+</main>
+<script src="/common.js"></script>
+<script src="/vouches.js"></script>
+</body>
+</html>

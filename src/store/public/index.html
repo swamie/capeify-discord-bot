@@ -15,6 +15,7 @@
     <a href="/" class="text-2xl font-extrabold tracking-tight text-white of">Cape<span class="blue">ify</span></a>
     <div class="flex items-center gap-3">
       <a href="#orders" id="navOrders" class="hidden text-xs font-semibold pj back-link">{{web.nav_orders}}</a>
+      <a href="/vouches" class="text-xs font-semibold pj back-link">{{web.nav_vouches}}</a>
       <a href="/checkout" class="pill-btn flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold pj">{{web.nav_checkout}} <i data-icon="arrow-right"></i></a>
     </div>
   </div>
@@ -112,17 +113,17 @@
     </div>
   </section>
 
-  <section class="py-16 md:py-20 relative">
+  <section class="hidden py-16 md:py-20 relative" id="vouches">
     <div class="fade-line absolute top-0 left-1/2 -translate-x-1/2 h-px"></div>
     <div class="relative z-10 max-w-6xl mx-auto px-6 md:px-10">
-      <div class="flex items-end justify-between mb-8">
+      <div class="flex items-end justify-between gap-4 mb-8">
         <div>
-          <h2 class="text-3xl md:text-4xl font-black text-white mb-2 of">{{web.reviews_title}} <span class="blue">{{web.reviews_title_blue}}</span></h2>
-          <p class="text-xs w30 pj">{{web.reviews_body}}</p>
+          <h2 class="text-3xl md:text-4xl font-black text-white mb-2 of">{{web.vouches_title}} <span class="blue">{{web.vouches_title_blue}}</span></h2>
+          <p class="text-xs w30 pj">{{web.vouches_body}}</p>
         </div>
-        <a href="{{web.discord_url}}" target="_blank" rel="noopener noreferrer" class="hidden sm:flex items-center gap-1.5 text-xs font-semibold shrink-0 back-link pj">{{web.reviews_all}} <i data-icon="arrow-right"></i></a>
+        <a href="/vouches" class="flex items-center gap-1.5 text-xs font-semibold shrink-0 back-link pj">{{web.vouches_all}} <i data-icon="arrow-right"></i></a>
       </div>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3" id="reviews"></div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3" id="vouchList"></div>
     </div>
   </section>
 
