@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('../config.json');
 const { buyerFee } = require('./fees');
+const { forWebsite } = require('./buyertext');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'capeify.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -134,6 +135,12 @@ addColumn('ALTER TABLE orders ADD COLUMN pay_confirmed_at INTEGER');
 addColumn('ALTER TABLE giveaways ADD COLUMN tag_only INTEGER DEFAULT 0');
 // card_v 2: the posted vouch card no longer shows what the buyer paid.
 addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');
+// Shown on the website, which can't look a Discord name up while someone waits for a page.
+addColumn('ALTER TABLE vouches ADD COLUMN name TEXT');
+// When a website buyer asked staff for help. Once per order.
+addColumn('ALTER TABLE orders ADD COLUMN web_problem_at INTEGER');
+// Vouches from before this bot (scripts/import-vouches.js).
+db.exec('CREATE TABLE IF NOT EXISTS past_vouches (ref TEXT PRIMARY KEY, name TEXT, comment TEXT NOT NULL, created_at INTEGER NOT NULL)');
 if (addColumn('ALTER TABLE payouts ADD COLUMN refunded INTEGER DEFAULT 0')) db.exec(`UPDATE payouts SET refunded = 1 WHERE status = 'rejected'`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS reviews (
@@ -181,6 +188,8 @@ const products = {
     db.prepare(`SELECT p.*, COUNT(c.id) AS stock, MIN(c.price_cents) AS min_price
       FROM products p LEFT JOIN codes c ON c.product_id = p.id AND c.status = 'available'
       WHERE p.active = 1 GROUP BY p.id ORDER BY p.id`).all(),
+  /** The order capes are listed in, in Discord and on the website: most expensive first, then by name, sold out last. */
+  shelfOrder: (a, b) => (b.stock > 0) - (a.stock > 0) || b.min_price - a.min_price || a.name.localeCompare(b.name),
   /** The N cheapest available prices (cheapest first, oldest first on ties). */
   cheapest: (productId, n, excludeSupplier = null) =>
     db.prepare(`SELECT id, price_cents, supplier_id FROM codes WHERE product_id = ? AND status = 'available' AND supplier_id != ?
@@ -389,6 +398,8 @@ const orders = {
   claimVouchAsk: (id) => db.prepare(`UPDATE orders SET vouch_asked_at = ? WHERE id = ? AND vouch_asked_at IS NULL
     AND status = 'delivered' AND COALESCE(vouched, 0) = 0`).run(now(), id).changes > 0,
   releaseVouchAsk: (id) => db.prepare('UPDATE orders SET vouch_asked_at = NULL WHERE id = ?').run(id),
+  claimProblem: (id) => db.prepare('UPDATE orders SET web_problem_at = ? WHERE id = ? AND web_problem_at IS NULL').run(now(), id).changes > 0,
+  releaseProblem: (id) => db.prepare('UPDATE orders SET web_problem_at = NULL WHERE id = ?').run(id),
   /** Delivered Discord orders whose buyer never got the codes (the bot stopped, or Discord refused both ways). */
   untold: () => db.prepare(`SELECT * FROM orders WHERE status = 'delivered' AND told_at IS NULL AND COALESCE(source, 'discord') = 'discord' ORDER BY id`).all(),
   /** Orders that ended with no payment seen, whose ticket is still there. */
@@ -772,13 +783,36 @@ const payoutMath = {
 payoutMath.backfill();
 
 // ---------- vouches, customers ----------
+const HAS_COMMENT = `TRIM(COALESCE(comment, '')) != ''`;
 const vouches = {
-  add: (orderId, userId, cents, comment) =>
-    db.prepare('INSERT INTO vouches (order_id, user_id, amount_cents, comment, created_at) VALUES (?, ?, ?, ?, ?)').run(orderId, userId, cents, comment, now()).lastInsertRowid,
+  add: (orderId, userId, cents, comment, name = null) =>
+    db.prepare('INSERT INTO vouches (order_id, user_id, amount_cents, comment, created_at, name) VALUES (?, ?, ?, ?, ?, ?)').run(orderId, userId, cents, comment, now(), name).lastInsertRowid,
+  /** Uses up an order's one vouch and returns its number, or null if the order already has one. */
+  claim: (o, comment, name) => tx(() => {
+    if (!db.prepare('UPDATE orders SET vouched = 1 WHERE id = ? AND COALESCE(vouched, 0) = 0').run(o.id).changes) return null;
+    return vouches.add(o.id, o.user_id, o.total_cents, comment, name);
+  }),
+  /** The card never got posted: the order can vouch again. */
+  giveBack: (number) => tx(() => {
+    db.prepare('UPDATE orders SET vouched = 0 WHERE id = (SELECT order_id FROM vouches WHERE number = ?)').run(number);
+    db.prepare('DELETE FROM vouches WHERE number = ?').run(number);
+  }),
   setMessage: (n, mid) => db.prepare('UPDATE vouches SET message_id = ?, card_v = 2 WHERE number = ?').run(mid, n),
   /** Posted vouches whose card still shows what the buyer paid. */
   oldCards: () => db.prepare('SELECT * FROM vouches WHERE message_id IS NOT NULL AND COALESCE(card_v, 1) < 2 ORDER BY number').all(),
   markCard: (n) => db.prepare('UPDATE vouches SET card_v = 2 WHERE number = ?').run(n),
+  /** Buyers with a vouch from before names were saved. */
+  nameless: () => db.prepare('SELECT DISTINCT user_id FROM vouches WHERE name IS NULL').all().map((r) => r.user_id),
+  setName: (userId, name) => db.prepare('UPDATE vouches SET name = ? WHERE user_id = ? AND name IS NULL').run(name, userId),
+  /** Vouches for the website, newest first, with the ones from before this bot. No user ids, order ids or amounts. */
+  public: ({ offset = 0, limit = 30 } = {}) =>
+    db.prepare(`SELECT name, comment, at, item FROM (
+        SELECT v.name, v.comment, v.created_at AS at, o.quantity || 'x ' || p.name AS item, 1 AS ours, v.number AS n
+          FROM vouches v LEFT JOIN orders o ON o.id = v.order_id LEFT JOIN products p ON p.id = o.product_id
+        UNION ALL SELECT name, comment, created_at, NULL, 0, ref FROM past_vouches)
+      WHERE ${HAS_COMMENT} ORDER BY at DESC, ours DESC, n DESC LIMIT ? OFFSET ?`).all(limit, offset)
+      .map((v) => ({ name: v.name || 'Capeify buyer', comment: forWebsite(v.comment), at: v.at, item: v.item })),
+  publicCount: () => db.prepare(`SELECT (SELECT COUNT(*) FROM vouches WHERE ${HAS_COMMENT}) + (SELECT COUNT(*) FROM past_vouches WHERE ${HAS_COMMENT}) AS n`).get().n,
 };
 const customers = {
   get: (id) => db.prepare('SELECT * FROM customers WHERE user_id = ?').get(id) || { user_id: id, spent_cents: 0, orders: 0 },

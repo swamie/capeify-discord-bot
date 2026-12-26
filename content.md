@@ -378,6 +378,11 @@ Staff have been pinged and will check this ticket shortly.
 ## order.problem_staff
 {staff} {user} needs help with order #{id}.
 
+## order.problem_web_staff
+{staff} A website buyer needs help with order #{id} ({qty}x {product}, {state}).
+> {message}
+-# They were told to join the Discord and give their order number.
+
 ## order.closing
 Closing this ticket in 10 seconds.
 
@@ -400,6 +405,12 @@ Thanks! Your vouch is up in {channel}.
 
 ## vouch.already
 You've already vouched for this order.
+
+## vouch.failed
+Your vouch couldn't be posted. Try again in a minute.
+
+## vouch.website_buyer
+Website buyer
 
 ## vouch.card_header
 **{brand}** · Vouch #{number}

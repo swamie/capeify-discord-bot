@@ -12,6 +12,7 @@ const { applyTier } = require('./tiers');
 const codecheck = require('../codecheck');
 const funds = require('./funds');
 const prices = require('./prices');
+const { forDiscord } = require('../buyertext');
 
 const SHOP = config.shop;
 const picks = new Map(); // userId -> { pid, coin, qty }
@@ -20,7 +21,7 @@ const picks = new Map(); // userId -> { pid, coin, qty }
 function shopPanel() {
   const stock = products.stock();
   const card = new Card().banner('shop').text(t('shop.body')).divider().text(t('shop.howitworks')).divider();
-  const inStock = stock.filter((p) => p.stock > 0).sort((a, b) => b.min_price - a.min_price || a.name.localeCompare(b.name));
+  const inStock = stock.filter((p) => p.stock > 0).sort(products.shelfOrder);
   if (inStock.length) {
     card.text([t('shop.stock_header', { fee: feePercent() }), ...inStock.map((p) => t('shop.stock_line', { emoji: p.emoji, name: p.name, price: usdExact(withFee(p.min_price)), stock: p.stock }))].join('\n'));
   } else {
@@ -746,12 +747,13 @@ async function clearDeadTickets(client) {
 
 // ---------- vouch ----------
 function vouchCard(v) {
-  return new Card().banner('strip-vouch')
-    .section([
-      t('vouch.card_header', { brand: t('brand.name'), number: v.number }),
-      t('vouch.card_item', { qty: v.qty, product: v.product }),
-      t('vouch.card_user', { mention: `<@${v.userId}>`, username: v.username }),
-    ].join('\n'), v.avatar)
+  const top = [
+    t('vouch.card_header', { brand: t('brand.name'), number: v.number }),
+    t('vouch.card_item', { qty: v.qty, product: v.product }),
+    v.userId ? t('vouch.card_user', { mention: `<@${v.userId}>`, username: v.username }) : t('vouch.website_buyer'),
+  ].join('\n');
+  const card = new Card().banner('strip-vouch');
+  return (v.avatar ? card.section(top, v.avatar) : card.text(top))
     .divider()
     .text(t('vouch.card_comment', { comment: v.comment.replace(/\n/g, ' ') }))
     .text(t('vouch.card_footer', { date: `<t:${Math.floor(v.when / 1000)}:D>` }));
@@ -813,23 +815,82 @@ async function closeVouchButton(client, message, orderId) {
   }
 }
 
+/**
+ * Posts an order's one vouch. Discord and the website both come through here, so an order can never vouch twice.
+ * by: { name } for the website, plus { userId, username, avatar } for a Discord buyer. shown: the comment as Discord should read it.
+ * Returns { number, channelId }, or { error: 'not_setup' | 'already' | 'failed' }. After 'failed' the order can try again.
+ */
+async function addVouch(client, o, by, comment, shown = comment) {
+  const chId = guild.get('vouches');
+  const ch = chId && (await client.channels.fetch(chId).catch(() => null));
+  if (!ch) return { error: 'not_setup' };
+  const number = vouches.claim(o, comment, by.name);
+  if (!number) return { error: 'already' };
+  try {
+    const card = vouchCard({ number, qty: o.quantity, product: products.get(o.product_id)?.label, userId: by.userId, username: by.username, avatar: by.avatar, comment: shown, when: Date.now() });
+    // The nonce stops Discord posting it twice when a send that looked failed had in fact gone through.
+    const msg = await ch.send({ ...card.payload(), nonce: `vouch-${o.id}`, enforceNonce: true });
+    vouches.setMessage(number, msg.id);
+  } catch (e) {
+    console.error(`order #${o.id} vouch`, e.message);
+    vouches.giveBack(number);
+    return { error: 'failed' };
+  }
+  return { number, channelId: ch.id };
+}
+
+const logVouch = (client, o, number, who) =>
+  guild.log(client, new Card().text(`Vouch #${number} from ${who} for order #${o.id} (${o.quantity}x ${products.get(o.product_id)?.label || 'cape'}, paid ${usdExact(o.total_cents)}).`).payload(), 'orders');
+
 async function postVouch(interaction, orderId, comment) {
   const o = orders.get(orderId);
-  if (!o || o.user_id !== interaction.user.id) return interaction.reply(note(t('order.not_yours')));
-  if (o.vouched) return interaction.reply(note(t('vouch.already')));
-  const chId = guild.get('vouches');
-  const ch = chId && (await interaction.client.channels.fetch(chId).catch(() => null));
-  if (!ch) return interaction.reply(note(t('common.not_setup')));
-  if (!db.prepare('UPDATE orders SET vouched = 1 WHERE id = ? AND COALESCE(vouched, 0) = 0').run(o.id).changes) return interaction.reply(note(t('vouch.already')));
-  const number = vouches.add(o.id, o.user_id, o.total_cents, comment);
-  const p = products.get(o.product_id);
   const u = interaction.user;
-  const card = vouchCard({ number, qty: o.quantity, product: p?.label, userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }), comment, when: Date.now() });
-  const msg = await ch.send(card.payload());
-  vouches.setMessage(number, msg.id);
-  await interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));
+  if (!o || o.user_id !== u.id) return interaction.reply(note(t('order.not_yours')));
+  if (o.vouched) return interaction.reply(note(t('vouch.already')));
+  const r = await addVouch(interaction.client, o, { name: nameOf(u), userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }) }, comment);
+  if (r.error) return interaction.reply(note(t({ not_setup: 'common.not_setup', already: 'vouch.already', failed: 'vouch.failed' }[r.error])));
+  await interaction.reply(note(t('vouch.thanks', { channel: `<#${r.channelId}>` })));
   await closeVouchButton(interaction.client, interaction.message, o.id);
-  await guild.log(interaction.client, new Card().text(`Vouch #${number} from <@${u.id}> for order #${o.id} (${o.quantity}x ${p?.label || 'cape'}, paid ${usdExact(o.total_cents)}).`).payload(), 'orders');
+  await logVouch(interaction.client, o, r.number, `<@${u.id}>`);
+}
+
+/** The order page's vouch box. comment is what the buyer typed, already cleaned to one line. */
+async function webVouch(client, o, comment) {
+  const r = await addVouch(client, o, { name: t('vouch.website_buyer') }, comment, forDiscord(comment));
+  if (r.number) await logVouch(client, o, r.number, 'a website buyer');
+  return r;
+}
+
+const nameOf = (u) => u.globalName || u.username;
+
+/** Saves the buyer's name on vouches from before names were kept. Run at start; anyone Discord can't find is tried again next time. */
+async function fillVouchNames(client) {
+  for (const id of vouches.nameless()) {
+    const u = await client.users.fetch(id).catch(() => null);
+    if (u) vouches.setName(id, nameOf(u));
+  }
+}
+
+// ---------- get staff from the website ----------
+/**
+ * The order page's version of the ticket's Get staff button. Once per order. message is what the buyer typed, already cleaned to one line.
+ * Returns { ok } or { error: 'already' | 'failed' }. After 'failed' the buyer can try again.
+ */
+async function webProblem(client, o, message) {
+  if (!orders.claimProblem(o.id)) return { error: 'already' };
+  const role = guild.get('staffRole');
+  const delivered = o.status === 'delivered';
+  try {
+    const frozeLine = delivered ? `\n${await funds.holdOrder(client, o.id, 'bot', '', { quiet: true })}` : '';
+    const state = o.status !== 'pending' ? o.status.replace(/_/g, ' ') : o.pay_seen_at ? 'payment seen' : 'not paid yet';
+    const card = new Card().text(t('order.problem_web_staff', { staff: role ? `<@&${role}>` : '', id: o.id, qty: o.quantity, product: products.get(o.product_id)?.label || 'cape', state, message: forDiscord(message) }) + frozeLine);
+    if (delivered) card.row(funds.releaseButton(o.id), funds.freezeButton(o.id));
+    if (await guild.log(client, card.payload({ allowedMentions: { parse: [], roles: role ? [role] : [] } }), 'actions')) return { ok: true };
+  } catch (e) {
+    console.error(`order #${o.id} get staff`, e.message);
+  }
+  orders.releaseProblem(o.id);
+  return { error: 'failed' };
 }
 
 // ---------- staff: replace a bad code ----------
@@ -997,4 +1058,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { redoVouchCards, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
+module.exports = { redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
