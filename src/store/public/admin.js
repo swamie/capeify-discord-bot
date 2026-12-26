@@ -407,12 +407,14 @@
       try {
         const { data } = await api(path, body);
         said = { productId: c.productId, text: tell(data) };
-        await Promise.all([loadStock(), loadReport()]);
+        answer.className = 'done-line';
+        answer.textContent = said.text;
+        await Promise.all([loadStock().catch((e) => banner('stock', e.message)), loadReport()]);
       } catch (e) {
         answer.className = 'done-line wrong';
         answer.textContent = e.message;
-        [save, down].forEach((b) => { b.disabled = false; });
       }
+      [save, down].forEach((b) => { b.disabled = false; });
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
