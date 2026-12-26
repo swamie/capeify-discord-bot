@@ -50,19 +50,30 @@ The page text is in `content.md` under `web.maintenance_title`, `web.maintenance
 
 The git tag `website-before-maintenance` marks the store code from before maintenance mode was added.
 
-## Turning the site back on
+## Admin dashboard
 
-1. Set `"maintenance": false` under `store` in `config.json`.
+A private page on the same site with sales charts, best sellers, busy times, stock and recent orders. Admins can also list codes, change their price and take them down.
+
+- **Login:** Cloudflare Access covers the dashboard path and `/api/admin`. The server checks the Access token again on every request (`src/store/access.js`), so a request that skips Cloudflare gets a 403.
+- **Who gets in:** the emails on the Access app's "Admins" policy in the Cloudflare dashboard.
+- **On or off:** it is off unless `STORE_ADMIN_PATH`, `STORE_ACCESS_TEAM` and `STORE_ACCESS_AUD` are all set in `.env`. The path stays out of this repo because the repo is public.
+- **Maintenance:** the dashboard keeps working while the website is closed.
+- **Numbers:** they come from the same tables as `/stats` and `/wallet` (`src/store/report.js`). A test checks that the total kept matches `/wallet`.
+- **Listing codes:** they go on sale as Capeify's own stock, so Capeify keeps the whole price. Microsoft checks each code first, the same as in Discord. The dashboard never shows a whole code.
+
+`node scripts/admin-preview.js 7` runs it with made-up sales on a throwaway database.
+
+## Opening and closing the site
+
+1. Set `"maintenance"` under `store` in `config.json` to `false` to open it, or `true` to close it.
 2. Restart the bot. `config.json` is only read when the bot starts.
 
-Note that `store.enabled` is `false` in `config.json` right now. That means this store is not being served at all, whatever the maintenance switch says. capeify.com is served by a separate Next.js app outside this repo. To serve this store, set `store.enabled` to `true` (or set `STORE_PORT` in `.env`) and follow `DEPLOY-STORE.md`.
+The store only runs if `STORE_PORT` is set in `.env` or `store.enabled` is `true`. `DEPLOY-STORE.md` covers putting it on capeify.com.
 
-## capeify.com itself
+## The old site
 
-capeify.com is not this store. It is a separate Next.js app on the same server, in `~/enderwebsite123/capeify-preview` (service `capeify-preview`). It is not in this repo and it is not a git repo, so the tag above does not cover it.
+Until the switch in `DEPLOY-STORE.md` is done, capeify.com is a separate Next.js app on the same server: `~/enderwebsite123/capeify-preview`, service `capeify-preview`. It is not in this repo.
 
-A maintenance switch for it was written and tested on a copy, and is waiting as a patch on the server:
+It has been in maintenance mode since 26 December 2026, through `MAINTENANCE_MODE=1` in its `.env.local`. It had no unsold codes and no open orders on that day.
 
-`~/enderwebsite123/backups/capeify-site-maintenance-2026-12-24.patch`
-
-The patch adds two files (`proxy.js` and `MAINTENANCE.md`) and changes none. Once applied, `MAINTENANCE_MODE=1` in that app's `.env.local` plus a restart closes the site. Payment webhooks, the page buyers land on after paying and the admin panel stay open, so orders already paid still finish. The steps are in `MAINTENANCE.md` inside the patch.
+The new site does not carry over card and PayPal payments, discount codes or referral counting. Creators' links (`capeify.com/<name>`) still open the shop.
