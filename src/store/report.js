@@ -3,7 +3,6 @@
 const config = require('../../config.json');
 const { db, sales, products } = require('../db');
 const { withFee } = require('../fees');
-const { usdExact } = require('../ui');
 
 const DAY = 86400000;
 const WEEK = 7 * DAY;
@@ -24,9 +23,8 @@ const OUTCOME = `CASE WHEN o.status = 'delivered' THEN 'delivered' WHEN o.status
 function totals(from, to) {
   const s = sales.stats(from, to);
   const own = db.prepare(`SELECT COALESCE(SUM(house_cents),0) c FROM sales WHERE supplier_id = 'house' AND ${SOLD}`).get(from, to).c;
-  const buyers = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(orders > 1),0) again FROM (
-    SELECT (SELECT COUNT(*) FROM orders b WHERE b.user_id = o.user_id AND b.status = 'delivered' AND b.paid_at < ?) orders
-    FROM orders o WHERE o.${PAID} GROUP BY o.user_id)`).get(to, from, to);
+  const buyers = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(orders > 1),0) again FROM (SELECT COUNT(*) orders, MAX(paid_at) last FROM orders
+    WHERE status = 'delivered' AND paid_at < ? GROUP BY user_id) WHERE last >= ?`).get(to, from);
   return {
     paidCents: s.orders.paid, keptCents: s.orders.fees + s.codes.house, feeCents: s.orders.fees, cutCents: s.codes.house - own, ownCents: own,
     supplierCents: s.codes.suppliers, badCents: s.bad.cents, orders: s.orders.n, codes: s.codes.n, buyers: buyers.n, repeatBuyers: buyers.again,
@@ -108,6 +106,7 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const BUSY_HOURS = 3;
 const NEARLY_OUT_WEEKS = 1;
 
+const money = (cents) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 const pct = (part, whole) => `${Math.round((part / whole) * 100)}%`;
 const list = (names, max = 4) => {
@@ -154,7 +153,7 @@ function notes(r, tz = 'UTC') {
 
   if (before && before.orders >= MIN_ORDERS && before.paidCents) {
     const change = Math.round(((t.paidCents - before.paidCents) / before.paidCents) * 100);
-    const was = `the ${r.range.days} days before (${usdExact(before.paidCents)})`;
+    const was = `the ${r.range.days} days before (${money(before.paidCents)})`;
     out.push(change ? `Buyers paid ${Math.abs(change)}% ${change > 0 ? 'more' : 'less'} than in ${was}.` : `Buyers paid about the same as in ${was}.`);
   }
   if (r.soldAt.length >= MIN_ORDERS_FOR_TIMES) out.push(...busyNotes(r.soldAt, tz, spanDays));
