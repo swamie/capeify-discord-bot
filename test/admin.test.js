@@ -117,6 +117,7 @@ const badTokens = {
     const secret = keys.k1.publicKey.export({ type: 'spki', format: 'pem' });
     return `${data}.${crypto.createHmac('sha256', secret).update(data).digest('base64url')}`;
   },
+  'a good signature under another algorithm name': () => jwt(claims(), { head: { alg: 'RS512' } }),
   'another app': () => jwt(claims({ aud: ['some-other-app'] })),
   'aud that only starts the same': () => jwt(claims({ aud: `${AUD}-2` })),
   'no aud': () => jwt(claims({ aud: undefined })),
@@ -235,6 +236,10 @@ test('any setting missing or malformed: the dashboard is off and looks like it d
       assert.equal(r.status, 404, `${k}=${v}: ${p}`);
       assert.deepEqual(await r.json(), { error: 'not_found' });
     }
+    config.store.maintenance = true;
+    const closed = await get('/api/admin/report', jwt(), off);
+    config.store.maintenance = false;
+    assert.equal(closed.status, 404, 'in maintenance too, where the rest of the site answers 503');
   }
 });
 
