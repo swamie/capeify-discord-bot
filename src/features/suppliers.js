@@ -177,7 +177,10 @@ async function pullStock(client, uid, p) {
   return { count, reserved: codes.reservedFor(uid, p.id) };
 }
 
-/** Changes one cape's price. House stock has no wait between changes, so a mistyped price can be fixed at once. */
+/**
+ * Changes one cape's price. House stock has no wait between changes, so a mistyped price can be fixed at once.
+ * count is codes on sale only. inReview codes got the new price too.
+ */
 function repriceStock(client, uid, p, cents) {
   const from = codes.lowestOf(uid, p.id);
   const wait = from === cents || isHouse(uid) ? 0 : prices.repriceWait(uid, p.id);
@@ -188,7 +191,8 @@ function repriceStock(client, uid, p, cents) {
     prices.note(p.id, { uid, kind: 'price', from, to: cents, count });
   }
   refreshShop(client);
-  return { count, reserved: codes.reservedFor(uid, p.id) };
+  const inReview = db.prepare(`SELECT COUNT(*) n FROM codes WHERE supplier_id = ? AND product_id = ? AND status = 'review'`).get(uid, p.id).n;
+  return { count, inReview, reserved: codes.reservedFor(uid, p.id) };
 }
 
 async function setPrice(interaction, uid, p, cents) {

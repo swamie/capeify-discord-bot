@@ -174,16 +174,22 @@ function notes(r, tz = 'UTC') {
 }
 
 // ---------- stock and orders ----------
-/** What is on the shelf now, grouped by seller and price. Capes that left the shop show only while they still have codes. */
+/**
+ * What is on the shelf now, grouped by seller and price. Capes that left the shop show only while they still have codes.
+ * ours is every live house code, the ones not on sale yet too. nextCents and leaving say what a code in an open order does if the order falls through.
+ */
 function stock() {
   const rows = db.prepare(`SELECT product_id pid, supplier_id id, price_cents priceCents, COUNT(*) count FROM codes WHERE status = 'available'
     GROUP BY product_id, supplier_id, price_cents ORDER BY price_cents, count DESC`).all();
   const counts = db.prepare(`SELECT product_id pid, SUM(status = 'reserved') reserved, SUM(status = 'review') review FROM codes GROUP BY product_id`).all();
+  const house = db.prepare(`SELECT product_id pid, status state, price_cents priceCents, pending_price_cents nextCents, pull_on_release leaving, COUNT(*) count FROM codes
+    WHERE supplier_id = 'house' AND status IN ('available', 'review', 'reserved') GROUP BY 1, 2, 3, 4, 5 ORDER BY price_cents`).all();
   return db.prepare('SELECT id, name, active FROM products ORDER BY name').all().map((p) => {
     const c = counts.find((x) => x.pid === p.id);
     return {
       productId: p.id, name: p.name, active: Boolean(p.active), reserved: c?.reserved || 0, inReview: c?.review || 0,
       groups: rows.filter((r) => r.pid === p.id).map(({ id, priceCents, count }) => ({ id, own: id === 'house', priceCents, buyerCents: withFee(priceCents), count })),
+      ours: house.filter((r) => r.pid === p.id).map(({ pid, leaving, ...r }) => ({ ...r, leaving: Boolean(leaving) })),
     };
   }).filter((p) => p.active || p.reserved || p.inReview || p.groups.length);
 }

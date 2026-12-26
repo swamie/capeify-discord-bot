@@ -167,7 +167,7 @@ function createAdmin(hooks, { send, json, readJson, sameOrigin }) {
     if (!cents) return badPrice(res);
     const r = sup.repriceStock(client, HOUSE, p, cents);
     if (r.count) sup.pingUndercut(client, p.id, cents, HOUSE).catch((e) => console.warn('undercut', e.message));
-    return json(res, 200, { ...r, priceCents: cents });
+    return json(res, 200, { ...r, count: r.count + r.inReview, priceCents: cents });
   }
 
   const pull = async (res, body, p) => json(res, 200, await sup.pullStock(client, HOUSE, p));

@@ -418,7 +418,7 @@ test('price and pull only touch house stock, and staff see "House stock" in the 
   codes.add(pid, '702', 800, [code()]);
   assert.equal((await post('/api/admin/price', { productId: pid, price: 'free' })).status, 400);
   const priced = await (await post('/api/admin/price', { productId: pid, price: '7' })).json();
-  assert.deepEqual(priced, { count: 2, reserved: 0, priceCents: 700 });
+  assert.deepEqual(priced, { count: 2, inReview: 0, reserved: 0, priceCents: 700 });
   const typo = await (await post('/api/admin/price', { productId: pid, price: '7.50' })).json();
   assert.equal(typo.count, 2, 'a wrong price can be fixed straight away');
   assert.equal(codes.lowestOf('702', pid), 800);
@@ -433,6 +433,79 @@ test('price and pull only touch house stock, and staff see "House stock" in the 
   assert.match(log, /House stock pulled \*\*1x Admin Cape/);
   assert.ok(posted.some((p) => p.to === 'dm:702' && /under your cheapest code/.test(p.text)), 'the undercut supplier is told, like for anyone else');
   assert.ok(!JSON.stringify(posted).includes('@house'));
+});
+
+test('a wrong price on house codes waiting for a check can be seen and fixed before they go on sale', async () => {
+  suppliers.setStatus('704', 'approved');
+  const pid = cape();
+  codes.add(pid, '704', 900, [code()]);
+  codes.add(pid, '704', 850, [code()], 'review');
+  const pasted = [code(), code()];
+  codecheck.checkListing = async (_p, list) => ({ good: [], bad: [], unknown: list, unknownWhy: 'busy' });
+  assert.equal((await listAll({ productId: pid, price: '0.39', codes: pasted.join('\n') })).result.held, 2);
+  const ours = async () => (await (await get('/api/admin/stock')).json()).capes.find((c) => c.productId === pid).ours;
+  assert.deepEqual(await ours(), [{ state: 'review', priceCents: 39, nextCents: null, leaving: false, count: 2 }], 'only our own codes, with their price');
+
+  posted.length = 0;
+  const priced = await (await post('/api/admin/price', { productId: pid, price: '3.99' })).json();
+  assert.deepEqual(priced, { count: 2, inReview: 2, reserved: 0, priceCents: 399 });
+  assert.deepEqual((await ours()).map((o) => [o.state, o.priceCents, o.count]), [['review', 399, 2]]);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(posted, [], 'nothing is on sale yet, so nobody is told they were undercut');
+
+  db.prepare('UPDATE reviews SET recheck_at = 0').run();
+  codecheck.checkListing = async (_p, list) => ({ good: list, bad: [], unknown: [] });
+  await require('../src/features/trust').recheckHeld(client);
+  assert.deepEqual(pasted.map((c) => [codes.find(c).status, codes.find(c).price_cents]), [['available', 399], ['available', 399]]);
+});
+
+test('house codes waiting for a check can be taken down, and a later check does not put them on sale', async () => {
+  const pid = cape();
+  const [waiting, onSale] = [code(), code()];
+  codes.add(pid, 'house', 500, [onSale]);
+  codecheck.checkListing = async (_p, list) => ({ good: [], bad: [], unknown: list, unknownWhy: 'busy' });
+  await listAll({ productId: pid, price: '0.39', codes: waiting });
+  const priced = await (await post('/api/admin/price', { productId: pid, price: '6' })).json();
+  assert.deepEqual([priced.count, priced.inReview], [2, 1], 'one on sale and one waiting');
+  assert.deepEqual(await (await post('/api/admin/pull', { productId: pid })).json(), { count: 2, reserved: 0 });
+  db.prepare('UPDATE reviews SET recheck_at = 0').run();
+  codecheck.checkListing = async (_p, list) => ({ good: list, bad: [], unknown: [] });
+  await require('../src/features/trust').recheckHeld(client);
+  assert.deepEqual([waiting, onSale].map((c) => codes.find(c).status), ['removed', 'removed']);
+});
+
+test('house codes in open orders are listed as such, with what happens to them if the order falls through', async () => {
+  const pid = cape();
+  codes.add(pid, 'house', 500, [code()]);
+  const o = orders.reserve('buyer-y', pid, 1, 'ltc', 30);
+  const ours = async () => (await (await get('/api/admin/stock')).json()).capes.find((c) => c.productId === pid).ours;
+  const held = { state: 'reserved', priceCents: 500, nextCents: null, leaving: false, count: 1 };
+  assert.deepEqual(await ours(), [held]);
+  assert.deepEqual(await (await post('/api/admin/price', { productId: pid, price: '7' })).json(), { count: 0, inReview: 0, reserved: 1, priceCents: 700 });
+  assert.deepEqual(await ours(), [{ ...held, nextCents: 700 }]);
+  await post('/api/admin/pull', { productId: pid });
+  assert.deepEqual(await ours(), [{ ...held, nextCents: 700, leaving: true }]);
+  orders.release(o.id, 'expired');
+  assert.equal(codes.lowestOf('house', pid), null);
+});
+
+test('/supply price and /supply remove still answer a Discord supplier in the same words and counts', async () => {
+  suppliers.setStatus('705', 'approved');
+  setting.set('suprules.705', Date.now());
+  const pid = cape();
+  codes.add(pid, '705', 1000, [code(), code()]);
+  codes.add(pid, '705', 1000, [code()], 'review');
+  const replies = [];
+  const run = (sub, price) => require('../src/features/suppliers').command({
+    client, user: { id: '705' }, reply: async (p) => replies.push(textOf(p)),
+    options: { getSubcommand: () => sub, getString: () => String(pid), getNumber: () => price },
+  });
+  await run('price', 12);
+  await run('remove');
+  const label = products.get(pid).label;
+  assert.ok(replies[0].includes(`Updated 2 of your ${label} codes.`), 'counts codes on sale only');
+  assert.doesNotMatch(replies[0], /check|review/i);
+  assert.ok(replies[1].includes(`Pulled 3 of your ${label} codes from the shop.`));
 });
 
 test('a Discord supplier listing codes that fail is still named in the staff log', async () => {
