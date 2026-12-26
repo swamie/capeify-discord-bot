@@ -232,6 +232,7 @@ function copyStrings() {
  */
 function createStore(hooks) {
   const { screen, provider, refresh = () => {}, log = () => {}, nameOf = null } = hooks;
+  const admin = require('./admin').createAdmin(hooks, { send, json, readJson, sameOrigin, limited });
 
   /** Runs after the order is reserved: checks codes, then makes the payment address. */
   async function prepare(o) {
@@ -313,6 +314,7 @@ function createStore(hooks) {
     const p = url.pathname;
 
     if (limited(ip, 'all', 240, 60000)) return json(res, 429, { error: 'slow_down' });
+    if (await admin.route(req, res, { ip, url })) return;
     if (inMaintenance() && !openInMaintenance(req.method, p)) return sendMaintenance(res, p);
 
     if (req.method === 'GET') {
