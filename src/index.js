@@ -94,6 +94,7 @@ client.once(Events.ClientReady, async (c) => {
       provider: payments.active(),
       refresh: () => shop.refreshShop(client),
       log: (text) => guild.log(client, new Card().text(text).payload(), 'orders').catch(() => {}),
+      alert: (text) => guild.log(client, new Card().text(text).payload(), 'actions').catch(() => {}),
       vouch: (o, comment) => shop.webVouch(client, o, comment),
       problem: (o, message) => shop.webProblem(client, o, message),
     });

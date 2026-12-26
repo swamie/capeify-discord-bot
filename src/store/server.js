@@ -243,6 +243,7 @@ const STATIC = { '/app.js': 'application/javascript', '/checkout.js': 'applicati
 // Separate from the Discord /maintenance command. Read on every request so it can be flipped without a new server.
 const inMaintenance = () => config.store?.maintenance === true;
 const RETRY_AFTER_SECONDS = 3600;
+const FULL_ALERT_EVERY_MS = 6 * 3600000;
 const ORDER_CALLS = ['/api/order/cancel', '/api/order/vouch', '/api/order/problem'];
 /** What an order opened before maintenance still needs to finish: its private page, the files it loads and its own API. */
 function openInMaintenance(method, p) {
@@ -270,11 +271,12 @@ function copyStrings() {
  *   provider                 -> payment provider ({ name, create(order, coin), qrFile })
  *   refresh()                -> re-render the Discord shop panel after stock changes
  *   log(text)                -> staff log line (never includes codes or tokens)
+ *   alert(text)              -> message in staff actions, for something staff should act on
  *   vouch(order, comment)    -> Promise<{ error? }>   posts the order's vouch in Discord
  *   problem(order, message)  -> Promise<{ error? }>   tells staff the buyer needs help
  */
 function createStore(hooks) {
-  const { screen, provider, refresh = () => {}, log = () => {} } = hooks;
+  const { screen, provider, refresh = () => {}, log = () => {}, alert = () => {} } = hooks;
   const dashboard = admin.createAdmin(hooks, { send, json, readJson, sameOrigin, limited });
 
   /** Runs after the order is reserved: checks codes, then makes the payment address. */
@@ -304,6 +306,14 @@ function createStore(hooks) {
     }
   }
 
+  let toldFullAt = 0;
+  /** The shop-wide limits only fill up when someone opens orders without paying, and real buyers are turned away meanwhile. */
+  function tellFull(all) {
+    if (Date.now() - toldFullAt < FULL_ALERT_EVERY_MS) return;
+    toldFullAt = Date.now();
+    alert(`The website is turning buyers away because too many orders were opened without paying: ${all.open} open now holding ${all.codes} codes, ${all.ended} ended unpaid in the last 24 hours. The Discord shop still works. If this looks like someone doing it on purpose, close the website for a while: \`"maintenance": true\` under \`store\` in config.json, then restart the bot.`);
+  }
+
   async function checkout(req, res, ip) {
     if (limited(ip, 'checkout', S.checkoutPerTenMinutes, 10 * 60000)) return json(res, 429, { error: 'slow_down' });
     const body = await readJson(req);
@@ -329,7 +339,10 @@ function createStore(hooks) {
     const all = orders.webUnpaid();
     if (mine.open >= S.maxOpenPerIp || mine.codes + qty > S.maxOpenCodesPerIp) return json(res, 429, { error: 'too_many_open' });
     if (mine.ended >= S.maxUnpaidPerIpPerDay) return json(res, 429, { error: 'too_many_unpaid' });
-    if (all.open >= S.maxOpenOrders || all.codes + qty > S.maxOpenCodes || all.ended >= S.maxUnpaidPerDay) return json(res, 503, { error: 'busy' });
+    if (all.open >= S.maxOpenOrders || all.codes + qty > S.maxOpenCodes || all.ended >= S.maxUnpaidPerDay) {
+      tellFull(all);
+      return json(res, 503, { error: 'busy' });
+    }
 
     const token = crypto.randomBytes(32).toString('base64url');
     const ref = crypto.randomBytes(9).toString('base64url');

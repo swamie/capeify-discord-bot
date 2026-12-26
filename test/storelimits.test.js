@@ -25,6 +25,7 @@ guild.set('logOrders', 'orders');
 guild.set('staffRole', '777');
 const HOUR = 3600000;
 const sent = [];
+const alerts = [];
 const client = {
   channels: { fetch: async (id) => ({ id, send: async (p) => { sent.push({ to: id, text: JSON.stringify(p.components) }); return { id: `m${sent.length}`, channelId: id }; } }) },
   users: { fetch: async () => null },
@@ -39,6 +40,7 @@ before(async () => {
     screen: async () => ({ ok: true }),
     provider: { name: 'wallet', create: async (o) => ({ paymentId: `ltc:${o.id}:1`, address: 'ltc1qtest', amount: '0.01', url: null }) },
     problem: (o, message) => shop.webProblem(client, o, message),
+    alert: (text) => alerts.push(text),
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -104,7 +106,11 @@ test('unpaid website orders hold at most 25 codes for one visitor', async () => 
 test('unpaid website orders hold at most 100 codes together, paid ones do not count', async () => {
   const ids = [];
   for (let i = 1; i <= 4; i++) ids.push((await checkout(`198.51.100.${i}`, 25)).ref);
+  assert.deepEqual(alerts, []);
   assert.equal(got(await checkout('198.51.100.9')), 'busy');
+  assert.equal(got(await checkout('198.51.100.8')), 'busy');
+  assert.equal(alerts.length, 1, 'staff hear about it once, not for every buyer turned away');
+  assert.match(alerts[0], /4 open now holding 100 codes/);
   assert.equal(free(), 200, 'the rest of the shelf is left for Discord');
   assert.ok(orders.reserve('discord-buyer', pid, 25, 'ltc', 30));
   orders.update(ids[0], { pay_seen_at: Date.now(), last_status: 'confirming' });
