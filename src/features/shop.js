@@ -580,22 +580,26 @@ const STATUS_KEY = { waiting: 'order.status_waiting', confirming: 'order.status_
 let polling = false;
 const lastLook = new Map();
 const ENDED_EVERY_MS = 2 * 60000;
+const ENDED_PER_PASS = 10;
+/** Every open order first, then a few that ended, the ones looked at longest ago first, so ended orders never keep a paying buyer waiting. */
+function toCheck() {
+  const list = orders.watchable().filter((o) => payments.providers[o.provider] && o.provider !== 'manual');
+  const looked = (o) => lastLook.get(o.id) || 0;
+  const ended = list.filter((o) => o.status !== 'pending' && Date.now() - looked(o) >= ENDED_EVERY_MS)
+    .sort((a, b) => (looked(a) || a.ended_at || a.created_at) - (looked(b) || b.ended_at || b.created_at));
+  return [...list.filter((o) => o.status === 'pending'), ...ended.slice(0, ENDED_PER_PASS)];
+}
 const holdRetry = new Map();
 const HOLD_RETRY_MS = 10 * 60000;
 async function pollPayments(client) {
   if (polling) return;
   polling = true;
   try {
-    for (const snap of orders.watchable()) {
-      const prov = payments.providers[snap.provider];
-      if (!prov || snap.provider === 'manual') continue;
-      if (snap.status === 'expired' || snap.status === 'cancelled') {
-        if (Date.now() - (lastLook.get(snap.id) || 0) < ENDED_EVERY_MS) continue;
-        lastLook.set(snap.id, Date.now());
-      }
+    for (const snap of toCheck()) {
+      if (snap.status !== 'pending') lastLook.set(snap.id, Date.now());
       let status;
       try {
-        status = await prov.check(snap);
+        status = await payments.providers[snap.provider].check(snap);
         checkedAt.set(snap.id, Date.now());
         coinDown.delete(snap.coin);
       } catch (e) {
