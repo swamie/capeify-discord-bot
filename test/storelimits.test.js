@@ -199,6 +199,15 @@ test('the payment poll looks at open orders first and at 10 ended ones a pass, l
   assert.deepEqual(looks[6].slice(2).sort((a, b) => b - a), [...ended].reverse().slice(0, 10), 'then round again');
 });
 
+test('coins that share one lookup are all checked every two minutes, however many orders ended', async () => {
+  past(30);
+  const usdt = past(150, { coin: 'usdt' });
+  const [first, , , , , , again] = await polls(7);
+  assert.deepEqual(first.filter((id) => usdt.includes(id)).length, 150);
+  assert.equal(first.length, 160, 'and 10 of the LTC ones');
+  assert.deepEqual(again.filter((id) => usdt.includes(id)).length, 150);
+});
+
 test('a late payment is found behind 400 ended orders', async () => {
   past(200, { ago: 3 * HOUR });
   const late = await checkout('198.51.100.1');

@@ -16,7 +16,7 @@ ETH, the tokens and SOL all pay to one address, so the bot tells payments apart 
 | `RightOrder` | a payment of the right amount, sent within a day of its order, never completes a different order | a buyer pays and someone else gets the codes |
 | `LateNeverDropped` | every payment is matched to an order or posted to staff as unmatched, and a late one with no stock reaches staff | a buyer's money is never seen by anyone |
 
-The model assumes the bot is up: `pollPayments` (every few seconds) and `reportStrays` (every 2 minutes) get their turn before a day goes by (`LoopsDue` in the model). A poll looks at every open order and then at 10 ended ones, the ones looked at longest ago first (`toCheck` in `src/features/shop.js`). 400 ended orders take about 14 minutes that way. If that limit goes down or stops being a fair queue, an ended order may not get its turn in a day and `LoopsDue` no longer holds.
+The model assumes the bot is up: `pollPayments` (every few seconds) and `reportStrays` (every 2 minutes) get their turn before a day goes by (`LoopsDue` in the model). A poll looks at every open order and then at the ended ones: all of them for ETH, SOL and tokens, which share one lookup per coin, and 10 for BTC and LTC, the ones looked at longest ago first (`toCheck` in `src/features/shop.js`). 400 ended LTC orders take about 14 minutes that way. If that limit goes down or stops being a fair queue, an ended order may not get its turn in a day and `LoopsDue` no longer holds.
 
 Scope: 2 orders on one coin at the same base price (the case where tags matter most), 2 payments, days 0 to 2. Orders and payments are interchangeable, so TLC checks one of each mirror image (`SYMMETRY`). About 792,000 states, about 13 seconds.
 

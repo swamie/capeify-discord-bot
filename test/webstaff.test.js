@@ -136,6 +136,26 @@ test('the report never reached Discord: nothing is left behind and the buyer can
   assert.equal(openReports(id).length, 1);
 });
 
+test('a card Discord refused goes out later, once, so no supplier stays blocked with nothing to press', async () => {
+  const { id } = await delivered(['651', '652']);
+  const { fetch } = client.channels;
+  let cards = 0;
+  client.channels.fetch = async (ch) => { const c = await fetch(ch); return { ...c, send: async (p) => { if (buttons(p).length && ++cards === 2) throw new Error('refused'); return c.send(p); } }; };
+  try { assert.deepEqual(await report(id), { ok: true }); } finally { client.channels.fetch = fetch; }
+  assert.equal(to('actions').length, 1);
+  const [, second] = openReports(id);
+
+  await vet.postMissingReports(client);
+  assert.equal(to('actions').length, 1, 'not while the first cards may still be going out');
+  const later = Date.now() + 6 * 60000;
+  await vet.postMissingReports(client, later);
+  await vet.postMissingReports(client, later);
+  assert.equal(to('actions').length, 2);
+  assert.deepEqual(buttons(said.filter((m) => m.to === 'actions')[1].payload)[2], `rep:dismiss:${second.id}`);
+  await press(`rep:dismiss:${second.id}`);
+  assert.equal(funds.payoutStop('652'), null);
+});
+
 test('Replace on the card puts the new code on the order page and takes the share back', async () => {
   const { id, pid } = await delivered(['631']);
   codes.add(pid, '632', 1500, ['STAFF-FRESH']);

@@ -584,13 +584,15 @@ let polling = false;
 const lastLook = new Map();
 const ENDED_EVERY_MS = 2 * 60000;
 const ENDED_PER_PASS = 10;
-/** Every open order first, then a few that ended, the ones looked at longest ago first, so ended orders never keep a paying buyer waiting. */
+// BTC and LTC orders each have their own address to look up. The other coins share one lookup, so looking at more costs nothing.
+const ownLookup = (o) => (coinById(o.coin)?.kind || 'utxo') === 'utxo';
+/** Every open order first, then the ended ones, with a few of those that need their own lookup, longest ago first, so they never keep a paying buyer waiting. */
 function toCheck() {
   const list = orders.watchable().filter((o) => payments.providers[o.provider] && o.provider !== 'manual');
   const looked = (o) => lastLook.get(o.id) || 0;
   const ended = list.filter((o) => o.status !== 'pending' && Date.now() - looked(o) >= ENDED_EVERY_MS)
     .sort((a, b) => (looked(a) || a.ended_at || a.created_at) - (looked(b) || b.ended_at || b.created_at));
-  return [...list.filter((o) => o.status === 'pending'), ...ended.slice(0, ENDED_PER_PASS)];
+  return [...list.filter((o) => o.status === 'pending'), ...ended.filter((o) => !ownLookup(o)), ...ended.filter(ownLookup).slice(0, ENDED_PER_PASS)];
 }
 const holdRetry = new Map();
 const HOLD_RETRY_MS = 10 * 60000;

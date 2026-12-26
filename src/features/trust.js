@@ -235,6 +235,18 @@ function reportCard(r, { ping = null } = {}) {
     .payload(ping ? { allowedMentions: { parse: [], roles: [ping] } } : {});
 }
 
+async function postReport(client, id, opts) {
+  const msg = await guild.log(client, reportCard(trust.report(id), opts), 'actions');
+  if (msg) trust.reportCarded(id);
+  return msg;
+}
+
+const CARD_GRACE_MS = 5 * 60000; // a big order's cards take a while to go out
+/** Posts the cards Discord refused, or that a restart cut off. */
+async function postMissingReports(client, at = Date.now()) {
+  for (const r of trust.uncarded(at - CARD_GRACE_MS)) await postReport(client, r.id);
+}
+
 /** Delivered order: buyer hits Get staff -> report form. */
 async function openReport(interaction, o) {
   const { orderCodes } = require('./shop');
@@ -261,7 +273,7 @@ async function submitReport(interaction, orderId) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   const id = trust.addReport({ orderId: o.id, codeN: list.indexOf(code) + 1, codeId, supplierId: code.supplier_id, userId: o.user_id, reason, note: noteTxt });
   funds.holdOrder(o.id); // freeze this order's supplier money while staff look
-  await guild.log(interaction.client, reportCard(trust.report(id)), 'actions');
+  await postReport(interaction.client, id);
   await notifySupplier(interaction.client, code.supplier_id, t('supply.report_opened', { product: products.get(o.product_id)?.label || 'cape', order: o.id, reason: REASONS[reason] || reason }));
   if (code.supplier_id !== 'house') await require('./suppliers').warnOpenPayouts(interaction.client, code.supplier_id);
   const role = guild.get('staffRole');
@@ -278,7 +290,7 @@ async function webReport(client, o, message) {
   const rows = list.filter((c) => c.status === 'sold');
   const ids = rows.map((c) => trust.addReport({ orderId: o.id, codeN: list.indexOf(c) + 1, codeId: c.id, supplierId: c.supplier_id, userId: o.user_id, reason: 'website', note: message }));
   funds.holdOrder(o.id);
-  if (!(await guild.log(client, reportCard(trust.report(ids[0]), { ping: guild.get('staffRole') }), 'actions'))) {
+  if (!(await postReport(client, ids[0], { ping: guild.get('staffRole') }))) {
     trust.dropReports(ids);
     funds.releaseAfterReport(o.id);
     return false;
@@ -287,7 +299,7 @@ async function webReport(client, o, message) {
     await notifySupplier(client, id, t('supply.report_opened', { product: products.get(o.product_id)?.label || 'cape', order: o.id, reason: REASONS.website }));
     if (id !== 'house') await require('./suppliers').warnOpenPayouts(client, id);
   }
-  for (const id of ids.slice(1)) await guild.log(client, reportCard(trust.report(id)), 'actions');
+  for (const id of ids.slice(1)) await postReport(client, id);
   return true;
 }
 
@@ -504,4 +516,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { recoverReports, refundOwed, webReport, recheckHeld, gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };
+module.exports = { recoverReports, postMissingReports, refundOwed, webReport, recheckHeld, gate, afterAdd, holdUnchecked, openReport, submitReport, decideReport, command, handle, reviewCard, reportCard };

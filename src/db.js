@@ -153,6 +153,8 @@ CREATE TABLE IF NOT EXISTS reports (
   user_id TEXT NOT NULL, reason TEXT NOT NULL, note TEXT, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL);`);
 for (const sql of ['ALTER TABLE reviews ADD COLUMN unchecked INTEGER DEFAULT 0', 'ALTER TABLE reviews ADD COLUMN recheck_at INTEGER',
   'ALTER TABLE reviews ADD COLUMN recheck_tries INTEGER DEFAULT 0', 'ALTER TABLE reviews ADD COLUMN card TEXT']) addColumn(sql);
+// 0 until the report's card is in Discord. Without its card nobody can settle it and the supplier stays blocked.
+addColumn('ALTER TABLE reports ADD COLUMN carded INTEGER DEFAULT 1');
 db.exec(`
 CREATE TABLE IF NOT EXISTS strike_log (id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_id TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS payout_addresses (supplier_id TEXT NOT NULL, coin TEXT NOT NULL, address TEXT NOT NULL, PRIMARY KEY (supplier_id, coin));`);
@@ -648,9 +650,11 @@ const trust = {
     return db.prepare(`UPDATE codes SET status = 'removed' WHERE supplier_id = ? AND status IN ('available', 'review')`).run(id).changes;
   },
   addReport: (r) =>
-    db.prepare('INSERT INTO reports (order_id, code_n, code_id, supplier_id, user_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    db.prepare('INSERT INTO reports (order_id, code_n, code_id, supplier_id, user_id, reason, note, created_at, carded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)')
       .run(r.orderId, r.codeN, r.codeId, r.supplierId, r.userId, r.reason, r.note || '', now()).lastInsertRowid,
   report: (id) => db.prepare('SELECT * FROM reports WHERE id = ?').get(id),
+  reportCarded: (id) => db.prepare('UPDATE reports SET carded = 1 WHERE id = ?').run(id),
+  uncarded: (before) => db.prepare(`SELECT * FROM reports WHERE status = 'open' AND carded = 0 AND created_at < ? ORDER BY id`).all(before),
   closeReport: (id, status) => db.prepare(`UPDATE reports SET status = ? WHERE id = ? AND status = 'open'`).run(status, id).changes > 0,
   claimReport: (id) => db.prepare(`UPDATE reports SET status = 'handling' WHERE id = ? AND status = 'open'`).run(id).changes > 0,
   reopenReport: (id) => db.prepare(`UPDATE reports SET status = 'open' WHERE id = ? AND status = 'handling'`).run(id).changes > 0,

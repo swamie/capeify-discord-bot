@@ -68,6 +68,7 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(safe(() => require('./features/prices').flush(client)), 30 * 1000);
   setInterval(safe(() => shop.clearDeadTickets(client)), 5 * 60 * 1000);
   setInterval(safe(() => require('./features/trust').recheckHeld(client)), 60 * 1000);
+  setInterval(safe(() => require('./features/trust').postMissingReports(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.bumpPanels(client)), 60 * 60 * 1000);
   setInterval(safe(() => require('./features/stats').dailyRecap(client)), 10 * 60 * 1000);
