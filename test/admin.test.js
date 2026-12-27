@@ -48,7 +48,7 @@ const certsFetch = async (url) => {
 
 // ---------- a stand-in for Discord ----------
 const posted = [];
-const textOf = (p) => JSON.stringify((p.components || []).map((c) => (c.toJSON ? c.toJSON() : c)));
+const textOf = (p) => JSON.stringify((p.components || []).map((c) => (c.toJSON ? c.toJSON() : c))).replaceAll('\u200e', '');
 const client = {
   channels: { fetch: async (id) => ({ id, isTextBased: () => true, messages: { fetch: async () => null }, send: async (p) => { posted.push({ to: id, text: textOf(p) }); return { id: 'm1', channelId: id }; } }) },
   users: {

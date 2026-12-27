@@ -16,6 +16,11 @@ const BANNERS = path.join(__dirname, '..', 'assets', 'banners');
 const V2 = MessageFlags.IsComponentsV2;
 
 const usd = (cents) => `$${(cents / 100).toFixed(2).replace(/\.00$/, '')}`;
+/**
+ * A member whose name is in Arabic or Hebrew letters turns the whole line around when it holds their mention.
+ * An invisible left-to-right mark on both sides of each mention keeps the line in order.
+ */
+const ltr = (str) => str.replace(/<@!?\d+>/g, '\u200e$&\u200e');
 const TEXT_LIMIT = 4000;
 function capLines(lines, max = TEXT_LIMIT - 200, more = (n) => `-# …and ${n} more`) {
   const out = [];
@@ -88,7 +93,7 @@ class Card {
     parts.forEach((p, i) => {
       if (i > 0) this.divider();
       // Discord refuses a text block over 4000 characters (and the builder throws), so cut it rather than fail.
-      const txt = p.trim();
+      const txt = ltr(p.trim());
       if (txt) this.c.addTextDisplayComponents(new TextDisplayBuilder().setContent(txt.length > TEXT_LIMIT ? `${txt.slice(0, TEXT_LIMIT - 10)}\n…` : txt));
     });
     return this;
@@ -115,7 +120,7 @@ class Card {
   }
   /** Text with a small image on the right (eg an avatar). */
   section(str, thumbUrl) {
-    const s = new SectionBuilder().addTextDisplayComponents(new TextDisplayBuilder().setContent(str));
+    const s = new SectionBuilder().addTextDisplayComponents(new TextDisplayBuilder().setContent(ltr(str)));
     s.setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbUrl));
     this.c.addSectionComponents(s);
     return this;
@@ -147,4 +152,4 @@ const buyerTag = (userId) => (String(userId).startsWith('web:') ? 'a website buy
 
 const coinById = (id) => config.coins.find((c) => c.id === id);
 
-module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, note, banner, usd, parseUsd, usdExact, ACCENT, V2, ButtonStyle, buyerTag, coinById, t };
+module.exports = { TEXT_LIMIT, capLines, asEdit, ltr, Card, button, note, banner, usd, parseUsd, usdExact, ACCENT, V2, ButtonStyle, buyerTag, coinById, t };

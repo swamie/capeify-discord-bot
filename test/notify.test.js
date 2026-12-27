@@ -18,7 +18,7 @@ const guild = require('../src/guild');
 const [pid, pid2] = products.all().map((p) => p.id);
 const A = '501';
 const B = '502';
-const text = (payload) => JSON.stringify(payload.components.map((c) => (c.toJSON ? c.toJSON() : c)));
+const text = (payload) => JSON.stringify(payload.components.map((c) => (c.toJSON ? c.toJSON() : c))).replaceAll('\u200e', '');
 for (const [u, desk] of [[A, 'deskA'], [B, 'deskB']]) {
   suppliers.setStatus(u, 'approved');
   setting.set(`supch.${u}`, desk);
