@@ -162,6 +162,20 @@
             "middle-man"
           ],
           "panel": "middleman"
+        },
+        {
+          "name": "snow-golem-and-hero-cape",
+          "aliases": [
+            "snow-golem-cape"
+          ],
+          "panel": "golemhero"
+        },
+        {
+          "name": "snowball-showdown-cape",
+          "aliases": [
+            "snowball-showdown"
+          ],
+          "panel": "showdown"
         }
       ]
     },

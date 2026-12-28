@@ -1307,6 +1307,84 @@ Wait for staff before sending anything.
 ## middleman.opened
 Your deal ticket is open: {channel}
 
+# Cape services: work done on the buyer's account, no codes involved (/panel golemhero, /panel showdown).
+# After editing this text, run /reload and the posted messages update by themselves.
+
+## banner.golemhero.headline
+Snow Golem + Hero
+
+## banner.golemhero.pill
+Account service
+
+## banner.golemhero.sub
+Both capes, added to your account.
+
+## banner.golemhero.small
+No code to redeem
+
+## golemhero.name
+Snow Golem + Hero Cape
+
+## golemhero.title
+### Snow Golem + Hero Cape
+Get both capes in one go for **$10**.
+
+## golemhero.body
+- Both capes are added to your account
+- Takes up to 5 minutes once we start
+- We log in with a one-time code. No email or password needed
+- Sold as a pair only. If you already have one, it's still $10 and you'll get the one you're missing
+- Available until **December 31**
+
+## golemhero.how
+To buy, open a ticket. Only share your code inside your ticket, never in a public channel or DMs.
+
+## banner.showdown.headline
+Snowball Showdown
+
+## banner.showdown.pill
+Account service
+
+## banner.showdown.sub
+We play that day's challenges on your account.
+
+## banner.showdown.small
+No code to redeem
+
+## showdown.name
+Snowball Showdown Cape Service
+
+## showdown.title
+### Snowball Showdown Cape Service
+Can't play today? We'll log in to your account and do that day's challenges for you. **$15 per day.**
+
+## showdown.body
+- Order before the day's challenges end. Days you've already missed can't be done later
+- If you've already missed any challenges, you can't reach all 56, so the Avalanche Cape would depend on your team winning
+- The time depends on the day, because some challenges take longer than others. We'll give you a time estimate in your ticket
+- Event ends **January 2 at 11:59 PM PT**, so don't leave it to the last day
+
+## showdown.avalanche
+**About the Avalanche Cape**
+This is the one to go for. You only get it by finishing all 56 challenges or being on the winning team, so we think it'll end up rarer than a lot of the other capes Minecraft has been giving out lately.
+
+## showdown.how
+**How to order**
+1. Open a ticket and tell us which day you need
+2. Once we confirm in the ticket, DM <@1225822912959742099> with the account information
+3. Change your password as soon as we tell you it's done
+
+Only send your login to <@1225822912959742099>, and only after your ticket is confirmed. Click the name here to message the right person. If anyone messages you first asking for it, it's a scam.
+
+## capeservice.risk
+-# We'll be logging in to your account for this. Minecraft can remove capes or act on accounts if it thinks its rules were broken, so buy at your own risk. Not affiliated with Mojang or Microsoft.
+
+## capeservice.button
+Open a ticket
+
+## capeservice.form_note
+Don't write any code, email or password in this form.
+
 # Tiers
 
 ## tiers.mine
@@ -1644,11 +1722,11 @@ Press a button to get that role. Press it again to remove it.
 
 ## roles.list
 **General pings**
-**Update Ping**: news and server updates
+**Cape News Ping**: news and server updates
 **Giveaway Pings**: giveaways
 
 ## roles.buttons
-1536243435017867314 | Update Ping
+1536243435017867314 | Cape News Ping
 1477732025833226320 | Giveaway Pings
 
 ## roles.capes

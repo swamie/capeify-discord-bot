@@ -41,16 +41,22 @@ async function fetchAll(channel) {
   return all.reverse();
 }
 
-/** Plain text (previews inside Discord) and HTML (opens like a chat log in any browser) versions of a ticket. */
-async function build(channel, { ownerId, ownerName, closedBy }) {
-  const entries = (await fetchAll(channel)).map((m) => ({
-    at: m.createdAt,
-    author: m.member?.displayName || m.author.globalName || m.author.username,
-    bot: m.author.bot,
-    avatar: m.author.displayAvatarURL?.({ size: 64 }) || '',
-    text: redact([m.content, componentText(m.components), ...m.embeds.map((e) => [e.title, e.description, ...(e.fields || []).map((f) => `${f.name}: ${f.value}`)].filter(Boolean).join('\n'))].filter(Boolean).join('\n')),
-    files: [...m.attachments.values()].map((a) => ({ name: a.name, url: a.url })),
-  }));
+const entryOf = (m) => ({
+  at: m.createdAt,
+  author: m.member?.displayName || m.author.globalName || m.author.username,
+  bot: m.author.bot,
+  avatar: m.author.displayAvatarURL?.({ size: 64 }) || '',
+  text: redact([m.content, componentText(m.components), ...m.embeds.map((e) => [e.title, e.description, ...(e.fields || []).map((f) => `${f.name}: ${f.value}`)].filter(Boolean).join('\n'))].filter(Boolean).join('\n')),
+  files: [...m.attachments.values()].map((a) => ({ name: a.name, url: a.url })),
+});
+
+const HIDDEN = '(not saved: this ticket can have login details in it)';
+/**
+ * Plain text (previews inside Discord) and HTML (opens like a chat log in any browser) versions of a ticket.
+ * hideText: cape service tickets, where anyone may have typed a login code or password. Only who wrote and when is saved.
+ */
+async function build(channel, { ownerId, ownerName, closedBy, hideText = false }) {
+  const entries = (await fetchAll(channel)).map((m) => (hideText ? { ...entryOf(m), text: HIDDEN, files: [] } : entryOf(m)));
   const header = [
     `Capeify ticket transcript: #${channel.name}`,
     `Opened by: ${ownerName} (${ownerId})`,
@@ -97,12 +103,12 @@ function card({ channelName, ownerId, closedBy, count, files }) {
  * Saves a transcript of the ticket, posts it to the transcripts channel, then deletes the channel after `delayMs`.
  * If the transcript can't be saved anywhere, the channel is kept and staff are told why.
  */
-async function closeTicket(interaction, ownerId, delayMs = 10000) {
+async function closeTicket(interaction, ownerId, delayMs = 10000, { hideText = false } = {}) {
   const channel = interaction.channel;
   let saved = false;
   try {
     const owner = await interaction.client.users.fetch(ownerId).catch(() => null);
-    const tr = await build(channel, { ownerId, ownerName: owner?.username || ownerId, closedBy: interaction.user.username });
+    const tr = await build(channel, { ownerId, ownerName: owner?.username || ownerId, closedBy: interaction.user.username, hideText });
     const base = `${channel.name}-${new Date().toISOString().slice(0, 10)}-${String(channel.id).slice(-6)}`;
     const files = [`${base}.html`, `${base}.txt`];
     try {

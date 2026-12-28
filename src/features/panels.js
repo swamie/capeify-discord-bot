@@ -131,12 +131,41 @@ function supportPanel() {
   return new Card().banner('support').text(t('support.body')).divider()
     .text(t('support.topics')).row(button('support:open', t('support.button'), ButtonStyle.Primary)).text(t('brand.footer'));
 }
-function supportModal() {
+function supportModal(service) {
   const lbl = (s) => s.slice(0, 45);
+  if (service) {
+    return new ModalBuilder().setCustomId(`support:modal:${service}`).setTitle(lbl(t('support.modal_title'))).addLabelComponents(
+      new LabelBuilder().setLabel(lbl(t('support.modal_q1'))).setDescription(t('capeservice.form_note').slice(0, 100))
+        .setTextInputComponent(new TextInputBuilder().setCustomId('q1').setStyle(TextInputStyle.Paragraph).setMaxLength(1000)),
+    );
+  }
   return new ModalBuilder().setCustomId('support:modal').setTitle(lbl(t('support.modal_title'))).addLabelComponents(
     new LabelBuilder().setLabel(lbl(t('support.modal_q1'))).setTextInputComponent(new TextInputBuilder().setCustomId('q1').setStyle(TextInputStyle.Paragraph).setMaxLength(1000)),
     new LabelBuilder().setLabel(lbl(t('support.modal_q2'))).setTextInputComponent(new TextInputBuilder().setCustomId('q2').setStyle(TextInputStyle.Short).setMaxLength(20).setRequired(false)),
   );
+}
+
+// ---------- cape services (done on the buyer's account, no codes) ----------
+const SERVICES = ['golemhero', 'showdown'];
+const servicePanel = (name, ...keys) => () => {
+  const c = new Card().banner(name).text(t(`${name}.title`));
+  for (const k of keys) c.divider().text(t(`${name}.${k}`));
+  return c.divider().text(t('capeservice.risk')).row(button(`support:open:${name}`, t('capeservice.button'), ButtonStyle.Primary));
+};
+const golemheroPanel = servicePanel('golemhero', 'body', 'how');
+const showdownPanel = servicePanel('showdown', 'body', 'avalanche', 'how');
+
+/** Saves where a service panel was posted, so /reload can update it. */
+const rememberService = (key, chId, msgId) => { if (SERVICES.includes(key)) setting.set(`panel.${key}`, `${chId}:${msgId}`); };
+/** Puts the current content.md text on the posted service panels. */
+async function refreshServices(client) {
+  for (const [key, panel] of [['golemhero', golemheroPanel], ['showdown', showdownPanel]]) {
+    const [chId, msgId] = (setting.get(`panel.${key}`) || '').split(':');
+    if (!msgId) continue;
+    const ch = await client.channels.fetch(chId).catch(() => null);
+    const msg = ch && (await ch.messages.fetch(msgId).catch(() => null));
+    if (msg) await msg.edit({ ...asEdit(panel().payload()), attachments: [] }).catch((e) => console.error(`${key} panel refresh`, e.message));
+  }
 }
 
 // ---------- middleman ----------
@@ -293,12 +322,15 @@ async function handle(interaction) {
     return interaction.editReply(asEdit(note(t('middleman.opened', { channel: `<#${ch.id}>` }))));
   }
   if (id === 'support:open') return interaction.showModal(supportModal());
-  if (id === 'support:modal') {
+  if (id.startsWith('support:open:')) return interaction.showModal(supportModal(id.split(':')[2]));
+  if (id === 'support:modal' || id.startsWith('support:modal:')) {
+    const service = SERVICES.find((s) => s === id.split(':')[2]);
     if (!guild.ready()) return interaction.reply(note(t('common.not_setup')));
     await interaction.deferReply({ flags: 64 });
     const q1 = interaction.fields.getTextInputValue('q1');
-    const q2 = interaction.fields.getTextInputValue('q2') || '-';
-    const tid = tickets.add('support', uid, { q1, q2 });
+    const q2 = service ? t(`${service}.name`) : interaction.fields.getTextInputValue('q2') || '-';
+    // What a service buyer types is never stored: it could be a login code or password.
+    const tid = tickets.add('support', uid, service ? { service } : { q1, q2 });
     const ch = await guild.openTicket(interaction.guild, `support-${tid}-${interaction.user.username}`, [uid]);
     tickets.setChannel(tid, ch.id);
     const role = guild.get('staffRole');
@@ -317,7 +349,8 @@ async function handle(interaction) {
       if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
       const tk = tickets.byChannel(interaction.channel.id);
       await interaction.reply(note(t('order.closing')));
-      if (await transcripts.closeTicket(interaction, tk?.user_id || uid) && tk) tickets.close(tk.id);
+      const hideText = Boolean(tk && JSON.parse(tk.data || '{}').service);
+      if (await transcripts.closeTicket(interaction, tk?.user_id || uid, 10000, { hideText }) && tk) tickets.close(tk.id);
       return;
     }
   }
@@ -368,6 +401,6 @@ async function handle(interaction) {
 }
 
 module.exports = { ensureCapeRoles,
-  welcomePanel, rolesPanel, capeRole, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel,
+  welcomePanel, rolesPanel, capeRole, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel, golemheroPanel, showdownPanel, rememberService, refreshServices,
   middlemanFee, startGiveaway, endGiveaways, checkTagEntries, handle, giveawayCard, ticketButtons,
 };

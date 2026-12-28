@@ -493,6 +493,7 @@ async function sync(guild, { postPanels = true, preview = false, hide = false } 
           throw err;
         }
         if (k === 'shop') setting.set('panel.shop', `${ch.id}:${msg.id}`);
+        require('./panels').rememberService(k, ch.id, msg.id);
         r.panels++;
       } catch (err) {
         r.failed.push(`panel ${k}: ${err.message}`);
