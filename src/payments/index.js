@@ -86,10 +86,13 @@ const active = () => providers[config.payments.provider] || wallet;
 
 // Card payments sit next to the coins with their own provider. To add another card company, give it the same functions as whop.js.
 const cardProvider = () => { const p = providers[cards.settings().provider]; return p?.ready ? p : null; };
-const cardsOn = () => cards.settings().enabled === true && Boolean(cardProvider()?.ready());
+const cardsReady = () => cards.settings().enabled === true && Boolean(cardProvider()?.ready());
+/** Open to everyone. The texts, the website and the terms only talk about cards from then on. */
+const cardsOn = () => cardsReady() && !cards.settings().testers.length;
+const canUseCard = (userId) => cardsOn() || (cardsReady() && cards.settings().testers.includes(userId));
 require('../content').useCards(cardsOn);
-/** Everything a buyer can pay with right now: the coins, plus Card when it is switched on. */
-const methods = () => (cardsOn() ? [...config.coins, cards.CARD] : config.coins);
+/** Everything this buyer can pay with right now: the coins, plus Card when it is switched on for them. */
+const methods = (userId) => (canUseCard(userId) ? [...config.coins, cards.CARD] : config.coins);
 const providerFor = (coinId) => (cards.isCard(coinId) ? cardProvider() : active());
 
 module.exports = { active, providers, methods, providerFor, cardsOn, cardProvider, cards };

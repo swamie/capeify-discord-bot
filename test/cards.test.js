@@ -107,8 +107,27 @@ async function delivered(cents, opts) {
 const status = (o) => orders.get(o.id).status;
 const clearShelf = () => db.prepare(`UPDATE codes SET status = 'removed' WHERE status = 'available'`).run();
 
-test('cards are off by default, and switched on they still need both keys', () => {
-  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config.json'))).cards.enabled, false);
+test('with testers set only they can pay by card, and everyone else sees nothing about cards', async () => {
+  cardsOn(true, { testers: ['tester'] });
+  const has = (id) => payments.methods(id).some((c) => c.id === 'card');
+  assert.deepEqual([has('tester'), has('someone'), has(undefined)], [true, false, false]);
+  assert.match(t('faq.card_answer'), /Crypto only/);
+  assert.match(words(panels.tosPanel().payload()), /Payment is in crypto only/);
+  clearShelf();
+  stock(2000);
+  const act = (id, customId, values) => shop.handle({ customId, values, user: { id }, reply: async (p) => p, update: async (p) => p });
+  for (const id of ['tester', 'someone']) assert.equal(/Apple Pay/.test(words(await act(id, 'shop:pick', [String(pid)]))), id === 'tester', id);
+  // Someone who sends the choice anyway is put back at the menu.
+  await act('someone', `shop:qty:${pid}`, ['1']);
+  await act('someone', `shop:coin:${pid}`, ['card']);
+  guild.set('tickets', 'x'); guild.set('staffRole', 'y');
+  await act('someone', `shop:go:${pid}`);
+  assert.equal(orders.openFor('someone'), undefined);
+  guild.set('tickets', null); guild.set('staffRole', null);
+  clearShelf();
+});
+
+test('cards need the switch and both keys', () => {
   cardsOn(false);
   assert.ok(!payments.methods().some((c) => c.id === 'card'));
   assert.match(t('faq.card_answer'), /Crypto only/);

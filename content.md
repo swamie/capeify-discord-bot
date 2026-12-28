@@ -91,7 +91,7 @@ Service fee ({pct}%, at least {feemin}) · {fee}
 {qty}x {name} · {sub}
 Service fee ({pct}%, at least {feemin}) · {fee}
 ### Total {total}
--# Paid by card, Apple Pay or Google Pay. Hit **Open order** to get your payment link.
+-# Paid by card, Apple Pay or Google Pay. Hit **Open order** to get your payment link. Sales tax for your country may be added at checkout.
 
 ## shop.card_limits
 Card orders have to be between **{min}** and **{max}** in total. Change how many you want, or pick a coin.
@@ -174,7 +174,7 @@ Coin: **{coin}**
 
 ## order.pay_body_card
 **Pay {amount}** by card, Apple Pay or Google Pay
-Press **Pay by card** below. You pay on Whop's secure page, and we never see your card details.
+Press **Pay by card** below. You pay on Whop's secure page, and we never see your card details. Whop may add sales tax for your country and show the price in your own currency.
 
 ## order.pay_card_button
 Pay by card
@@ -2489,7 +2489,7 @@ Continue to card payment
 Pay by card
 
 ## web.card_note
-Card, Apple Pay or Google Pay on Whop's secure page. We never see your card details. Keep this page open, your code shows up here.
+Card, Apple Pay or Google Pay on Whop's secure page. We never see your card details. Whop may add sales tax for your country and show the price in your own currency. Keep this page open, your code shows up here.
 
 ## web.card_limits
 Card orders have to be between {min} and {max} in total. Change the quantity or pick a coin.
