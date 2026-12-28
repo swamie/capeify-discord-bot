@@ -2,12 +2,14 @@
 const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
 const capes = require('../capes');
-const { Card, button, note, usd, usdExact, ButtonStyle, buyerTag, coinById, t, V2, asEdit } = require('../ui');
+const { Card, button, linkButton, note, usd, usdExact, ButtonStyle, buyerTag, coinById, t, V2, asEdit } = require('../ui');
 const { withFee, buyerFee, feePercent } = require('../fees');
 const { products, orders, codes, customers, vouches, setting, db, tx, trust, sales } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
 const payments = require('../payments');
+const { cards } = payments;
+const cardWatch = () => require('./cardwatch');
 const { applyTier, giveCustomerRole } = require('./tiers');
 const codecheck = require('../codecheck');
 const funds = require('./funds');
@@ -65,6 +67,10 @@ const buyerAt = (o) => (o.source === 'web' ? 'Website order, so the buyer has no
 // ---------- choose coin + quantity (ephemeral) ----------
 const maxCustom = () => Math.max(SHOP.maxCustomQuantity || 25, SHOP.maxQuantity);
 
+/** A card order has a smallest and a largest total. Coins have neither. */
+const cardFits = (coinId, totalCents) => !cards.isCard(coinId) || cards.allowed(totalCents);
+const cardLimits = () => t('shop.card_limits', { min: usd(cards.minCents()), max: usd(cards.maxCents()) });
+
 function chooser(userId, pid) {
   const p = products.get(pid);
   const st = picks.get(userId) || {};
@@ -74,7 +80,7 @@ function chooser(userId, pid) {
   const feemin = usdExact(Math.round(SHOP.buyerFeeMinUsd * 100));
   const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usdExact(withFee(avail[0].price_cents)), fee: feePercent(), feemin }));
   const coinMenu = new StringSelectMenuBuilder().setCustomId(`shop:coin:${pid}`).setPlaceholder(t('shop.coin_placeholder'))
-    .addOptions(config.coins.map((c) => ({ label: `${c.label} (${c.name})`, value: c.id, default: st.coin === c.id })));
+    .addOptions(payments.methods().map((c) => ({ label: `${c.label} (${c.name})`, value: c.id, default: st.coin === c.id })));
   const subFor = (n) => avail.slice(0, n).reduce((sum, c) => sum + c.price_cents, 0);
   const preset = Math.min(SHOP.maxQuantity, avail.length);
   const qtyOpts = [];
@@ -89,12 +95,14 @@ function chooser(userId, pid) {
     qtyOpts.push({ label: t('shop.qty_custom').slice(0, 100), description: t('shop.qty_custom_desc', { max: avail.length }).slice(0, 100), value: 'custom' });
   }
   const qtyMenu = new StringSelectMenuBuilder().setCustomId(`shop:qty:${pid}`).setPlaceholder(t('shop.qty_placeholder')).addOptions(qtyOpts);
-  const go = button(`shop:go:${pid}`, t('shop.confirm_button'), ButtonStyle.Success).setDisabled(!(st.coin && st.qty));
+  const cardRefused = Boolean(st.coin && st.qty) && !cardFits(st.coin, withFee(subFor(st.qty)));
+  const go = button(`shop:go:${pid}`, t('shop.confirm_button'), ButtonStyle.Success).setDisabled(!(st.coin && st.qty) || cardRefused);
   card.row(coinMenu).row(qtyMenu);
   if (st.coin && st.qty) {
     const sub = subFor(st.qty);
-    card.text(t('shop.summary', { qty: st.qty, name: p.label, sub: usdExact(sub), fee: usdExact(buyerFee(sub)), pct: feePercent(), feemin, total: usdExact(withFee(sub)), coin: coinById(st.coin)?.label || st.coin }));
+    card.text(t(cards.isCard(st.coin) ? 'shop.summary_card' : 'shop.summary', { qty: st.qty, name: p.label, sub: usdExact(sub), fee: usdExact(buyerFee(sub)), pct: feePercent(), feemin, total: usdExact(withFee(sub)), coin: coinById(st.coin)?.label || st.coin }));
   }
+  if (cardRefused) card.text(cardLimits());
   card.row(go);
   return card.payload({ ephemeral: true });
 }
@@ -109,21 +117,27 @@ function qtyModal(pid, max) {
 }
 
 // ---------- order card ----------
+const CARD_TEXTS = new Set(['order.status_partial', 'order.payment_partial_msg']);
+/** The words for a card order where the coin ones talk about addresses and networks. */
+const cardText = (o, key) => (cards.isCard(o.coin) && CARD_TEXTS.has(key) ? `${key}_card` : key);
+
 function orderCard(o, statusKey) {
   const p = products.get(o.product_id);
   const coin = coinById(o.coin);
   const card = new Card().banner('strip-order').text(t('order.title', { id: o.id }))
     .text(t(o.fee_cents ? 'order.summary_fee' : 'order.summary', { qty: o.quantity, product: p?.label, price: usdExact(o.total_cents - (o.fee_cents || 0)), fee: usdExact(o.fee_cents || 0), pct: +(feePercent() * (100 - (o.fee_discount || 0)) / 100).toFixed(2), total: usdExact(o.total_cents), coin: coin?.label }));
   if (o.status === 'pending') {
-    card.divider().text(t('order.pay_header')).text(t('order.pay_body', { amount: o.pay_amount, coin: coin?.label, address: o.pay_address, network: t(`order.network_${coin?.kind || 'utxo'}`, { name: coin?.name }) }));
+    if (cards.isCard(o.coin)) { if (!o.pay_seen_at) card.divider().text(t('order.pay_body_card', { amount: usdExact(o.total_cents) })); }
+    else card.divider().text(t('order.pay_header')).text(t('order.pay_body', { amount: o.pay_amount, coin: coin?.label, address: o.pay_address, network: t(`order.network_${coin?.kind || 'utxo'}`, { name: coin?.name }) }));
     if (o.provider === 'wallet' && o.last_status !== 'check_hold') card.image(payments.providers.wallet.qrFile(o.id), 'pay-qr.png').text(t('order.qr_note'));
-    if (o.pay_url) card.text(t('order.pay_link', { link: o.pay_url }));
+    if (o.pay_url && !cards.isCard(o.coin)) card.text(t('order.pay_link', { link: o.pay_url }));
     if (o.pay_seen_at) card.text(t('order.timer_stopped'));
-    else card.text(t(o.provider === 'manual' ? 'order.manual_note' : 'order.pay_note', { expires: `<t:${Math.floor(o.expires_at / 1000)}:R>` }));
+    else card.text(t(cards.isCard(o.coin) ? 'order.pay_note_card' : o.provider === 'manual' ? 'order.manual_note' : 'order.pay_note', { expires: `<t:${Math.floor(o.expires_at / 1000)}:R>` }));
   }
-  card.divider().text(`**${t(statusKey, { n: payments.providers.wallet.confirmationsNeeded(coin) })}**`);
+  card.divider().text(`**${t(cardText(o, statusKey), { n: payments.providers.wallet.confirmationsNeeded(coin) })}**`);
   const btns = [];
   if (o.status === 'pending') {
+    if (cards.isCard(o.coin) && o.pay_url && !o.pay_seen_at) card.row(linkButton(o.pay_url, t('order.pay_card_button')));
     if (o.pay_address) card.row(
       button(`order:copyaddr:${o.id}`, t('order.copy_address_button'), ButtonStyle.Primary),
       button(`order:copyamt:${o.id}`, t('order.copy_amount_button'), ButtonStyle.Primary),
@@ -224,10 +238,16 @@ async function openOrderNow(interaction, pid) {
     });
   }
 
+  // The menu can be older than the switch: cards may have been turned off since it was opened.
+  if (!payments.methods().some((c) => c.id === st.coin)) {
+    st.coin = undefined;
+    return interaction.update(asEdit(chooser(interaction.user.id, pid)));
+  }
+
   // Answer straight away: checking codes and making the payment can take a few seconds.
   await interaction.update(asEdit(note(t('shop.generating'))));
   const coin = coinById(st.coin);
-  const provider = payments.active();
+  const provider = payments.providerFor(coin.id);
   let o = orders.reserve(interaction.user.id, pid, st.qty, coin.id, SHOP.reserveMinutes);
   if (!o && orders.openFor(interaction.user.id)) return interaction.editReply(asEdit(note(t('shop.order_setting_up'))));
   if (!o) return interaction.editReply(asEdit(note(noStockText(pid, interaction.user.id))));
@@ -251,12 +271,20 @@ async function openOrderNow(interaction, pid) {
     return interaction.editReply(asEdit(note(msg)));
   }
   o = orders.get(o.id);
+  if (!cardFits(coin.id, o.total_cents)) {
+    orders.release(o.id, 'cancelled');
+    refreshShop(interaction.client);
+    return interaction.editReply(asEdit(note(cardLimits())));
+  }
 
   let channel;
   try {
     channel = await guild.openTicket(interaction.guild, `order-${o.id}-${interaction.user.username}`, [interaction.user.id]);
-    const pay = await provider.create(o, coin);
-    if (orders.get(o.id).status !== 'pending') throw new Error(`order #${o.id} was cancelled while its payment was being set up`);
+    const pay = await provider.create(o, coin, { item: `${products.get(pid)?.name || 'Minecraft cape'} code`, returnUrl: `https://discord.com/channels/${interaction.guild.id}/${channel.id}` });
+    if (orders.get(o.id).status !== 'pending') {
+      if (cards.isCard(o.coin)) orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId }); // so its link gets closed
+      throw new Error(`order #${o.id} was cancelled while its payment was being set up`);
+    }
     orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, channel_id: channel.id });
     const fresh = orders.get(o.id);
     const msg = await channel.send(orderCard(fresh, 'order.status_waiting').payload());
@@ -514,7 +542,8 @@ async function tellSupplierSold(client, s, p, orderId) {
   const vars = { product: p?.label || 'cape', price: usd(s.price), share: usd(s.share), hold: s.hold, order: orderId, count: s.count || 1 };
   const many = (s.count || 1) > 1;
   let body;
-  if (s.hold > 0) body = t(many ? 'supply.sold_many' : 'supply.sold_dm', vars);
+  if (s.hold > 0 && s.card) body = t(many ? 'supply.sold_many_card' : 'supply.sold_dm_card', { ...vars, days: Math.round(s.hold / 24) });
+  else if (s.hold > 0) body = t(many ? 'supply.sold_many' : 'supply.sold_dm', vars);
   else if (s.immediate === false) body = `${many ? `**${vars.count}** of your **${vars.product}** codes` : `One of your **${vars.product}** codes`} just sold for **${vars.price}** (order #${orderId}). Your **${vars.share}** is on hold while payouts are paused or your account is frozen.`;
   else body = t(many ? 'supply.sold_many_now' : 'supply.sold_now', vars);
   await notifySupplier(client, s.supplierId, body);
@@ -528,7 +557,7 @@ async function paymentSeenNote(client, o, status) {
   if (setting.get(key)) return;
   setting.set(key, '1');
   if (status === 'partial') {
-    await guild.log(client, new Card().text(`Order #${o.id} is only part paid. The timer is stopped and its codes are held until it's sorted: the buyer can send the rest, or use \`/order deliver\` or \`/order cancel\`.${whereIs(o)}`).payload(), 'actions');
+    await guild.log(client, new Card().text(`Order #${o.id} ${cards.isCard(o.coin) ? "got a card payment that doesn't match its price" : 'is only part paid'}. The timer is stopped and its codes are held until it's sorted: ${cards.isCard(o.coin) ? "refund it in the card company's dashboard" : 'the buyer can send the rest'}, or use \`/order deliver\` or \`/order cancel\`.${whereIs(o)}`).payload(), 'actions');
   }
   const coin = coinById(o.coin);
   if (status !== 'partial') {
@@ -538,12 +567,13 @@ async function paymentSeenNote(client, o, status) {
   }
   const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
   if (!ch) return;
-  const text = t(status === 'partial' ? 'order.payment_partial_msg' : 'order.payment_seen_msg', { user: `<@${o.user_id}>`, id: o.id, coin: coin?.label || o.coin });
+  const text = t(cardText(o, status === 'partial' ? 'order.payment_partial_msg' : 'order.payment_seen_msg'), { user: `<@${o.user_id}>`, id: o.id, coin: coin?.label || o.coin });
   await ch.send({ ...new Card().text(text).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('payment note', e.message));
 }
 
 /** The order's payment as the chain shows it, saved on the order the first time it is read. Null when it can't be read. */
 async function payInfo(o) {
+  if (o.provider !== 'wallet') return null;
   const info = await payments.providers.wallet.paymentInfo(o).catch(() => null);
   if (info?.tx && (o.pay_tx !== info.tx || (info.confirmedAt && !o.pay_confirmed_at))) orders.update(o.id, { pay_tx: info.tx, pay_confirmed_at: info.confirmedAt || o.pay_confirmed_at || null });
   return info;
@@ -553,7 +583,7 @@ const txLinkText = (coin, info) => (info?.tx && coin ? ` [View the transaction](
 /** A payment seen but still unconfirmed after wallet.slowConfirmMinutes: one note in the ticket, and staff are told why if it can be seen. The order is never cancelled. */
 const SLOW_MS = (Number(config.wallet?.slowConfirmMinutes) || 20) * 60000;
 async function slowPaymentNote(client, o, at = Date.now()) {
-  if (!o.pay_seen_at || at - o.pay_seen_at < SLOW_MS) return false;
+  if (cards.isCard(o.coin) || !o.pay_seen_at || at - o.pay_seen_at < SLOW_MS) return false;
   const key = `payslow.${o.id}`;
   if (setting.get(key)) return false;
   setting.set(key, '1');
@@ -586,7 +616,7 @@ const lastLook = new Map();
 const ENDED_EVERY_MS = 2 * 60000;
 const ENDED_PER_PASS = 10;
 // BTC and LTC orders each have their own address to look up. The other coins share one lookup, so looking at more costs nothing.
-const ownLookup = (o) => (coinById(o.coin)?.kind || 'utxo') === 'utxo';
+const ownLookup = (o) => ['utxo', 'card'].includes(coinById(o.coin)?.kind || 'utxo');
 /** Every open order first, then the ended ones, with a few of those that need their own lookup, longest ago first, so they never keep a paying buyer waiting. */
 function toCheck() {
   const list = orders.watchable().filter((o) => payments.providers[o.provider] && o.provider !== 'manual');
@@ -601,7 +631,9 @@ async function pollPayments(client) {
   if (polling) return;
   polling = true;
   try {
+    let cardsDown = false;
     for (const snap of toCheck()) {
+      if (cardsDown && cards.isCard(snap.coin)) continue; // one slow answer is enough: coin buyers behind it shouldn't wait
       if (snap.status !== 'pending') lastLook.set(snap.id, Date.now());
       let status;
       try {
@@ -610,6 +642,7 @@ async function pollPayments(client) {
         coinDown.delete(snap.coin);
       } catch (e) {
         console.error(`check #${snap.id}`, e.message);
+        if (cards.isCard(snap.coin)) cardsDown = true;
         checkedAt.delete(snap.id);
         await noteCoinDown(client, snap.coin);
         continue;
@@ -650,6 +683,7 @@ async function pollPayments(client) {
           await deliver(client, o.id);
           await logTimeline(o.id).catch(() => {});
         } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
+          if (cards.isCard(o.coin)) await cardWatch().takenBackNote(client, o);
           await expire(client, o);
         } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status] && o.last_status !== 'check_hold') {
           orders.update(o.id, { last_status: status });
@@ -682,10 +716,12 @@ async function noteCoinDown(client, coinId) {
   const posted = await guild.log(client, new Card().text(`The bot hasn't been able to check ${coinById(coinId)?.label || coinId} payments for ${Math.round((Date.now() - d.since) / 60000)} minutes. Open orders in that coin won't expire until it can, and paid ones deliver by themselves once it's back. The reason is in the bot's log.`).payload(), 'actions');
   if (posted) d.told = true;
 }
+const BUSY_GRACE_MS = 30 * 60000;
 /** True if this order's payment was looked for after its time ran out, so ending it can't throw away a payment nobody saw. */
 function checkedSinceDue(o) {
   const prov = payments.providers[o.provider];
   if (!o.payment_id || !prov || o.provider === 'manual') return true;
+  if (prov.busy?.(o.id) && Date.now() < o.expires_at + BUSY_GRACE_MS) return false; // the bank is deciding right now
   return (checkedAt.get(o.id) || 0) >= o.expires_at;
 }
 
@@ -962,6 +998,7 @@ function replaceById(orderId, codeId) {
     const bad = db.prepare('SELECT * FROM codes WHERE id = ? AND order_id = ?').get(codeId, orderId);
     if (!bad) return { error: 'That code is not on this order.' };
     if (bad.status === 'bad') return { error: 'That code was already replaced.' };
+    if (cardWatch().moneyGone(o.id)) return { error: 'The card payment for this order was refunded or charged back, so no other code is sent for it.' };
     db.prepare(`UPDATE codes SET status = 'bad' WHERE id = ?`).run(bad.id);
     const back = trust.clawBack(bad.id);
     const clawed = back.cents > 0;
@@ -975,12 +1012,12 @@ function replaceById(orderId, codeId) {
     let soldTo = null;
     if (row.supplier_id !== 'house') {
       const share = Math.floor((row.price_cents * (100 - SHOP.houseCutPercent)) / 100);
-      const hold = trust.holdHours(row.supplier_id);
+      const hold = trust.saleHoldHours(row.supplier_id, o.coin);
       const immediate = hold <= 0 && !require('../db').funds.blocked(row.supplier_id);
       db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + hold * 3600000, immediate ? 'released' : 'held');
       if (immediate) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ?, sold_count = sold_count + 1 WHERE user_id = ?').run(share, row.supplier_id);
       else db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(row.supplier_id);
-      soldTo = { supplierId: row.supplier_id, price: row.price_cents, share, hold, immediate };
+      soldTo = { supplierId: row.supplier_id, price: row.price_cents, share, hold, immediate, card: cards.isCard(o.coin) };
     }
     sales.record(row, o, soldTo?.share ?? 0, true);
     sales.splitFee(orderId);

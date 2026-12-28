@@ -8,6 +8,7 @@ const {
 } = require('discord.js');
 const config = require('../config.json');
 const { t } = require('./content');
+const cards = require('./payments/cards');
 
 const THEMES = require('../scripts/themes');
 const hex = (h) => parseInt(h.replace('#', ''), 16);
@@ -136,6 +137,8 @@ const button = (id, label, style = ButtonStyle.Secondary, emoji) => {
   return b;
 };
 
+const linkButton = (url, label) => new ButtonBuilder().setURL(url).setLabel(label).setStyle(ButtonStyle.Link);
+
 /** Quick ephemeral reply with plain text inside a card. */
 const note = (str) => new Card().text(str).payload({ ephemeral: true });
 
@@ -145,6 +148,7 @@ const asEdit = (p) => ({ ...p, flags: V2 });
 /** How a buyer is written in anything staff read. A website buyer has no Discord account, so there is nobody to mention. */
 const buyerTag = (userId) => (String(userId).startsWith('web:') ? 'a website buyer' : `<@${userId}>`);
 
-const coinById = (id) => config.coins.find((c) => c.id === id);
+// Card is known here even while it is switched off, so old card orders keep their name.
+const coinById = (id) => config.coins.find((c) => c.id === id) || (cards.isCard(id) ? cards.CARD : undefined);
 
-module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, note, banner, usd, parseUsd, usdExact, ACCENT, V2, ButtonStyle, buyerTag, coinById, t };
+module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, linkButton, note, banner, usd, parseUsd, usdExact, ACCENT, V2, ButtonStyle, buyerTag, coinById, t };

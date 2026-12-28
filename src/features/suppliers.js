@@ -8,13 +8,15 @@ const { refreshShop } = require('./shop');
 const vet = require('./trust');
 const codecheck = require('../codecheck');
 const payouts = require('../payments/payouts');
+const cardPayments = require('../payments');
 const { notifySupplier } = require('./notify');
 const prices = require('./prices');
 
 const SHOP = config.shop;
 const TR = config.trust || {};
+const cardRule = () => (cardPayments.cardsOn() ? ` ${t('supply.card_rule', { days: cardPayments.cards.settings().supplierHoldDays })}` : '');
 const holdLine = () => (SHOP.supplierHoldHours || TR.newSupplierHoldHours
-  ? t('supplier.hold_on', { hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours }) : t('supplier.hold_off'));
+  ? t('supplier.hold_on', { hold: SHOP.supplierHoldHours, newhold: TR.newSupplierHoldHours }) : t('supplier.hold_off')) + cardRule();
 const vars = () => ({ min: usd(SHOP.minPayoutUsd * 100), cut: SHOP.houseCutPercent, holdline: holdLine(), trusted: TR.trustedAfterSales, maxlive: TR.newSupplierMaxListed, strikes: TR.strikesToBan, minpayout: usd(SHOP.minPayoutUsd * 100) });
 const stamp = (ms = Date.now()) => `<t:${Math.floor(ms / 1000)}:f>`;
 

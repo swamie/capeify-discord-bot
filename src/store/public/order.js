@@ -27,7 +27,7 @@
   }
 
   function tick() {
-    if (!view || !view.address) return;
+    if (!view || !(view.address || view.payUrl)) return;
     const t = $('timer');
     if (view.timerStopped) {
       $('timerLbl').textContent = C.t('timer_stopped');
@@ -49,7 +49,7 @@
     sum.appendChild(C.cape(v.texture));
     $('sumName').textContent = v.product;
     $('sumQty').textContent = C.t('order_summary_qty', { qty: v.quantity }) || ('x ' + v.quantity);
-    $('sumCoin').textContent = v.coin ? v.coin.name + ' (' + v.coin.label + ')' : '';
+    $('sumCoin').textContent = !v.coin ? '' : v.coin.id === 'card' ? v.coin.label : v.coin.name + ' (' + v.coin.label + ')';
     $('sumSub').textContent = C.money(v.subtotalCents);
     $('sumFee').textContent = C.money(v.feeCents);
     $('sumTotal').textContent = C.money(v.totalCents);
@@ -73,7 +73,10 @@
     setState(say(why) || say('state_' + v.state), say(why + '_body') || say('state_' + v.state + '_body'), ['preparing', 'confirming'].includes(v.state));
 
     // Once the whole payment is seen there is nothing left to send, so the address goes away.
-    const paying = v.state === 'waiting' || v.state === 'partial';
+    const card = v.coin && v.coin.id === 'card';
+    const paying = !card && (v.state === 'waiting' || v.state === 'partial');
+    $('cardPay').classList.toggle('hidden', !v.payUrl);
+    if (v.payUrl) { $('cardBtn').href = v.payUrl; $('cardAmount').textContent = C.money(v.totalCents); }
     $('pay').classList.toggle('hidden', !paying);
     $('pay').classList.toggle('flex', paying);
     // Part paid: the QR and the notes are for sending the whole amount at once, which would pay for the order twice.
@@ -81,7 +84,10 @@
     ['payNote', 'qr', 'qrNote'].forEach((id) => $(id).classList.toggle('hidden', !whole));
     $('amountRow').classList.toggle('hidden', !whole && !v.missing);
     $('amountLbl').textContent = C.t(whole ? 'amount_label' : 'missing_label');
-    $('facts').classList.toggle('hidden', !v.address);
+    $('facts').classList.toggle('hidden', !v.address && !v.payUrl);
+    $('netFacts').classList.toggle('hidden', !v.address);
+    $('payNote').textContent = C.t(card ? 'pay_note_card' : 'pay_note');
+    if (v.payUrl) tick();
     if (v.address) {
       if (v.qr && $('qr').src !== v.qr) $('qr').src = v.qr;
       $('amount').textContent = (v.missing || v.amount) + ' ' + v.coin.label;

@@ -78,8 +78,18 @@ const manual = {
 };
 
 const wallet = require('./wallet');
+const whop = require('./whop');
+const cards = require('./cards');
 
-const providers = { wallet, nowpayments, manual };
+const providers = { wallet, nowpayments, manual, whop };
 const active = () => providers[config.payments.provider] || wallet;
 
-module.exports = { active, providers };
+// Card payments sit next to the coins with their own provider. To add another card company, give it the same functions as whop.js.
+const cardProvider = () => { const p = providers[cards.settings().provider]; return p?.ready ? p : null; };
+const cardsOn = () => cards.settings().enabled === true && Boolean(cardProvider()?.ready());
+require('../content').useCards(cardsOn);
+/** Everything a buyer can pay with right now: the coins, plus Card when it is switched on. */
+const methods = () => (cardsOn() ? [...config.coins, cards.CARD] : config.coins);
+const providerFor = (coinId) => (cards.isCard(coinId) ? cardProvider() : active());
+
+module.exports = { active, providers, methods, providerFor, cardsOn, cardProvider, cards };

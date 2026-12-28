@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('../config.json');
 const { buyerFee } = require('./fees');
+const cards = require('./payments/cards');
 const { forWebsite } = require('./buyertext');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'capeify.db');
@@ -393,12 +394,12 @@ const orders = {
         db.prepare(`UPDATE codes SET status = 'sold', sold_at = ?, pending_price_cents = NULL WHERE id = ?`).run(t, c.id);
         if (c.supplier_id !== 'house') {
           const share = Math.floor((c.price_cents * (100 - cutPct)) / 100);
-          const hold = trust.holdHours(c.supplier_id);
+          const hold = trust.saleHoldHours(c.supplier_id, o.coin);
           const immediate = hold <= 0 && !funds.blocked(c.supplier_id);
           db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + hold * 3600000, immediate ? 'released' : 'held');
           if (immediate) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ?, sold_count = sold_count + 1 WHERE user_id = ?').run(share, c.supplier_id);
           else db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
-          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold, immediate });
+          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold, immediate, card: cards.isCard(o.coin) });
           sales.record({ ...c, sold_at: t }, o, share);
         } else sales.record({ ...c, sold_at: t }, o, 0);
       }
@@ -459,7 +460,8 @@ const suppliers = {
     return tx(() => {
       if (funds.paused()) return [];
       const rows = db.prepare(`SELECT l.* FROM ledger l JOIN suppliers s ON s.user_id = l.supplier_id
-        WHERE l.state = 'held' AND l.release_at <= ? AND COALESCE(s.frozen, 0) = 0`).all(now());
+        WHERE l.state = 'held' AND l.release_at <= ? AND COALESCE(s.frozen, 0) = 0
+          AND (@ok OR NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = l.order_id AND o.coin = 'card'))`).all({ '@ok': cards.watched(setting.get('cards.watched')) ? 1 : 0 }, now());
       for (const r of rows) {
         db.prepare(`UPDATE ledger SET state = 'released' WHERE id = ?`).run(r.id);
         db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ? WHERE user_id = ?').run(r.amount_cents, r.supplier_id);
@@ -603,6 +605,8 @@ const trust = {
   isTrusted: (id) => id === 'house' || Boolean(suppliers.get(id)?.trusted),
   /** New suppliers' money waits longer, so a buyer has time to find out the cape is wrong. */
   holdHours: (id) => (trust.isTrusted(id) ? config.shop.supplierHoldHours : Math.max(TR.newSupplierHoldHours || 0, config.shop.supplierHoldHours)),
+  /** The hold on one sale. A card sale waits longer, because the buyer's bank can still take the money back. */
+  saleHoldHours: (id, coin) => Math.max(trust.holdHours(id), cards.isCard(coin) ? cards.holdHours() : 0),
   /** Codes a supplier has on the shelf, waiting for review, or in someone's open order. */
   liveCount: (id) => db.prepare(`SELECT COUNT(*) n FROM codes WHERE supplier_id = ? AND status IN ('available', 'review', 'reserved')`).get(id).n,
   cleanSales: (id) => db.prepare(`SELECT COUNT(*) n FROM ledger l WHERE l.supplier_id = ? AND ${CLEAN}`).get(id, cleanBefore()).n,

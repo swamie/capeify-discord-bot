@@ -85,6 +85,17 @@ Service fee ({pct}%, at least {feemin}) · {fee}
 ### Total {total}
 -# Paid in {coin}. Hit **Open order** to get your payment address.
 
+## shop.summary_card
+---
+**Your order**
+{qty}x {name} · {sub}
+Service fee ({pct}%, at least {feemin}) · {fee}
+### Total {total}
+-# Paid by card, Apple Pay or Google Pay. Hit **Open order** to get your payment link.
+
+## shop.card_limits
+Card orders have to be between **{min}** and **{max}** in total. Change how many you want, or pick a coin.
+
 ## shop.coin_placeholder
 Pick a coin
 
@@ -161,6 +172,13 @@ Coin: **{coin}**
 **Address:** `{address}`
 **Network:** {network}
 
+## order.pay_body_card
+**Pay {amount}** by card, Apple Pay or Google Pay
+Press **Pay by card** below. You pay on Whop's secure page, and we never see your card details.
+
+## order.pay_card_button
+Pay by card
+
 ## order.network_utxo
 {name}
 
@@ -187,6 +205,9 @@ Or pay on the invoice page: {link}
 
 ## order.pay_note
 -# Send the **exact** amount in one transaction. That's how we match it to your order. Exchanges often take their fee out of the amount, so check what arrives. Wrong amount? Press **Get staff**. This order expires {expires}. The timer stops once we see your payment.
+
+## order.pay_note_card
+-# This order expires {expires}. The timer stops once we see your payment. Your bank may ask you to approve it.
 
 ## order.manual_note
 -# Staff will confirm your payment by hand. Post your transaction ID here once you've sent it.
@@ -227,8 +248,14 @@ A payment for this order is already on the way, so it can't be cancelled here. P
 ## order.payment_partial_msg
 {user} part of your **{coin}** payment for order #{id} arrived, but it's less than the amount shown. Send the rest to the same address, or press **Get staff**.
 
+## order.payment_partial_msg_card
+{user} we got a card payment for order #{id}, but the amount doesn't match. Please don't pay again. Staff will sort it out here.
+
 ## order.status_partial
 Only part of the payment arrived. Send the rest or hit **Get staff**.
+
+## order.status_partial_card
+The payment doesn't match this order. Staff are checking it.
 
 ## order.status_paid
 Paid. Sending your code now.
@@ -368,6 +395,9 @@ Sorry about that. We've sent you a replacement code.
 
 ## report.refund_buyer
 Sorry about that. Staff will refund **{amount}** to you in the coin you paid with. Post your wallet address here.
+
+## report.refund_buyer_card
+Sorry about that. Staff will refund **{amount}** to the card you paid with. It can take your bank a few days to show it.
 
 ## report.dismissed_buyer
 Staff checked your report on order #{id} and couldn't confirm it. Hit **Get staff** if you think that's wrong.
@@ -867,6 +897,12 @@ One of your **{product}** codes just sold for **{price}** (order #{order}). Your
 ## supply.sold_many_now
 **{count}** of your **{product}** codes just sold for **{price}** in total (order #{order}). Your **{share}** is in your balance now.
 
+## supply.sold_dm_card
+One of your **{product}** codes just sold for **{price}** (order #{order}). The buyer paid by card, so your **{share}** is held for {days} days in case their bank takes the payment back. Then it moves to your balance.
+
+## supply.sold_many_card
+**{count}** of your **{product}** codes just sold for **{price}** in total (order #{order}). The buyer paid by card, so your **{share}** is held for {days} days in case their bank takes the payment back. Then it moves to your balance.
+
 ## supply.payout_approved_note
 Staff approved your payout #{id} for **{amount}**. **{coinAmount}** is being sent to your {coin} wallet. You'll get the transaction link here once it lands.
 
@@ -905,6 +941,9 @@ You're back on new supplier rules. Your listings need a staff check.{holdnote}
 
 ## supply.hold_note
 Your money is held {hold}h after a sale.
+
+## supply.card_rule
+ Sales paid by card are held for **{days} days** first, because the buyer's bank can still take the payment back. If that happens, you don't get that share.
 
 ## supply.removed_dm
 You're no longer a supplier on Capeify. Your listings were taken off sale.{balance}
@@ -1443,11 +1482,21 @@ How buying works, plus the words you'll see around.
 ## guide.body
 Capeify sells Minecraft cape codes. You pay with crypto and the bot delivers your code.
 
+## guide.body_cards
+Capeify sells Minecraft cape codes. You pay by card or crypto and the bot delivers your code.
+
 ## guide.buying
 **How buying works**
 `1` Pick a cape from the shop menu.
 `2` Choose a coin and how many. A private ticket opens that only you and staff can see.
 `3` Send the exact amount shown in your ticket.
+`4` The bot sends your code once the payment confirms.
+
+## guide.buying_cards
+**How buying works**
+`1` Pick a cape from the shop menu.
+`2` Choose card or a coin, and how many. A private ticket opens that only you and staff can see.
+`3` Pay with the link or the address in your ticket.
 `4` The bot sends your code once the payment confirms.
 
 ## guide.glossary
@@ -1552,7 +1601,7 @@ You must follow Discord's Terms of Service and Community Guidelines. You agree t
 
 ### 4. Buying
 **Placing an order.** Orders are subject to availability. We can refuse or cancel any order. If an order is cancelled before delivery, you get a full refund of what you paid.
-**Paying.** Payment is in crypto only. We accept LTC, BTC, ETH, SOL, USDT, USDC and DAI. Pay the exact invoice shown in your ticket, in the right coin and on the right network, within {reserve} minutes. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
+{paying}
 **Delivery.** Codes are normally delivered instantly through the ticket once payment is confirmed. Every code is checked twice: when the ticket opens and again right before delivery. Make sure your ticket and order details are right before you pay.
 **Which listing you get.** The bot fills each order from the cheapest listing first.
 
@@ -1566,7 +1615,7 @@ Suppliers can list codes at {minprice} to {maxprice} each, and there is no minim
 Codes that fail either check are removed, and the listing may be removed with them. Listing a code you know is used or invalid can get you banned and your held funds withheld.
 
 ### 6. Fees and payouts
-**Shop cut.** Capeify keeps {cut}% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, and the supplier's share goes to their balance after the sale. There is no hold period, but staff approve every payout before it is sent.
+**Shop cut.** Capeify keeps {cut}% of every supplier sale. The supplier gets the rest. The bot delivers the code to the buyer straight away, and the supplier's share goes to their balance after the sale. There is no hold period, but staff approve every payout before it is sent.{cardhold}
 
 **Service fee.** Buyers pay a {feepct}% service fee on top of the cape price, at least {feemin} per order. Prices in the shop already include it, and the order shows the price, the fee and the total before you pay.
 **Payouts.** You can request a payout once your balance reaches the {minpayout} minimum. After staff approve it, the money is sent to the wallet address you gave us. Check that address carefully. A payout sent to a wrong address is your loss. Network fees come out of the payout.
@@ -1604,6 +1653,15 @@ We can refuse service, remove listings, freeze funds that are under investigatio
 
 ### 15. Changes
 We may update these Terms at any time. The new version is posted in the server with its date and applies from then on. If you keep using Capeify after a change, you accept it.
+
+## tos.paying
+**Paying.** Payment is in crypto only. We accept LTC, BTC, ETH, SOL, USDT, USDC and DAI. Pay the exact invoice shown in your ticket, in the right coin and on the right network, within {reserve} minutes. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
+
+## tos.paying_cards
+**Paying.** You can pay by card, Apple Pay or Google Pay, or in crypto (LTC, BTC, ETH, SOL, USDT, USDC and DAI). Card payments are taken on Whop's own page and Whop handles your card details, we never see them. If you ask your bank to take back a payment for a code that worked, we can refuse future orders. For crypto, pay in the right coin and on the right network. Pay the exact amount shown in your order within {reserve} minutes. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
+
+## tos.card_hold
+Sales the buyer pays for by card are the one exception: the supplier's share is held for {days} days, because a bank can still take a card payment back. If that happens, the share for that sale isn't paid.
 
 ## banner.roles.headline
 Pick Your Pings
@@ -1880,11 +1938,17 @@ The easiest place to grab Minecraft cape codes.
 ## banner.welcome.small
 Instant delivery · Crypto only
 
+## banner.welcome.small_cards
+Instant delivery · Card or crypto
+
 ## welcome.title
 ## Welcome to Capeify
 
 ## welcome.body
 Buy a Minecraft cape code with crypto. The bot sends it once your payment confirms.
+
+## welcome.body_cards
+Buy a Minecraft cape code by card or with crypto. The bot sends it once your payment confirms.
 
 ## welcome.channels
 **Where to go**
@@ -1903,8 +1967,14 @@ Payments
 ## banner.payments.pill
 Crypto only
 
+## banner.payments.pill_cards
+Card or crypto
+
 ## banner.payments.sub
 Seven coins, one simple flow.
+
+## banner.payments.sub_cards
+Cards, Apple Pay, Google Pay and seven coins.
 
 ## banner.payments.small
 LTC · BTC · ETH · SOL · USDT · USDC · DAI
@@ -1912,11 +1982,21 @@ LTC · BTC · ETH · SOL · USDT · USDC · DAI
 ## payments.title
 ## Paying with crypto
 
+## payments.title_cards
+## Paying by card or crypto
+
 ## payments.body
 Each order gets its own address and exact amount. The bot sends your code once the payment confirms.
 
+## payments.body_cards
+Card orders get their own pay link. Coin orders get their own address and exact amount. The bot sends your code once the payment confirms.
+
 ## payments.coins
 **Coins we take**
+{coins}
+
+## payments.coins_cards
+**Ways to pay**
 {coins}
 
 ## payments.how
@@ -1925,6 +2005,13 @@ Each order gets its own address and exact amount. The bot sends your code once t
 `2` Send the **exact** amount to the address in your ticket.
 `3` Wait for the network to confirm. LTC and SOL are fastest.
 `4` Your code arrives in the ticket and your DMs.
+
+## payments.how_cards
+**How it goes**
+`1` Pick **Card** or a coin when you open an order.
+`2` By card: press **Pay by card** in your ticket. By coin: send the **exact** amount to the address in your ticket.
+`3` Cards go through in seconds. Coins wait for the network, LTC and SOL are fastest.
+`4` The bot sends your code.
 
 ## payments.notes
 **Good to know**
@@ -2018,10 +2105,16 @@ Yes. Once when your ticket opens and again before delivery. If one fails, the bo
 Press **Report a problem** in your order ticket within 24 hours. You get a replacement or a refund.
 
 **Can I pay with card or PayPal?**
-No. Crypto only.
+{cardanswer}
 
 **Will staff DM me first?**
 Never. Anyone who does is a scammer.
+
+## faq.card_answer
+No. Crypto only.
+
+## faq.card_answer_cards
+Yes, by card, Apple Pay and Google Pay on most orders. We don't take PayPal.
 
 ## banner.strip.support
 Support
@@ -2061,6 +2154,9 @@ Capeify | Minecraft Cape Codes
 
 ## web.description
 Minecraft cape codes from official events. Pay with crypto and get your code once the payment confirms.
+
+## web.description_cards
+Minecraft cape codes from official events. Pay by card or crypto and get your code once the payment confirms.
 
 ## web.summary_fee
 Service fee
@@ -2158,6 +2254,9 @@ Secure Checkout
 ## web.trust_2_body
 You pay straight to our wallet. You don't need an account, and your order page is private.
 
+## web.trust_2_body_cards
+Cards go through Whop, crypto goes straight to our wallet. You don't need an account with us, and your order page is private.
+
 ## web.trust_3_title
 Verified Authentic
 
@@ -2194,8 +2293,14 @@ Choose how many capes you want. Stock is updated live and shared with our Discor
 ## web.how_2_title
 Pay with crypto
 
+## web.how_2_title_cards
+Pay by card or crypto
+
 ## web.how_2_body
 Scan the QR code or copy the address. Takes about 30 seconds.
+
+## web.how_2_body_cards
+Press Pay by card, or scan the QR code for crypto. Takes about 30 seconds.
 
 ## web.how_3_title
 Get your code
@@ -2254,11 +2359,17 @@ What can I pay with?
 ## web.faq_a3
 Crypto: Bitcoin, Litecoin, Ethereum, Solana, USDT, USDC and DAI. You pay straight to our wallet.
 
+## web.faq_a3_cards
+Card, Apple Pay, Google Pay or crypto: Bitcoin, Litecoin, Ethereum, Solana, USDT, USDC and DAI. Card payments go through Whop, and we never see your card details.
+
 ## web.faq_q4
 How long does delivery take?
 
 ## web.faq_a4
 As soon as your payment confirms on the network. Litecoin and Solana take a minute or two, Bitcoin can take longer. Once we see your payment the timer stops, so you never lose your order.
+
+## web.faq_a4_cards
+Cards go through in seconds. Crypto takes until the network confirms it: Litecoin and Solana take a minute or two, Bitcoin can take longer.
 
 ## web.faq_q5
 Is this the same stock as the Discord shop?
@@ -2289,6 +2400,9 @@ Minecraft cape codes, sourced directly from events.
 
 ## web.footer_crypto
 Crypto accepted
+
+## web.footer_crypto_cards
+Card and crypto accepted
 
 ## web.back
 Back
@@ -2362,6 +2476,18 @@ Total
 ## web.pay_button
 Continue to payment
 
+## web.pay_button_card
+Continue to card payment
+
+## web.card_button
+Pay by card
+
+## web.card_note
+Card, Apple Pay or Google Pay on Whop's secure page. We never see your card details. Keep this page open, your code shows up here.
+
+## web.card_limits
+Card orders have to be between {min} and {max} in total. Change the quantity or pick a coin.
+
 ## web.pay_button_sold_out
 Sold out
 
@@ -2376,6 +2502,9 @@ Codes checked twice before delivery
 
 ## web.secure_3
 Paid straight to our wallet, no middleman
+
+## web.secure_3_cards
+Card payments on Whop's secure page
 
 ## web.help
 Need help?
@@ -2446,6 +2575,9 @@ Waiting for payment
 ## web.state_waiting_body
 Send exactly {amount} {coin}. Your codes are held for you until the timer runs out.
 
+## web.state_waiting_card_body
+Pay with the button below. Your codes are held for you until the timer runs out.
+
 ## web.state_confirming
 Payment detected
 
@@ -2457,6 +2589,9 @@ Partially paid
 
 ## web.state_partial_body
 Part of your {coin} payment arrived, but not all of it. Send the rest to the same address. Not sure how much is missing? Press Get staff before you send more.
+
+## web.state_partial_card_body
+We got a card payment, but the amount doesn't match this order. Please don't pay again. Press Get staff and we'll sort it out.
 
 ## web.state_partial_missing_body
 Part of your {coin} payment arrived. {missing} {coin} is still missing. Send that to the same address. Exchanges often take their fee out of the amount, so check what arrives.
@@ -2535,6 +2670,9 @@ Scan the code with your wallet app. The address and amount fill in for you.
 
 ## web.pay_note
 Send the exact amount in one transaction. That's how we match it to your order. Exchanges often take their fee out of the amount, so check what arrives. The timer stops once we see your payment.
+
+## web.pay_note_card
+The timer stops once we see your payment. Your bank may ask you to approve it.
 
 ## web.copy
 Copy
