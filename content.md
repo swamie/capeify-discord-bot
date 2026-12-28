@@ -1371,7 +1371,7 @@ This is the one to go for. You only get it by finishing all 56 challenges or bei
 ## showdown.how
 **How to order**
 1. Open a ticket and tell us which day you need
-2. Once we confirm in the ticket, message <@1225822912959742099> with your account email and password
+2. Once we confirm in the ticket, DM <@1225822912959742099> with the account information
 3. Change your password as soon as we tell you it's done
 
 Only send your login to <@1225822912959742099>, and only after your ticket is confirmed. Click the name here to message the right person. If anyone messages you first asking for it, it's a scam.
