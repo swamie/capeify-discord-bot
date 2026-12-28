@@ -1361,7 +1361,7 @@ Can't play today? We'll log in to your account and do that day's challenges for 
 ## showdown.body
 - Order before the day's challenges end. Days you've already missed can't be done later
 - If you've already missed any challenges, you can't reach all 56, so the Avalanche Cape would depend on your team winning
-- The time depends on the day, because some challenges take longer than others. We'll give you an estimate in your ticket
+- The time depends on the day, because some challenges take longer than others. We'll give you a time estimate in your ticket
 - Event ends **January 2 at 11:59 PM PT**, so don't leave it to the last day
 
 ## showdown.avalanche
