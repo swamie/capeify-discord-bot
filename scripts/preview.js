@@ -114,6 +114,8 @@ const channelOrder = [
   ['vouches', 'vouches', 'Header, vouch cards post under it'],
   ['supplier', 'become-a-supplier'],
   ['middleman', 'middleman'],
+  ['golemhero', 'snow-golem-and-hero-cape'],
+  ['showdown', 'snowball-showdown-cape'],
   ['trading', 'trading', 'Members trade with each other here'],
   ['support', 'support'],
   ['tagperks', 'tag-perks'],

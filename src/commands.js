@@ -31,6 +31,8 @@ const PANELS = {
   guide: panels.guidePanel,
   trading: panels.tradingPanel,
   middleman: panels.middlemanPanel,
+  golemhero: panels.golemheroPanel,
+  showdown: panels.showdownPanel,
   news: panels.newsPanel,
   tagperks: panels.tagperksPanel,
   giveaways: panels.giveawaysPanel,
@@ -284,6 +286,7 @@ async function run(interaction) {
     const msg = await interaction.channel.send(card.payload());
     for (const extra of card.followUps || []) await interaction.channel.send(extra.payload());
     if (key === 'shop') setting.set('panel.shop', `${interaction.channel.id}:${msg.id}`);
+    panels.rememberService(key, interaction.channel.id, msg.id);
     setting.set(`panelch.${key}`, interaction.channel.id);
     return interaction.editReply(asEdit(note(`Posted the **${key}** panel.`)));
   }
@@ -292,6 +295,7 @@ async function run(interaction) {
     const n = content.load();
     await require('./capes').sync(interaction.client).catch(() => {});
     shop.refreshShop(interaction.client);
+    panels.refreshServices(interaction.client).catch((e) => console.error('service panels', e.message));
     return interaction.reply(note(`${t('common.reloaded')} (${n} entries)`));
   }
 
