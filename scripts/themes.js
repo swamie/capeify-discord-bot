@@ -1,6 +1,7 @@
 // Banner colours per panel.
 // bg: [dark corner, bright corner]   glow: colour behind the cape
 // texture: which real cape to show (see capes.json: experience purpleheart menace home copper followers moonlight crafter)
+// texture2: a second real cape, drawn behind the first
 // cape/emblem: used for confetti colours, and as a drawn fallback if no texture is set
 module.exports = {
   default: { bg: ['#160E30', '#5B2BD9'], glow: 'rgba(140,200,90,0.28)', texture: 'experience', cape: ['#301F47', '#8BB656', '#BE886C'] },
@@ -8,7 +9,7 @@ module.exports = {
   supplier: { bg: ['#1E1006', '#A8642E'], glow: 'rgba(255,220,160,0.3)', texture: 'crafter', cape: ['#AB673B', '#E9E9E9', '#B89560'] },
   vouches: { bg: ['#1A0710', '#E1054C'], glow: 'rgba(53,186,190,0.35)', texture: 'followers', cape: ['#35BABE', '#FFFFFF', '#E1054C'] },
   middleman: { bg: ['#03243F', '#0B8FC0'], glow: 'rgba(137,255,255,0.35)', texture: 'home', cape: ['#47C8FD', '#89FFFF', '#6EBB5C'] },
-  golemhero: { bg: ['#0B1E3A', '#4B8FD6'], glow: 'rgba(255,255,255,0.3)', texture: 'snowgolem', cape: ['#FFFFFF', '#BFE3FF', '#E8B04B'] },
+  golemhero: { bg: ['#0B1E3A', '#4B8FD6'], glow: 'rgba(255,255,255,0.3)', texture: 'snowgolem', texture2: 'hero', cape: ['#FFFFFF', '#BFE3FF', '#E8B04B'] },
   showdown: { bg: ['#07203A', '#2FA9D9'], glow: 'rgba(200,240,255,0.35)', texture: 'avalanche', cape: ['#FFFFFF', '#BFE9FF', '#7FD0F5'] },
   trading: { bg: ['#0B2620', '#3B8F78'], glow: 'rgba(227,130,108,0.38)', texture: 'copper', cape: ['#E3826C', '#6EC59F', '#C26B4C'] },
   guide: { bg: ['#1C0B45', '#7D3AF0'], glow: 'rgba(240,240,255,0.32)', texture: 'purpleheart', cape: ['#8F48FF', '#F0F0FF', '#5B1AC8'] },
