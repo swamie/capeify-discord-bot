@@ -2,6 +2,7 @@
 // "card" is used like a coin id on an order, so everything that already works per coin works for cards too.
 const config = require('../../config.json');
 
+// minUsd: Whop itself refuses to charge less than 1 US dollar. It only says so once the buyer presses Pay.
 // testers: while there are Discord IDs in it, only they can pay by card, and only in Discord. Empty it to open cards to everyone.
 const DEFAULTS = { enabled: false, testers: [], provider: 'whop', minUsd: 5, maxUsd: 100, supplierHoldDays: 14 };
 const settings = () => ({ ...DEFAULTS, ...(config.cards || {}) });
@@ -9,7 +10,8 @@ const settings = () => ({ ...DEFAULTS, ...(config.cards || {}) });
 const CARD = { id: 'card', label: 'Card', name: 'Apple Pay, Google Pay', color: '#635BFF', kind: 'card' };
 const isCard = (coin) => (coin?.id || coin) === CARD.id;
 
-const minCents = () => Math.round(settings().minUsd * 100);
+const PROVIDER_MIN_CENTS = 100;
+const minCents = () => Math.max(PROVIDER_MIN_CENTS, Math.round(settings().minUsd * 100));
 const maxCents = () => Math.round(settings().maxUsd * 100);
 /** A small order would lose most of its price to the card fee, and a big one is a big loss if the buyer takes the money back. */
 const allowed = (totalCents) => totalCents >= minCents() && totalCents <= maxCents();
