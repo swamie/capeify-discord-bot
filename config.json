@@ -49,6 +49,13 @@
     "pollSeconds": 20,
     "nowpaymentsSandbox": false
   },
+  "cards": {
+    "enabled": false,
+    "provider": "whop",
+    "minUsd": 5,
+    "maxUsd": 100,
+    "supplierHoldDays": 14
+  },
   "coins": [
     {
       "id": "ltc",

@@ -17,6 +17,7 @@ const ansi = require('../ansi');
 const { db, trust, suppliers, orders, products, funds, codes } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
+const cards = require('../payments/cards');
 const { forDiscord } = require('../buyertext');
 
 const TR = config.trust || {};
@@ -313,9 +314,9 @@ async function sendToBuyer(client, o, card) {
 
 /** Tells the buyer a refund is coming and puts it in staff-actions. A website buyer reads it on their order page. */
 async function refundOwed(client, o, cents) {
-  await sendToBuyer(client, o, new Card().text(t('report.refund_buyer', { amount: usd(cents) })));
+  await sendToBuyer(client, o, new Card().text(t(cards.isCard(o.coin) ? 'report.refund_buyer_card' : 'report.refund_buyer', { amount: usd(cents) })));
   const reach = o.source === 'web' ? `\nThe bot can't message them. Their order page says they are owed a refund and to join the Discord with order number #${o.id}. Ask for a screenshot of that page before you pay, so you know it's them.` : '';
-  await guild.log(client, new Card().text(`Send ${buyerTag(o.user_id)} a refund of **${usd(cents)}** for order #${o.id} from the wallet, in the coin they paid with (${o.coin.toUpperCase()}).${reach}`).payload(), 'actions');
+  await guild.log(client, new Card().text(`Send ${buyerTag(o.user_id)} a refund of **${usd(cents)}** for order #${o.id} ${cards.isCard(o.coin) ? "in the card company's dashboard, back to the card they paid with. Don't send crypto for it" : `from the wallet, in the coin they paid with (${o.coin.toUpperCase()})`}.${reach}`).payload(), 'actions');
 }
 
 /** A report whose button press never finished. Opens it again, or closes it if the code was already taken back. */

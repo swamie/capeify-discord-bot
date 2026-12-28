@@ -456,6 +456,7 @@ async function run(interaction) {
       const r = await shop.deliver(interaction.client, id, { force: interaction.options.getBoolean('force') ?? false });
       if (r === 'delivered') return interaction.editReply(asEdit(note(`Delivered order #${id}.`)));
       if (r === 'short') return interaction.editReply(asEdit(note(t('order.force_short', { id }))));
+      if (r === 'taken_back') return interaction.editReply(asEdit(note(shop.takenBackText(id))));
       if (r === 'held') return interaction.editReply(asEdit(note(`Order #${id} is on hold: a code failed the check. Run \`/order deliver id:${id} force:true\` to send it anyway once you've checked the code.`)));
       return interaction.editReply(asEdit(note(`Order #${id} was already delivered or changed while this ran. Check \`/order info id:${id}\`.`)));
     }

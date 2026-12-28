@@ -49,8 +49,12 @@
             <p class="text-xs leading-relaxed w40 pj" id="qrNote">{{web.qr_note}}</p>
           </div>
         </div>
+        <div class="hidden mb-3" id="cardPay">
+          <a class="btn-main text-white block text-center rounded-xl px-6 py-4 text-sm font-bold of" id="cardBtn" target="_blank" rel="noopener noreferrer">{{web.card_button}} <span id="cardAmount"></span></a>
+          <p class="text-xs leading-relaxed mt-3 w40 pj">{{web.card_note}}</p>
+        </div>
         <div class="hidden mb-8" id="facts">
-          <div class="grid grid-cols-2 gap-3 mb-3">
+          <div class="grid grid-cols-2 gap-3 mb-3" id="netFacts">
             <div class="copy-row rounded-xl px-4 py-3">
               <p class="text-[11px] font-semibold uppercase tracking-wider mb-1 w40 of">{{web.network_label}}</p>
               <p class="text-sm font-semibold text-white pj" id="network"></p>

@@ -3,6 +3,8 @@ const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSele
 const config = require('../../config.json');
 const { Card, button, note, usd, parseUsd, ButtonStyle, t, asEdit, coinById } = require('../ui');
 const transcripts = require('./transcripts');
+const payments = require('../payments');
+const { cards } = payments;
 const { tickets, giveaways, setting, products } = require('../db');
 const tag = require('./tag');
 const guild = require('../guild');
@@ -23,6 +25,8 @@ function tosVars() {
   const s = config.shop;
   const tr = config.trust || {};
   return {
+    paying: t('tos.paying', { reserve: s.reserveMinutes }),
+    cardhold: payments.cardsOn() ? ` ${t('tos.card_hold', { days: cards.settings().supplierHoldDays })}` : '',
     reserve: s.reserveMinutes,
     minprice: usd(Math.round(s.minPriceUsd * 100)),
     maxprice: `$${Number(s.maxPriceUsd).toLocaleString('en-US')}`,
@@ -47,7 +51,7 @@ const tagperksPanel = () => new Card().banner('tagperks').text(t('tagperks.body'
 const giveawaysPanel = simple('giveaways', 'body');
 const guidePanel = simple('guide', 'body', 'buying', 'glossary');
 const vouchesPanel = simple('vouches', 'body');
-const faqPanel = simple('faq', 'body');
+const faqPanel = () => new Card().banner('faq').text(t('faq.body', { cardanswer: t('faq.card_answer') }));
 
 // ---------- welcome (links to other panels' channels) ----------
 const chan = (name) => {
@@ -121,7 +125,7 @@ function rolesPanel() {
 
 // ---------- payments ----------
 function paymentsPanel() {
-  const coins = config.coins.map((c) => `**${c.label}** (${c.name})`).join('\n');
+  const coins = payments.methods().map((c) => `**${c.label}** (${c.name})`).join('\n');
   return new Card().banner('payments').text(t('payments.title')).text(t('payments.body')).divider()
     .text(t('payments.coins', { coins })).gap().text(t('payments.how')).divider().text(t('payments.notes'));
 }

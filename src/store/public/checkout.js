@@ -47,9 +47,20 @@
       b.appendChild(dot);
       b.appendChild(C.el('p', 'text-sm font-bold ' + (c.id === coin ? 'text-white' : 'w60') + ' of', c.label));
       b.appendChild(C.el('p', 'text-[11px] mt-0.5 w25 pj', c.name));
-      b.addEventListener('click', () => { coin = c.id; renderCoins(); });
+      b.addEventListener('click', () => { coin = c.id; renderCoins(); render(); });
       box.appendChild(b);
     }
+  }
+
+  /** Card orders have a smallest and a largest total. Says so instead of letting the order fail. */
+  function limitNote(total) {
+    const c = cat.coins.find((x) => x.id === coin);
+    if (!c || !c.minCents || (total >= c.minCents && total <= c.maxCents)) return '';
+    return C.t('card_limits', { min: C.money(c.minCents), max: C.money(c.maxCents) });
+  }
+  function showLimit(text) {
+    $('limitNote').textContent = text;
+    $('limitNote').classList.toggle('hidden', !text);
   }
 
   function render() {
@@ -68,6 +79,7 @@
     $('qtyBox').classList.toggle('soldout', soldOut);
     $('qty').disabled = soldOut;
     if (soldOut) {
+      showLimit('');
       $('qty').value = '0';
       $('qtyNote').textContent = C.t('sold_out');
       $('sumEach').textContent = C.t('sold_out');
@@ -91,8 +103,10 @@
     $('sumFee').textContent = C.money(feeFor(subFor(p, n)));
     $('sumTotal').textContent = C.money(total);
     $('eachNote').classList.toggle('hidden', p.prices.slice(0, n).every((c) => c === p.prices[0]));
-    $('payBtn').disabled = busy;
-    $('payBtn').textContent = C.t('pay_button');
+    const limits = limitNote(total);
+    showLimit(limits);
+    $('payBtn').disabled = busy || Boolean(limits);
+    $('payBtn').textContent = C.t(coin === 'card' ? 'pay_button_card' : 'pay_button');
   }
 
   function select(id) {
@@ -154,6 +168,7 @@
     else if (err === 'too_many_unpaid') showErr(C.t('too_many_unpaid'));
     else if (err === 'slow_down') showErr(C.t('slow_down'));
     else if (err === 'busy') showErr(C.t('busy'));
+    else if (err === 'card_limits') { load(); showErr(C.t('error')); }
     else if (err === 'bad_email') showErr(C.t('email_bad'));
     else showErr(C.t('error'));
   }
@@ -171,6 +186,9 @@
       coin = cat.coins.length ? cat.coins[0].id : null;
       $('emailBlock').classList.toggle('hidden', !cat.emailDelivery);
       $('sub').textContent = cat.emailDelivery ? $('sub').dataset.email : $('sub').dataset.plain;
+      renderCoins();
+    } else if (!cat.coins.some((c) => c.id === coin)) {
+      coin = cat.coins.length ? cat.coins[0].id : null; // cards were switched off while the page was open
       renderCoins();
     }
     renderCapeList();

@@ -21,7 +21,9 @@ const content = require('../content');
 const { products, orders, codes, vouches, setting, db, crypt } = require('../db');
 const { withFee } = require('../fees');
 const { oneLine } = require('../buyertext');
-const { confirmationsNeeded, stillOwed } = require('../payments').providers.wallet;
+const payments = require('../payments');
+const { cards } = payments;
+const { confirmationsNeeded, stillOwed } = payments.providers.wallet;
 const email = require('./email');
 const admin = require('./admin');
 
@@ -152,8 +154,13 @@ function vouchPage(asked) {
   return { count, page, pages, vouches: vouches.public({ offset: (page - 1) * VOUCHES_PER_PAGE, limit: VOUCHES_PER_PAGE }) };
 }
 
+const coinById = (id) => config.coins.find((c) => c.id === id) || (cards.isCard(id) ? cards.CARD : undefined);
+/** The site's own address, from the same setting that says which pages may post to it. */
+const siteOrigin = () => (process.env.STORE_ORIGIN || '').split(',')[0].trim() || 'https://capeify.com';
 const feePublic = () => ({ percent: Number(config.shop.buyerFeePercent) || 0, minCents: Math.round((Number(config.shop.buyerFeeMinUsd) || 0) * 100) });
-const coinsPublic = () => config.coins.map((c) => ({ id: c.id, label: c.label, name: c.name, color: c.color }));
+const coinsPublic = () => payments.methods().map((c) => ({
+  id: c.id, label: c.label, name: c.name, color: c.color, ...(cards.isCard(c) ? { minCents: cards.minCents(), maxCents: cards.maxCents() } : {}),
+}));
 
 /** Same shelf, same order and same rule as the Discord panel: cheapest code first. prices[i] is the price of the (i+1)th cheapest code. */
 function catalog() {
@@ -174,7 +181,7 @@ const paymentSeen = (o) => Boolean(o.pay_seen_at || setting.get(`latepay.${o.id}
 // ---------- order view (what the buyer's private page shows) ----------
 function viewOrder(o) {
   const p = products.get(o.product_id);
-  const coin = config.coins.find((c) => c.id === o.coin);
+  const coin = coinById(o.coin);
   let state;
   if (o.status === 'delivered') state = 'delivered';
   else if (o.status === 'pending' && o.last_status === 'check_hold') state = 'held';
@@ -194,7 +201,7 @@ function viewOrder(o) {
     feeCents: o.fee_cents || 0,
     totalCents: o.total_cents,
     confirmations: confirmationsNeeded(coin),
-    coin: coin ? { id: coin.id, label: coin.label, name: coin.name, network: content.t(`order.network_${coin.kind || 'utxo'}`, { name: coin.name }) } : null,
+    coin: coin ? { id: coin.id, label: coin.label, name: coin.name, network: cards.isCard(coin) ? null : content.t(`order.network_${coin.kind || 'utxo'}`, { name: coin.name }) } : null,
     createdAt: o.created_at,
     expiresAt: o.expires_at,
     timerStopped: Boolean(o.pay_seen_at),
@@ -205,7 +212,9 @@ function viewOrder(o) {
     email: o.web_email ? o.web_email.replace(/^(.)[^@]*(@.*)$/, '$1***$2') : null,
     reason: reasonFor(o, state, rows),
   };
-  if (o.status === 'pending' && o.payment_id && state !== 'held') {
+  if (cards.isCard(o.coin)) {
+    if (state === 'waiting') v.payUrl = o.pay_url;
+  } else if (o.status === 'pending' && o.payment_id && state !== 'held') {
     v.address = o.pay_address;
     // Part paid: the full amount would have them pay twice, so only what is still missing is shown, if the wallet knows it.
     v.amount = state === 'partial' ? null : o.pay_amount;
@@ -218,8 +227,11 @@ function viewOrder(o) {
 
 /** Why the order is in its state, when the page has something more exact to say (web.state_<reason>_body), else null. */
 function reasonFor(o, state, rows) {
+  if (cards.isCard(o.coin) && ['waiting', 'confirming', 'partial'].includes(state)) return `${state}_card`;
   if (state === 'partial') return stillOwed(o.id) ? 'partial_missing' : null;
   if (state === 'delivered') return rows.some((c) => c.status === 'sold') ? null : 'refund';
+  if (cards.isCard(o.coin) && ['expired', 'cancelled'].includes(state) && setting.get(`cardback.before.${o.id}`)) return 'card_back';
+  if (cards.isCard(o.coin) && state === 'expired' && paymentSeen(o)) return 'late_card';
   if (state !== 'cancelled') return null;
   if (paymentSeen(o)) return 'paid';
   return ['out_of_stock', 'setup_failed', 'price_changed'].includes(o.last_status) ? o.last_status : null;
@@ -259,7 +271,7 @@ const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i;
 
 function copyStrings() {
   const out = {};
-  for (const [k, v] of Object.entries(content.all())) if (k.startsWith('web.')) out[k.slice(4)] = v;
+  for (const [k, v] of Object.entries(content.shown())) if (k.startsWith('web.')) out[k.slice(4)] = v;
   return out;
 }
 
@@ -276,7 +288,7 @@ function copyStrings() {
  *   problem(order, message)  -> Promise<{ error? }>   tells staff the buyer needs help
  */
 function createStore(hooks) {
-  const { screen, provider, refresh = () => {}, log = () => {}, alert = () => {} } = hooks;
+  const { screen, refresh = () => {}, log = () => {}, alert = () => {} } = hooks;
   const dashboard = admin.createAdmin(hooks, { send, json, readJson, sameOrigin, limited });
 
   /** Runs after the order is reserved: checks codes, then makes the payment address. */
@@ -290,9 +302,14 @@ function createStore(hooks) {
       }
       const fresh = orders.get(o.id);
       if (fresh.status !== 'pending') return; // cancelled while checking
-      const coin = config.coins.find((c) => c.id === o.coin);
-      const pay = await provider.create(fresh, coin);
+      const coin = coinById(o.coin);
+      const card = cards.isCard(o.coin);
+      if (card && !cards.allowed(fresh.total_cents)) throw new Error('the card total is outside its limits');
+      const provider = card ? payments.providerFor(o.coin) : hooks.provider;
+      // The return link carries no order token: it goes through the card company, and the token opens the codes.
+      const pay = await provider.create(fresh, coin, card ? { item: `${products.get(o.product_id)?.name || 'Minecraft cape'} code`, returnUrl: `${siteOrigin()}/order` } : undefined);
       if (orders.get(o.id).status !== 'pending') { // cancelled while the payment was being made
+        if (card) return orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId }); // so its link gets closed
         const qr = provider.qrFile?.(o.id);
         if (qr) fs.rmSync(qr, { force: true });
         return;
@@ -319,11 +336,12 @@ function createStore(hooks) {
     const body = await readJson(req);
     const pid = Number(body.productId);
     const qty = Number(body.quantity);
-    const coin = config.coins.find((c) => c.id === body.coin);
+    const coin = payments.methods().find((c) => c.id === body.coin);
     const expected = Number(body.expectedTotalCents);
     if (!Number.isInteger(pid) || !Number.isInteger(qty) || qty < 1 || qty > maxQty() || !coin || !Number.isInteger(expected) || expected < 1) {
       return json(res, 400, { error: 'bad_request' });
     }
+    if (cards.isCard(coin) && !cards.allowed(expected)) return json(res, 400, { error: 'card_limits' });
     let mail = null;
     if (email.enabled()) {
       mail = String(body.email || '').trim().toLowerCase();
@@ -429,7 +447,7 @@ function createStore(hooks) {
         const o = orderFromReq(req);
         if (!o) return json(res, 404, { error: 'not_found' });
         const v = viewOrder(o);
-        v.qr = await qrFor(o, provider);
+        v.qr = cards.isCard(o.coin) ? null : await qrFor(o, hooks.provider);
         return json(res, 200, v);
       }
       if (p === '/healthz') return json(res, 200, { ok: true });
