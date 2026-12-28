@@ -124,7 +124,8 @@ function paidCents(p) {
   const subtotal = cents(p.subtotal);
   if (total === null || subtotal === null) return null;
   const tax = p.tax?.behavior === 'exclusive' ? cents(p.tax.amount) : 0;
-  return tax === null ? null : Math.min(subtotal, total - tax);
+  // Total and tax are each rounded when the buyer pays in their own currency, so they can be a cent apart.
+  return tax === null ? null : Math.min(subtotal, total - tax + (tax ? 1 : 0));
 }
 
 /** Anything refunded, disputed or claimed back, also in part and also when it isn't decided yet. */
@@ -196,12 +197,13 @@ async function recentPaid(sinceMs) {
 }
 
 // What can go wrong after a code went out, and the list filter that finds it.
+// Whop refuses the whole list if one word isn't on its own, and open_resolution isn't (tried in the sandbox).
 // claim: the buyer asked Whop itself for the money back, which Whop decides if the two sides can't agree.
 const TAKEN_BACK = {
   refund: (since) => [['refunded_after', since]],
   dispute: (since) => [['dispute_created_after', since]],
   warning: (since) => [['dispute_alerted_after', since]],
-  claim: (since) => [['created_after', since], ...['open_resolution', 'resolution_needs_response', 'resolution_under_review', 'resolution_lost'].map((s) => ['substatuses', s])],
+  claim: (since) => [['created_after', since], ...['resolution_needs_response', 'resolution_under_review', 'resolution_lost'].map((s) => ['substatuses', s])],
 };
 /** Payments taken back since then: tiesOf plus { kind, cents, whole }. cents: refunded so far, null if it can't be told. */
 async function takenBack(kind, sinceMs) {

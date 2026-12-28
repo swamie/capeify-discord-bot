@@ -59,6 +59,9 @@ whop._test.setFetch(async (url, opts) => {
     let data = W.payments;
     if (q.get('variant_id')) data = data.filter((x) => x.variant_id === q.get('variant_id'));
     if (q.get('refunded_after')) data = data.filter((x) => x.refunded_at);
+    // The real list, from the error Whop's sandbox gave.
+    const known = 'succeeded requires_capture pending failed blocked past_due canceled price_too_low uncollectible refunded auto_refunded partially_refunded dispute_warning dispute_needs_response dispute_warning_needs_response resolution_needs_response dispute_under_review dispute_warning_under_review resolution_under_review dispute_won dispute_warning_closed resolution_won dispute_lost dispute_closed resolution_lost drafted incomplete unresolved'.split(' ');
+    if (q.getAll('substatuses').some((x) => !known.includes(x))) return answer({ error: { message: 'Invalid substatuses' } }, 400);
     if (q.getAll('substatuses').length) data = data.filter((x) => q.getAll('substatuses').includes(x.substatus));
     if (q.get('dispute_alerted_after')) data = data.filter((x) => x.dispute_alerted_at);
     if (q.get('dispute_created_after')) data = data.filter((x) => x.dispute_created_at);
@@ -163,6 +166,7 @@ test('a code goes out only for a whole, finished, untouched payment', async () =
     [{ substatus: 'dispute_needs_response', dispute_created_at: '2026-12-28T00:00:00Z' }, 'failed'], [{ substatus: 'open_dispute' }, 'failed'],
     [{ currency: 'aud' }, 'partial'], [{ total: money(100), subtotal: money(100) }, 'partial'], [{ total: money(2149) }, 'partial'], [{ total: null }, 'partial'],
     [{ total: money(2365), tax: { behavior: 'exclusive', amount: money(215) } }, 'paid'], // tax on top, whole price paid
+    [{ total: money(2364), tax: { behavior: 'exclusive', amount: money(215) } }, 'paid'], // rounded a cent apart
     [{ total: money(2150), tax: { behavior: 'exclusive', amount: money(195) } }, 'partial'], // only reaches the price with the tax counted in
     [{ metadata: null }, 'paid'], [{ metadata: { capeify_order: '999999' } }, 'waiting'], [{}, 'paid'],
   ];
