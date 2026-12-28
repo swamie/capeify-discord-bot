@@ -64,7 +64,7 @@ wallet._test.setFetch(fakeChain);
 let txn = 0;
 const pay = (to, value) => { transfers.push({ to, value, hash: `0xtx${++txn}`, timeStamp: String(Math.floor(Date.now() / 1000)) }); wallet._test.setFetch(fakeChain); };
 
-const text = (payload) => JSON.stringify(payload.components.map((c) => (c.toJSON ? c.toJSON() : c)));
+const text = (payload) => JSON.stringify(payload.components.map((c) => (c.toJSON ? c.toJSON() : c))).replaceAll('\u200e', '');
 function fakeClient() {
   const sent = [];
   const dms = [];

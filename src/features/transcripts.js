@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, FileBuilder, AttachmentBuilder } = require('discord.js');
-const { V2 } = require('../ui');
+const { V2, ltr } = require('../ui');
 const guild = require('../guild');
 
 const DIR = path.join(__dirname, '..', '..', 'data', 'transcripts');
@@ -90,7 +90,7 @@ ${entries.map((e) => `<div class="m"><img src="${h(e.avatar)}" alt=""><div><span
 }
 
 function card({ channelName, ownerId, closedBy, count, files }) {
-  const text = (s) => new TextDisplayBuilder().setContent(s);
+  const text = (s) => new TextDisplayBuilder().setContent(ltr(s));
   const c = new ContainerBuilder().setAccentColor(MUTED)
     .addTextDisplayComponents(text(`### ${channelName} closed`))
     .addTextDisplayComponents(text(`**Opened by** <@${ownerId}>\n**Closed by** <@${closedBy}>\n**Messages** ${count}\n-# Closed <t:${Math.floor(Date.now() / 1000)}:f>`))

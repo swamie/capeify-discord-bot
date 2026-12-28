@@ -1,7 +1,7 @@
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
-const { Card, button, note, usd, parseUsd, usdExact, ButtonStyle, t, asEdit, coinById, capLines, TEXT_LIMIT } = require('../ui');
-const { buyerFee, withFee, feePercent } = require('../fees');
+const { Card, button, note, usd, parseUsd, usdExact, ButtonStyle, t, asEdit, coinById, capLines, TEXT_LIMIT, ltr } = require('../ui');
+const { buyerFee, withFee, supplierShare, feePercent } = require('../fees');
 const { db, products, codes, suppliers, setting, funds, tickets, trust, payoutMath } = require('../db');
 const guild = require('../guild');
 const { refreshShop } = require('./shop');
@@ -97,7 +97,7 @@ function priceBreakdown(uid, pid, cents) {
         : t('supply.check_rank_behind', { market: usdExact(withFee(others)), listed: usdExact(others) });
   return t('supply.check_lines', {
     ...feeVars(), price: usdExact(cents), fee: usdExact(buyerFee(cents)), market: usdExact(withFee(cents)),
-    yours: usdExact(Math.floor((cents * (100 - SHOP.houseCutPercent)) / 100)), cut: SHOP.houseCutPercent, rank,
+    yours: usdExact(supplierShare(cents)), cut: SHOP.houseCutPercent, rank,
   });
 }
 
@@ -359,7 +359,7 @@ async function openApplication(interaction) {
   const msg = await ch.send(applicationCard(uid, a).payload());
   setting.set(appKey(uid), `${ch.id}:${msg.id}`);
   const role = guild.get('staffRole');
-  await ch.send({ content: `<@${uid}>${role ? ` <@&${role}>` : ''}`, allowedMentions: { users: [uid], roles: role ? [role] : [] } });
+  await ch.send({ content: ltr(`<@${uid}>${role ? ` <@&${role}>` : ''}`), allowedMentions: { users: [uid], roles: role ? [role] : [] } });
   await guild.log(interaction.client, new Card().text(t('apply.staff_log', { mention: `<@${uid}>`, channel: `<#${ch.id}>` })).payload(), 'actions');
   return interaction.editReply(asEdit(note(t('apply.opened', { channel: `<#${ch.id}>` }))));
 }
@@ -857,7 +857,7 @@ async function handleTicket(interaction) {
     await interaction.update({ ...asEdit(applicationCard(target, appData(interaction.channel.id), t('apply.accepted', { staff: `<@${uid}>`, time: stamp() })).payload()), attachments: [] });
     require('./stats').syncStaffSellers(client, [target]).catch(() => {});
     await interaction.channel.send({ ...rulesCard(target).payload(), allowedMentions: { users: [target] } });
-    await interaction.channel.send({ content: t('apply.accepted_ping', { mention: `<@${target}>` }), allowedMentions: { users: [target] } });
+    await interaction.channel.send({ content: ltr(t('apply.accepted_ping', { mention: `<@${target}>` })), allowedMentions: { users: [target] } });
     const who = await client.users.fetch(target).catch(() => null);
     if (who) await who.send(asEdit(note(t('apply.accepted_dm', { channel: `<#${interaction.channel.id}>` })))).catch(() => {});
     await guild.log(client, new Card().text(`<@${uid}> accepted <@${target}> as a supplier in <#${interaction.channel.id}>.`).payload(), 'suppliers');

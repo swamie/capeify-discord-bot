@@ -9,10 +9,11 @@ process.env.DB_PATH = path.join(dir, 'test.db');
 process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
 
 const config = require('../config.json');
-const { products, orders, setting, db } = require('../src/db');
-const { buyerFee, withFee } = require('../src/fees');
+const { products, orders, sales, suppliers, setting, db } = require('../src/db');
+const { buyerFee, withFee, supplierShare } = require('../src/fees');
 const shop = require('../src/features/shop');
 const guild = require('../src/guild');
+const { Card } = require('../src/ui');
 
 const pid = products.all()[0].id;
 let n = 0;
@@ -39,8 +40,27 @@ test('orders charge the fee on top, suppliers are paid from the cape price', () 
   assert.equal(o.fee_cents, 150);
   assert.equal(o.total_cents, 2150);
   const done = orders.fulfill(o.id);
-  const share = Math.floor((1000 * (100 - config.shop.houseCutPercent)) / 100);
-  assert.deepEqual(done.shares.map((s) => s.share), [share, share], 'fee is not part of the supplier share');
+  assert.deepEqual(done.shares.map((s) => s.share), [900, 900], 'fee is not part of the supplier share');
+});
+
+test('the cut is rounded to the nearest cent, so 1 cent codes pay the supplier 1 cent', () => {
+  assert.equal(config.shop.houseCutPercent, 10);
+  assert.deepEqual([1, 4, 5, 20, 101, 399, 3500].map(supplierShare), [1, 4, 4, 18, 91, 359, 3150]);
+  clearShelf();
+  suppliers.setStatus('sCheap', 'approved');
+  for (let i = 0; i < 3; i++) list('sCheap', 1);
+  const o = orders.reserve('buyerCheap', pid, 3, 'ltc', 30);
+  const done = orders.fulfill(o.id);
+  assert.deepEqual(done.shares.map((s) => s.share), [1, 1, 1]);
+  assert.equal(suppliers.get('sCheap').balance_cents + suppliers.pendingCents('sCheap'), 3);
+  const rows = sales.rows(0, Date.now() + 1).filter((r) => r.order_id === o.id);
+  assert.deepEqual(rows.map((r) => [r.price_cents, r.supplier_cents, r.house_cents]), [[1, 1, 0], [1, 1, 0], [1, 1, 0]]);
+});
+
+test('a mention keeps its line left to right, whatever letters the name is in', () => {
+  const [c] = new Card().text('<@123> **3** of your codes sold. Ask <@!456>, <@&789> or web:12.').payload().components;
+  assert.equal(c.toJSON().components[0].content, '\u200e<@123>\u200e **3** of your codes sold. Ask \u200e<@!456>\u200e, <@&789> or web:12.');
+  assert.equal(guild.pingPayers({}).components[0].toJSON().content.split('\u200e').length, 1 + 2 * guild.PAYERS.size);
 });
 
 test('payment screen shows price, service fee and total', () => {

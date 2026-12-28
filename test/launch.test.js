@@ -35,7 +35,7 @@ const [pid] = products.all().map((p) => p.id);
 const HOUR = 3600000;
 const nowS = () => Math.floor(Date.now() / 1000);
 const json = (x, status = 200) => new Response(JSON.stringify(x), { status });
-const text = (p) => JSON.stringify((p.components || []).map((c) => (c.toJSON ? c.toJSON() : c)));
+const text = (p) => JSON.stringify((p.components || []).map((c) => (c.toJSON ? c.toJSON() : c))).replaceAll('\u200e', '');
 const admin = { permissions: { has: () => true }, roles: { cache: new Map() } };
 
 /** Discord with switches: gone = channels that don't exist, closed = users with DMs off, history = messages per channel. */

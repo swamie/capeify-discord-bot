@@ -2,8 +2,8 @@
 const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
 const capes = require('../capes');
-const { Card, button, note, usd, usdExact, ButtonStyle, buyerTag, coinById, t, V2, asEdit } = require('../ui');
-const { withFee, buyerFee, feePercent } = require('../fees');
+const { Card, button, note, usd, usdExact, ButtonStyle, buyerTag, coinById, t, V2, asEdit, ltr } = require('../ui');
+const { withFee, buyerFee, supplierShare, feePercent } = require('../fees');
 const { products, orders, codes, customers, vouches, setting, db, tx, trust, sales } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
@@ -261,7 +261,7 @@ async function openOrderNow(interaction, pid) {
     const fresh = orders.get(o.id);
     const msg = await channel.send(orderCard(fresh, 'order.status_waiting').payload());
     orders.update(o.id, { message_id: msg.id, last_status: 'waiting' });
-    await channel.send({ content: `<@${interaction.user.id}>`, allowedMentions: { users: [interaction.user.id] } });
+    await channel.send({ content: ltr(`<@${interaction.user.id}>`), allowedMentions: { users: [interaction.user.id] } });
   } catch (e) {
     console.error('openOrder', e);
     orders.release(o.id, 'cancelled');
@@ -974,7 +974,7 @@ function replaceById(orderId, codeId) {
     const row = db.prepare('SELECT * FROM codes WHERE id = ?').get(next.id);
     let soldTo = null;
     if (row.supplier_id !== 'house') {
-      const share = Math.floor((row.price_cents * (100 - SHOP.houseCutPercent)) / 100);
+      const share = supplierShare(row.price_cents);
       const hold = trust.holdHours(row.supplier_id);
       const immediate = hold <= 0 && !require('../db').funds.blocked(row.supplier_id);
       db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + hold * 3600000, immediate ? 'released' : 'held');
@@ -1084,7 +1084,7 @@ async function handle(interaction) {
       if (o.status === 'delivered' && owner) return require('./trust').openReport(interaction, o);
       const role = guild.get('staffRole');
       await interaction.reply(note(t('order.problem_sent')));
-      const ping = { content: t('order.problem_staff', { staff: role ? `<@&${role}>` : '', user: `<@${o.user_id}>`, id: o.id }), allowedMentions: { roles: role ? [role] : [], users: [o.user_id] } };
+      const ping = { content: ltr(t('order.problem_staff', { staff: role ? `<@&${role}>` : '', user: `<@${o.user_id}>`, id: o.id })), allowedMentions: { roles: role ? [role] : [], users: [o.user_id] } };
       if (o.status !== 'delivered') {
         setting.set(`keepticket.${o.id}`, '1'); // they're waiting for an answer here
         return interaction.channel.send(ping);

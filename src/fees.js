@@ -11,6 +11,9 @@ function buyerFee(subtotalCents, discountPercent = 0) {
 
 const withFee = (subtotalCents, discountPercent = 0) => subtotalCents + buyerFee(subtotalCents, discountPercent);
 
+// The cut is rounded to the nearest cent, so it's 0 on a code under 5 cents and the supplier keeps the whole price.
+const supplierShare = (priceCents) => priceCents - Math.round((priceCents * config.shop.houseCutPercent) / 100);
+
 const feePercent = () => Number(config.shop.buyerFeePercent) || 0;
 
-module.exports = { buyerFee, withFee, feePercent };
+module.exports = { buyerFee, withFee, supplierShare, feePercent };

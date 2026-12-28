@@ -27,7 +27,7 @@ function fake(customId, user, extra = {}) {
   };
   return { i, out };
 }
-const text = (payload) => JSON.stringify(payload.components.map((c) => c.toJSON()));
+const text = (payload) => JSON.stringify(payload.components.map((c) => c.toJSON())).replaceAll('\u200e', '');
 
 test('house stock is a staff-only command, not an option on /supply', () => {
   const supply = defs.find((d) => d.name === 'supply').toJSON();

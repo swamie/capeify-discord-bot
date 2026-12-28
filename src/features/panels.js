@@ -1,7 +1,7 @@
 // Info panels, middleman, trading and giveaways.
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder, TextDisplayBuilder, PermissionFlagsBits } = require('discord.js');
 const config = require('../../config.json');
-const { Card, button, note, usd, parseUsd, ButtonStyle, t, asEdit, coinById } = require('../ui');
+const { Card, button, note, usd, parseUsd, ButtonStyle, t, asEdit, coinById, ltr } = require('../ui');
 const transcripts = require('./transcripts');
 const { tickets, giveaways, setting, products } = require('../db');
 const tag = require('./tag');
@@ -318,7 +318,7 @@ async function handle(interaction) {
     await ch.send(new Card().banner('strip-deal').text(t('middleman.ticket_title', { id: tid }))
       .text(t('middleman.ticket_body', { mention: `<@${uid}>`, other: `<@${other.id}>`, item, amount: usd(cents), coin: coin.label, fee: usd(middlemanFee(cents)) }))
       .row(...ticketButtons(tid)).payload());
-    await ch.send({ content: `<@${uid}> <@${other.id}>${role ? ` <@&${role}>` : ''}`, allowedMentions: { users: [uid, other.id], roles: role ? [role] : [] } });
+    await ch.send({ content: ltr(`<@${uid}> <@${other.id}>${role ? ` <@&${role}>` : ''}`), allowedMentions: { users: [uid, other.id], roles: role ? [role] : [] } });
     return interaction.editReply(asEdit(note(t('middleman.opened', { channel: `<#${ch.id}>` }))));
   }
   if (id === 'support:open') return interaction.showModal(supportModal());
@@ -343,7 +343,7 @@ async function handle(interaction) {
     if (action === 'problem') {
       const role = guild.get('staffRole');
       await interaction.reply(note(t('order.problem_sent')));
-      return interaction.channel.send({ content: `${role ? `<@&${role}> ` : ''}<@${uid}> needs help here.`, allowedMentions: { roles: role ? [role] : [] } });
+      return interaction.channel.send({ content: ltr(`${role ? `<@&${role}> ` : ''}<@${uid}> needs help here.`), allowedMentions: { roles: role ? [role] : [] } });
     }
     if (action === 'close') {
       if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));

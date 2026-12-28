@@ -1,6 +1,7 @@
 // Server setup values (saved with /setup channels) and ticket helpers.
 const { ChannelType, PermissionFlagsBits, TextDisplayBuilder } = require('discord.js');
 const { setting } = require('./db');
+const { ltr } = require('./ui');
 
 const KEYS = ['vouches', 'tickets', 'supplierTickets', 'staffRole', 'supplierRole', 'staffLog', 'logActions', 'logOrders', 'logSuppliers', 'logSupplierChanges', 'actionsPingRole', 'transcripts', 'tagRole', 'verifiedRole'];
 const get = (k) => setting.get(`guild.${k}`);
@@ -64,7 +65,7 @@ function pingPayers(payload) {
   const users = [...PAYERS];
   return {
     ...payload,
-    components: [new TextDisplayBuilder().setContent(users.map((id) => `<@${id}>`).join(' ')), ...(payload.components || [])],
+    components: [new TextDisplayBuilder().setContent(ltr(users.map((id) => `<@${id}>`).join(' '))), ...(payload.components || [])],
     allowedMentions: { users },
   };
 }
