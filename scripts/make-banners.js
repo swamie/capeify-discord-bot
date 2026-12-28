@@ -226,7 +226,10 @@ function panelBanner(name) {
   const ctx = canvas.getContext('2d');
   background(ctx, W, H, th, rand);
   confetti(ctx, W * 0.62, 40, W * 0.36, H - 80, th, rand);
-  cape(ctx, W * 0.81, H * 0.5, 23, th, rand);
+  if (th.texture2) {
+    cape(ctx, W * 0.885, H * 0.47, 20, { ...th, texture: th.texture2 }, rand, 0.13);
+    cape(ctx, W * 0.745, H * 0.53, 20, th, rand, -0.11);
+  } else cape(ctx, W * 0.81, H * 0.5, 23, th, rand);
 
   badge(ctx, PAD, 56, th);
   const textW = W * 0.58;
