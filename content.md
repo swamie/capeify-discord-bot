@@ -1346,7 +1346,7 @@ Snowball Showdown
 Account service
 
 ## banner.showdown.sub
-We play that day's challenges on your account.
+We complete the challenges on your account.
 
 ## banner.showdown.small
 No code to redeem
@@ -1356,10 +1356,10 @@ Snowball Showdown Cape Service
 
 ## showdown.title
 ### Snowball Showdown Cape Service
-Can't play today, or missed a day? We'll log in to your account and do that day's challenges for you. **$15 per day.**
+We'll log in to your account and complete all the challenges for whatever day you're up to. **$20 total.**
 
 ## showdown.body
-- Missed a day? You can still catch up. Challenges from earlier days stay open, so we can go back and do them
+- Missed some days? Challenges from earlier days stay open, so we'll go back and do those too. It's still $20
 - Starting late is fine too. All 56 challenges can still be finished, as long as it's before the event ends
 - The time depends on the day, because some challenges take longer than others. We'll give you a time estimate in your ticket
 - Event ends **January 2 at 11:59 PM PT**, so don't leave it to the last day
@@ -1370,7 +1370,7 @@ This is the one to go for. You only get it by finishing all 56 challenges or bei
 
 ## showdown.how
 **How to order**
-1. Open a ticket and tell us which day or days you need
+1. Open a ticket and tell us which day you're up to
 2. Once we confirm in the ticket, DM <@1225822912959742099> with the account information
 3. Change your password as soon as we tell you it's done
 
