@@ -53,11 +53,10 @@ const entryOf = (m) => ({
 const HIDDEN = '(not saved: this ticket can have login details in it)';
 /**
  * Plain text (previews inside Discord) and HTML (opens like a chat log in any browser) versions of a ticket.
- * hideOwner: cape service tickets, where the buyer may have typed a login code or password. Their messages, and
- * the bot's (its first one repeats what they wrote in the form), are kept out.
+ * hideText: cape service tickets, where anyone may have typed a login code or password. Only who wrote and when is saved.
  */
-async function build(channel, { ownerId, ownerName, closedBy, hideOwner = false }) {
-  const entries = (await fetchAll(channel)).map((m) => (hideOwner && (m.author.bot || m.author.id === ownerId) ? { ...entryOf(m), text: HIDDEN, files: [] } : entryOf(m)));
+async function build(channel, { ownerId, ownerName, closedBy, hideText = false }) {
+  const entries = (await fetchAll(channel)).map((m) => (hideText ? { ...entryOf(m), text: HIDDEN, files: [] } : entryOf(m)));
   const header = [
     `Capeify ticket transcript: #${channel.name}`,
     `Opened by: ${ownerName} (${ownerId})`,
@@ -104,12 +103,12 @@ function card({ channelName, ownerId, closedBy, count, files }) {
  * Saves a transcript of the ticket, posts it to the transcripts channel, then deletes the channel after `delayMs`.
  * If the transcript can't be saved anywhere, the channel is kept and staff are told why.
  */
-async function closeTicket(interaction, ownerId, delayMs = 10000, { hideOwner = false } = {}) {
+async function closeTicket(interaction, ownerId, delayMs = 10000, { hideText = false } = {}) {
   const channel = interaction.channel;
   let saved = false;
   try {
     const owner = await interaction.client.users.fetch(ownerId).catch(() => null);
-    const tr = await build(channel, { ownerId, ownerName: owner?.username || ownerId, closedBy: interaction.user.username, hideOwner });
+    const tr = await build(channel, { ownerId, ownerName: owner?.username || ownerId, closedBy: interaction.user.username, hideText });
     const base = `${channel.name}-${new Date().toISOString().slice(0, 10)}-${String(channel.id).slice(-6)}`;
     const files = [`${base}.html`, `${base}.txt`];
     try {

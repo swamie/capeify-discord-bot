@@ -53,13 +53,13 @@ test('what a service buyer types in the form is not stored in the database', asy
 const message = (id, author, text, files = []) => ({ id, createdAt: new Date(1798480000000 + Number(id)), author: { id: author, username: `u${author}`, bot: author === '9' }, member: null, content: text, components: [], embeds: [], attachments: new Map(files.map((f, i) => [i, f])) });
 const channel = (list) => ({ name: 'support-1-steve', messages: { fetch: async () => { const m = new Map(list.map((x) => [x.id, x]).reverse()); m.last = () => list[0]; return m; } } });
 
-test('a service ticket transcript keeps staff messages and leaves out the buyer and the bot', async () => {
-  const list = [message('1', '9', `Issue: ${SECRET}`), message('2', '1', SECRET, [{ name: 'login-hunter2.png', url: 'https://x/hunter2.png' }]), message('3', '5', 'Confirmed, about 2 hours')];
+test('a service ticket transcript saves who wrote and when, and no text from anyone', async () => {
+  const list = [message('1', '9', `Issue: ${SECRET}`), message('2', '1', SECRET, [{ name: 'login-hunter2.png', url: 'https://x/hunter2.png' }]), message('3', '5', '482913 did not work, send a new one')];
   const who = { ownerId: '1', ownerName: 'steve', closedBy: 'staff' };
-  const hidden = await transcripts.build(channel(list), { ...who, hideOwner: true });
+  const hidden = await transcripts.build(channel(list), { ...who, hideText: true });
   for (const out of [hidden.txt, hidden.html]) {
     assert.doesNotMatch(out, /hunter2|482913|steve@example/);
-    assert.match(out, /Confirmed, about 2 hours/);
+    assert.match(out, /u5/);
   }
   assert.match((await transcripts.build(channel(list), who)).txt, /hunter2/, 'normal tickets are saved as before');
 });
@@ -67,7 +67,7 @@ test('a service ticket transcript keeps staff messages and leaves out the buyer 
 test('the Close button uses the hidden transcript for service tickets only', async () => {
   const real = transcripts.closeTicket;
   const seen = [];
-  transcripts.closeTicket = async (i, owner, ms, opts) => { seen.push(opts.hideOwner); return true; };
+  transcripts.closeTicket = async (i, owner, ms, opts) => { seen.push(opts.hideText); return true; };
   try {
     for (const [ch, data] of [['81', { service: 'golemhero' }], ['82', { q1: 'x', q2: '-' }]]) {
       tickets.setChannel(tickets.add('support', '1', data), ch);

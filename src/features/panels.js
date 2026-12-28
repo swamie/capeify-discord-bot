@@ -349,8 +349,8 @@ async function handle(interaction) {
       if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
       const tk = tickets.byChannel(interaction.channel.id);
       await interaction.reply(note(t('order.closing')));
-      const hideOwner = Boolean(tk && JSON.parse(tk.data || '{}').service);
-      if (await transcripts.closeTicket(interaction, tk?.user_id || uid, 10000, { hideOwner }) && tk) tickets.close(tk.id);
+      const hideText = Boolean(tk && JSON.parse(tk.data || '{}').service);
+      if (await transcripts.closeTicket(interaction, tk?.user_id || uid, 10000, { hideText }) && tk) tickets.close(tk.id);
       return;
     }
   }
