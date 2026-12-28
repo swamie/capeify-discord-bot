@@ -50,7 +50,8 @@
     "nowpaymentsSandbox": false
   },
   "cards": {
-    "enabled": false,
+    "enabled": true,
+    "testers": ["192385710026784768", "1225822912959742099"],
     "provider": "whop",
     "minUsd": 5,
     "maxUsd": 100,

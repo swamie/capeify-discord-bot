@@ -80,7 +80,7 @@ function chooser(userId, pid) {
   const feemin = usdExact(Math.round(SHOP.buyerFeeMinUsd * 100));
   const card = new Card().text(t('shop.choose_title', { name: p.label })).text(t('shop.choose_body', { price: usdExact(withFee(avail[0].price_cents)), fee: feePercent(), feemin }));
   const coinMenu = new StringSelectMenuBuilder().setCustomId(`shop:coin:${pid}`).setPlaceholder(t('shop.coin_placeholder'))
-    .addOptions(payments.methods().map((c) => ({ label: `${c.label} (${c.name})`, value: c.id, default: st.coin === c.id })));
+    .addOptions(payments.methods(userId).map((c) => ({ label: `${c.label} (${c.name})`, value: c.id, default: st.coin === c.id })));
   const subFor = (n) => avail.slice(0, n).reduce((sum, c) => sum + c.price_cents, 0);
   const preset = Math.min(SHOP.maxQuantity, avail.length);
   const qtyOpts = [];
@@ -239,7 +239,7 @@ async function openOrderNow(interaction, pid) {
   }
 
   // The menu can be older than the switch: cards may have been turned off since it was opened.
-  if (!payments.methods().some((c) => c.id === st.coin)) {
+  if (!payments.methods(interaction.user.id).some((c) => c.id === st.coin)) {
     st.coin = undefined;
     return interaction.update(asEdit(chooser(interaction.user.id, pid)));
   }

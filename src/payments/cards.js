@@ -2,7 +2,8 @@
 // "card" is used like a coin id on an order, so everything that already works per coin works for cards too.
 const config = require('../../config.json');
 
-const DEFAULTS = { enabled: false, provider: 'whop', minUsd: 5, maxUsd: 100, supplierHoldDays: 14 };
+// testers: while there are Discord IDs in it, only they can pay by card, and only in Discord. Empty it to open cards to everyone.
+const DEFAULTS = { enabled: false, testers: [], provider: 'whop', minUsd: 5, maxUsd: 100, supplierHoldDays: 14 };
 const settings = () => ({ ...DEFAULTS, ...(config.cards || {}) });
 
 const CARD = { id: 'card', label: 'Card', name: 'Apple Pay, Google Pay', color: '#635BFF', kind: 'card' };
