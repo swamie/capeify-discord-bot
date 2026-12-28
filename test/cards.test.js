@@ -127,6 +127,11 @@ test('with testers set only they can pay by card, and everyone else sees nothing
   clearShelf();
 });
 
+test('a card order is never under the dollar Whop asks for, whatever the config says', () => {
+  cardsOn(true, { minUsd: 0.5 });
+  assert.deepEqual([99, 100].map(payments.cards.allowed), [false, true]);
+});
+
 test('cards need the switch and both keys', () => {
   cardsOn(false);
   assert.ok(!payments.methods().some((c) => c.id === 'card'));
