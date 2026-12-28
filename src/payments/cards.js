@@ -16,7 +16,7 @@ const allowed = (totalCents) => totalCents >= minCents() && totalCents <= maxCen
 /** Suppliers wait this long for their share of a card sale: the buyer's bank can still take the money back. */
 const holdHours = () => Math.max(0, Number(settings().supplierHoldDays) || 0) * 24;
 
-const WATCHED_MS = 24 * 3600000;
+const WATCHED_MS = 3600000; // looked up every ten minutes, so an hour means it keeps failing
 /** Chargebacks were looked for lately. If not, the shares of card sales stay on hold, because one could have been missed. */
 const watched = (at, now = Date.now()) => now - (Number(at) || 0) < WATCHED_MS;
 

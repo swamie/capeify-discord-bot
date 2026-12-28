@@ -2,7 +2,7 @@
 //   - closes the pay link of every order that ended or was delivered, until it works
 //   - finds payments nobody is waiting for: a second one, or one on an order that ended
 //   - finds refunds, chargebacks and early warnings of them, and keeps the supplier's share from being paid out
-const { Card, usd, buyerTag } = require('../ui');
+const { Card, usd, buyerTag, t } = require('../ui');
 const { db, orders, setting, funds } = require('../db');
 const payments = require('../payments');
 const guild = require('../guild');
@@ -24,6 +24,12 @@ const tell = (client, text) => guild.log(client, new Card().text(text).payload()
 async function tellOnce(client, key, text) {
   if (setting.get(key)) return;
   if (await tell(client, text)) setting.set(key, '1');
+}
+
+/** In the ticket. A website buyer reads it on their order page. */
+async function tellBuyer(client, o, text) {
+  const ch = o.source !== 'web' && o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+  if (ch) await ch.send({ ...new Card().text(text).payload(), allowedMentions: { users: [o.user_id] } }).catch(() => {});
 }
 
 /** The payment of this order was refunded in full or charged back. */
@@ -52,6 +58,7 @@ async function closeLinks(prov) {
   let failed = null;
   for (const o of open) {
     try {
+      if (orders.get(o.id).status === 'pending') continue; // a late payment opened it again meanwhile
       await prov.close(o);
       if (orders.get(o.id).status !== 'pending') setting.set(`cardclosed.${o.id}`, '1');
     } catch (e) { failed = e; }
@@ -72,6 +79,8 @@ async function findExtraPayments(client, prov) {
     if (o.status === 'delivered' && paid.length > 1) {
       await tellOnce(client, `paidtwice.${id}.${paid.length}`, `Order #${id} was paid ${paid.length} times by card and delivered once. Refund the extra payment in the Whop dashboard. ${where(o)}`);
     } else if (['expired', 'cancelled'].includes(o.status) && paid.some((p) => Date.now() - p.paidAt > POLL_HAD_TIME_MS)) {
+      setting.set(`latepay.${id}`, '1'); // keeps the ticket, and the order page says a payment was seen
+      if (!setting.get(`cardlate.${id}`)) await tellBuyer(client, o, t('order.card_late', { user: `<@${o.user_id}>`, id }));
       await tellOnce(client, `cardlate.${id}`, `Order #${id} is ${o.status}, but a card payment for it came in. Nothing was delivered. Refund it in the Whop dashboard, or use \`/order deliver id:${id}\`. ${where(o)}`);
     }
   }
@@ -88,14 +97,18 @@ function keepShare(o) {
 const TEXT = {
   dispute: (o) => `**Chargeback.** The buyer of order #${o.id} (${usd(o.total_cents)}) asked their bank for the money back. Answer it in the Whop dashboard before its deadline.`,
   warning: (o) => `**Chargeback warning.** The bank of the buyer of order #${o.id} (${usd(o.total_cents)}) says a chargeback is coming. Refunding it in the Whop dashboard now can avoid the chargeback fee.`,
+  claim: (o) => `**Refund claim.** The buyer of order #${o.id} (${usd(o.total_cents)}) asked Whop for their money back. Answer it in Whop's Resolution Center, or Whop decides without you.`,
   refund: (o) => `The card payment for order #${o.id} (${usd(o.total_cents)}) was refunded in full.`,
 };
-async function handleTakenBack(client, o, x) {
+const EXTRA = { dispute: 'was charged back by their bank. Answer it in the Whop dashboard', warning: 'is about to be charged back', claim: 'has a refund claim open at Whop', refund: 'was refunded' };
+async function handleTakenBack(client, prov, o, x) {
   // A refund can grow, so each amount counts as its own event.
   const key = `cardback.${x.kind}.${x.paymentId}${x.kind === 'refund' ? `.${x.whole ? 'all' : x.cents}` : ''}`;
   if (setting.get(key)) return;
   if (!x.whole) return tellOnce(client, key, `${usd(x.cents)} of the card payment for order #${o.id} (${usd(o.total_cents)}) was refunded. No supplier money was frozen for it. ${where(o)}`);
-  if (x.kind !== 'warning') setting.set(`cardgone.${o.id}`, x.kind);
+  // Paid twice, or a wrong amount next to the right one: the order itself is still paid for.
+  if (o.status === 'delivered' && await prov.covered(o)) return tellOnce(client, key, `An extra card payment on order #${o.id} ${EXTRA[x.kind]}. The order's own payment is fine, so nothing was frozen. ${where(o)}`);
+  if (['dispute', 'refund'].includes(x.kind)) setting.set(`cardgone.${o.id}`, x.kind);
   await tellOnce(client, key, `${TEXT[x.kind](o)}${keepShare(o)} ${where(o)}`);
 }
 
@@ -108,7 +121,7 @@ async function findTakenBack(client, prov) {
     all = (await attempt(client, `look for ${kind}s`, async () => {
       for (const x of await prov.takenBack(kind, since)) {
         const o = orderOf(x);
-        if (o) await handleTakenBack(client, o, x);
+        if (o) await handleTakenBack(client, prov, o, x);
       }
     })) && all;
   }
@@ -116,8 +129,16 @@ async function findTakenBack(client, prov) {
   if (all) setting.set('cards.watched', Date.now()); // the shares of card sales are only paid out while this is recent
 }
 
-/** Refunded or charged back before the code went out. No code goes out, and staff decide. */
-const takenBackNote = (client, o) => tellOnce(client, `cardback.before.${o.id}`, `The card payment for order #${o.id} was refunded or disputed before its code went out, so nothing was delivered. ${where(o)}`);
+/** The only payment was refunded or disputed before the code went out: the order ends, its codes go back, and everyone is told. */
+async function takenBackBefore(client, o, editOrderCard) {
+  if (orders.release(o.id, 'cancelled')) {
+    setting.set(`cardback.before.${o.id}`, '1');
+    await editOrderCard(client, orders.get(o.id), 'order.status_cancelled');
+    require('./shop').refreshShop(client);
+    await tellBuyer(client, o, t('order.card_back', { user: `<@${o.user_id}>`, id: o.id }));
+  }
+  await tellOnce(client, `cardbacktold.${o.id}`, `The card payment for order #${o.id} was refunded or disputed before its code went out. Nothing was delivered, the order is cancelled and its codes are back on sale. ${where(o)}`);
+}
 
 let watching = false;
 /** Keeps running while cards are switched off, as long as the key is there: old card sales can still be charged back. */
@@ -134,4 +155,4 @@ async function watch(client) {
   }
 }
 
-module.exports = { watch, moneyGone, takenBackNote, _test: { reset: () => { lastTakenBack = 0; failing.clear(); } } };
+module.exports = { watch, moneyGone, takenBackBefore, _test: { reset: () => { lastTakenBack = 0; failing.clear(); } } };

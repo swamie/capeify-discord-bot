@@ -396,7 +396,7 @@ const orders = {
           const share = Math.floor((c.price_cents * (100 - cutPct)) / 100);
           const hold = trust.saleHoldHours(c.supplier_id, o.coin);
           const immediate = hold <= 0 && !funds.blocked(c.supplier_id);
-          db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + hold * 3600000, immediate ? 'released' : 'held');
+          db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + hold * 3600000, immediate ? 'released' : cards.isCard(o.coin) && setting.get(`fundshold.${id}`) ? 'frozen' : 'held');
           if (immediate) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ?, sold_count = sold_count + 1 WHERE user_id = ?').run(share, c.supplier_id);
           else db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
           shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold, immediate, card: cards.isCard(o.coin) });
@@ -576,6 +576,7 @@ const funds = {
   },
   releaseOrder: (orderId) => {
     setting.set(`fundshold.${orderId}`, null);
+    setting.set(`cardgone.${orderId}`, null); // staff say the money of this card order is fine after all
     return db.prepare(`UPDATE ledger SET state = 'held' WHERE order_id = ? AND state = 'frozen'`).run(orderId).changes;
   },
   markStaffHold: (orderId) => setting.set(`fundshold.${orderId}`, '1'),

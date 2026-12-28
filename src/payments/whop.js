@@ -7,7 +7,8 @@
 //
 // Permissions the key needs, and nothing more:
 //   checkout_configuration:create, checkout_configuration:basic:read, checkout_configuration:delete, plan:create,
-//   plan:basic:read, plan:delete, payment:basic:read, payment:dispute:read, payment:dispute_alert:read
+//   plan:basic:read, plan:delete, payment:basic:read, payment:dispute:read, payment:dispute_alert:read,
+//   payment:resolution_center_case:read
 // The Whop account has to settle in USD. Payments in another currency are held for staff instead of delivered.
 //
 // Every order gets its own checkout with its own one-off price, so a payment can only belong to one order. Nothing the
@@ -126,13 +127,16 @@ function paidCents(p) {
   return tax === null ? null : Math.min(subtotal, total - tax);
 }
 
+/** Anything refunded, disputed or claimed back, also in part and also when it isn't decided yet. */
+const reversed = (p) => p.substatus !== 'succeeded' || Boolean(p.refunded_at || p.dispute_created_at);
+
 /**
  * One payment of this order: paid, partial (wrong amount), reversed (taken back), started (the bank is still deciding) or waiting.
  * Only "paid" with nothing refunded or disputed counts. Anything unknown stays "waiting", so a new Whop status can never hand out a code.
  */
 function verdict(order, p) {
   if (p.status === 'paid') {
-    if (p.substatus !== 'succeeded' || p.refunded_at || p.dispute_created_at) return 'reversed';
+    if (reversed(p)) return 'reversed';
     const got = p.currency === 'usd' ? paidCents(p) : null;
     return got !== null && got >= order.total_cents ? 'paid' : 'partial';
   }
@@ -141,12 +145,12 @@ function verdict(order, p) {
 }
 
 async function paymentsOf(order) {
-  const { variant } = idsOf(order);
+  const { checkout, variant } = idsOf(order);
   const q = new URLSearchParams({ account_id: env('WHOP_ACCOUNT_ID'), variant_id: variant, first: '20' });
   const { data } = await call('GET', `/payments?${q}`);
   if (!Array.isArray(data)) throw new Error('Whop sent a payment list that could not be read');
   // Whop already filtered by variant. Checked again, because a payment of another order must never pay for this one.
-  return data.filter((p) => p.variant_id === variant && (p.metadata?.capeify_order == null || String(p.metadata.capeify_order) === String(order.id)));
+  return data.filter((p) => (p.variant_id === variant || p.checkout_configuration_id === checkout) && (p.metadata?.capeify_order == null || String(p.metadata.capeify_order) === String(order.id)));
 }
 
 const startedAt = new Map(); // order id -> when its unfinished payment was last seen
@@ -164,6 +168,8 @@ async function check(order) {
   if (all.includes('partial')) return 'partial';
   return all.includes('reversed') && !all.includes('started') ? 'failed' : 'waiting';
 }
+/** A whole, untouched payment is still there for this order. */
+const covered = async (order) => (await paymentsOf(order)).some((p) => verdict(order, p) === 'paid');
 const busy = (orderId) => Date.now() - (startedAt.get(orderId) || 0) < STARTED_COUNTS_MS;
 
 /** Everything that ties a payment to an order. More than one, because Whop drops the variant once it has been deleted. */
@@ -172,7 +178,7 @@ const tiesOf = (p) => ({ paymentId: p.id, variant: p.variant_id || null, checkou
 async function* pages(filter) {
   let after = null;
   do {
-    const q = new URLSearchParams({ account_id: env('WHOP_ACCOUNT_ID'), first: '50', ...filter, ...(after ? { after } : {}) });
+    const q = new URLSearchParams([['account_id', env('WHOP_ACCOUNT_ID')], ['first', '50'], ...filter, ...(after ? [['after', after]] : [])]);
     const page = await call('GET', `/payments?${q}`);
     if (!Array.isArray(page.data)) throw new Error('Whop sent a payment list that could not be read');
     yield* page.data;
@@ -183,18 +189,24 @@ async function* pages(filter) {
 /** Finished payments since then: tiesOf plus paidAt. */
 async function recentPaid(sinceMs) {
   const out = [];
-  for await (const p of pages({ created_after: new Date(sinceMs).toISOString(), status: 'paid' })) {
-    if (p.status === 'paid' && !p.refunded_at) out.push({ ...tiesOf(p), paidAt: Date.parse(p.paid_at || p.created_at) || 0 });
+  for await (const p of pages([['created_after', new Date(sinceMs).toISOString()], ['status', 'paid']])) {
+    if (p.status === 'paid' && !reversed(p)) out.push({ ...tiesOf(p), paidAt: Date.parse(p.paid_at || p.created_at) || 0 });
   }
   return out;
 }
 
 // What can go wrong after a code went out, and the list filter that finds it.
-const TAKEN_BACK = { refund: 'refunded_after', dispute: 'dispute_created_after', warning: 'dispute_alerted_after' };
+// claim: the buyer asked Whop itself for the money back, which Whop decides if the two sides can't agree.
+const TAKEN_BACK = {
+  refund: (since) => [['refunded_after', since]],
+  dispute: (since) => [['dispute_created_after', since]],
+  warning: (since) => [['dispute_alerted_after', since]],
+  claim: (since) => [['created_after', since], ...['open_resolution', 'resolution_needs_response', 'resolution_under_review', 'resolution_lost'].map((s) => ['substatuses', s])],
+};
 /** Payments taken back since then: tiesOf plus { kind, cents, whole }. cents: refunded so far, null if it can't be told. */
 async function takenBack(kind, sinceMs) {
   const out = [];
-  for await (const p of pages({ [TAKEN_BACK[kind]]: new Date(sinceMs).toISOString() })) {
+  for await (const p of pages(TAKEN_BACK[kind](new Date(sinceMs).toISOString()))) {
     const back = cents(p.refunded_amount);
     out.push({ ...tiesOf(p), kind, cents: back, whole: kind !== 'refund' || /^(auto_)?refunded$/.test(p.substatus) || back === null || back >= (cents(p.total) ?? 0) });
   }
@@ -203,7 +215,7 @@ async function takenBack(kind, sinceMs) {
 
 module.exports = {
   name: 'whop',
-  create, check, close, busy, recentPaid, takenBack, missing, sandbox,
+  create, check, close, busy, covered, recentPaid, takenBack, missing, sandbox,
   kinds: Object.keys(TAKEN_BACK),
   ready: () => !missing().length && !sandbox(),
   _test: { setFetch: (f) => { fetchImpl = f; startedAt.clear(); }, cents, checkoutUrl, verdict },

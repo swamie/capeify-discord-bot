@@ -227,9 +227,11 @@ function viewOrder(o) {
 
 /** Why the order is in its state, when the page has something more exact to say (web.state_<reason>_body), else null. */
 function reasonFor(o, state, rows) {
-  if (cards.isCard(o.coin) && ['waiting', 'partial'].includes(state)) return `${state}_card`;
+  if (cards.isCard(o.coin) && ['waiting', 'confirming', 'partial'].includes(state)) return `${state}_card`;
   if (state === 'partial') return stillOwed(o.id) ? 'partial_missing' : null;
   if (state === 'delivered') return rows.some((c) => c.status === 'sold') ? null : 'refund';
+  if (cards.isCard(o.coin) && ['expired', 'cancelled'].includes(state) && setting.get(`cardback.before.${o.id}`)) return 'card_back';
+  if (cards.isCard(o.coin) && state === 'expired' && paymentSeen(o)) return 'late_card';
   if (state !== 'cancelled') return null;
   if (paymentSeen(o)) return 'paid';
   return ['out_of_stock', 'setup_failed', 'price_changed'].includes(o.last_status) ? o.last_status : null;

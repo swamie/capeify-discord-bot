@@ -251,6 +251,12 @@ A payment for this order is already on the way, so it can't be cancelled here. P
 ## order.payment_partial_msg_card
 {user} we got a card payment for order #{id}, but the amount doesn't match. Please don't pay again. Staff will sort it out here.
 
+## order.card_late
+{user} your card payment for order #{id} came in after the order ended. Staff have been told and will refund it or send your code. Please don't pay again.
+
+## order.card_back
+{user} your card payment for order #{id} was refunded or taken back before your code went out, so this order is closed. You can open a new one any time.
+
 ## order.status_partial
 Only part of the payment arrived. Send the rest or hit **Get staff**.
 
@@ -2592,6 +2598,21 @@ Part of your {coin} payment arrived, but not all of it. Send the rest to the sam
 
 ## web.state_partial_card_body
 We got a card payment, but the amount doesn't match this order. Please don't pay again. Press Get staff and we'll sort it out.
+
+## web.state_confirming_card_body
+Your payment went through. We're checking your codes one last time, then they show here.
+
+## web.state_late_card
+Payment came in late
+
+## web.state_late_card_body
+Your card payment came in after this order ended. Staff have been told and will refund it or send your code. Please don't pay again. Questions? Press Get staff and mention order #{ref}.
+
+## web.state_card_back
+Payment taken back
+
+## web.state_card_back_body
+Your card payment was refunded or taken back before your code went out, so this order is closed. You can open a new one any time.
 
 ## web.state_partial_missing_body
 Part of your {coin} payment arrived. {missing} {coin} is still missing. Send that to the same address. Exchanges often take their fee out of the amount, so check what arrives.

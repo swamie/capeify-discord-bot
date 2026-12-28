@@ -479,9 +479,13 @@ async function holdForStaff(client, o, reason) {
 }
 
 const NO_STOCK = 'a code failed the check and there is no stock to swap in at the price they paid';
-async function deliver(client, orderId, { force = false } = {}) {
+const takenBackText = (id) => `The card payment for order #${id} was refunded or charged back, so nothing was sent. If you're sure the money is yours, run \`/funds release order:${id}\` first and try again.`;
+
+/** still: asked right before the codes go out, because checking them takes a while and a card payment can be taken back meanwhile. */
+async function deliver(client, orderId, { force = false, still = null } = {}) {
   const pre = orders.get(orderId);
   if (!pre || pre.status === 'delivered') return 'done';
+  if (cardWatch().moneyGone(orderId)) return 'taken_back';
   if (!orders.topUp(orderId)) {
     await holdForStaff(client, orders.get(orderId), NO_STOCK);
     return 'short';
@@ -493,6 +497,8 @@ async function deliver(client, orderId, { force = false } = {}) {
     if (!second.ok) { await holdForStaff(client, orders.get(orderId), second.short ? NO_STOCK : 'codes kept failing the check'); return 'held'; }
     if (second.unknown.length) { await holdForStaff(client, orders.get(orderId), "the code checker didn't answer"); return 'held'; }
   }
+  if (still && !(await still())) return 'changed';
+  if (cardWatch().moneyGone(orderId)) return 'taken_back';
   const res = orders.fulfill(orderId);
   if (!res) return 'done';
   const o = res.order;
@@ -555,9 +561,10 @@ async function tellSupplierSold(client, s, p, orderId) {
 async function paymentSeenNote(client, o, status) {
   const key = `paynote.${o.id}.${status === 'partial' ? 'partial' : 'seen'}`;
   if (setting.get(key)) return;
-  setting.set(key, '1');
+  if (!cards.isCard(o.coin)) setting.set(key, '1');
   if (status === 'partial') {
-    await guild.log(client, new Card().text(`Order #${o.id} ${cards.isCard(o.coin) ? "got a card payment that doesn't match its price" : 'is only part paid'}. The timer is stopped and its codes are held until it's sorted: ${cards.isCard(o.coin) ? "refund it in the card company's dashboard" : 'the buyer can send the rest'}, or use \`/order deliver\` or \`/order cancel\`.${whereIs(o)}`).payload(), 'actions');
+    const posted = await guild.log(client, new Card().text(`Order #${o.id} ${cards.isCard(o.coin) ? "got a card payment that doesn't match its price" : 'is only part paid'}. The timer is stopped and its codes are held until it's sorted: ${cards.isCard(o.coin) ? "refund it in the card company's dashboard" : 'the buyer can send the rest'}, or use \`/order deliver\` or \`/order cancel\`.${whereIs(o)}`).payload(), 'actions');
+    if (cards.isCard(o.coin)) { if (!posted) return; setting.set(key, '1'); }
   }
   const coin = coinById(o.coin);
   if (status !== 'partial') {
@@ -680,15 +687,19 @@ async function pollPayments(client) {
             if (Date.now() - (holdRetry.get(o.id) || 0) < HOLD_RETRY_MS) continue;
             holdRetry.set(o.id, Date.now());
           }
-          await deliver(client, o.id);
+          await deliver(client, o.id, cards.isCard(o.coin) ? { still: () => payments.providers[o.provider].covered(orders.get(o.id)) } : {});
           await logTimeline(o.id).catch(() => {});
         } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
-          if (cards.isCard(o.coin)) await cardWatch().takenBackNote(client, o);
-          await expire(client, o);
+          if (cards.isCard(o.coin)) await cardWatch().takenBackBefore(client, o, editOrderCard);
+          else await expire(client, o);
+        } else if (cards.isCard(o.coin) && status === 'waiting' && o.pay_seen_at) {
+          continue; // a payment was there and can't be read right now: never back to "waiting for payment"
         } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status] && o.last_status !== 'check_hold') {
           orders.update(o.id, { last_status: status });
           await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
           if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
+        } else if (o.status === 'pending' && status === 'partial' && cards.isCard(o.coin)) {
+          await paymentSeenNote(client, o, status); // again until staff got it: only they can sort out a wrong amount
         } else if (o.status === 'pending' && status === 'confirming') {
           await slowPaymentNote(client, o);
         }
@@ -1114,6 +1125,7 @@ async function handle(interaction) {
       await interaction.deferUpdate();
       const r = await deliver(interaction.client, o.id, { force: true });
       if (r === 'short') return interaction.followUp(note(t('order.force_short', { id: o.id })));
+      if (r === 'taken_back') return interaction.followUp(note(takenBackText(o.id)));
       return;
     }
     if (action === 'problem') {
@@ -1148,4 +1160,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { autoVouches, redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
+module.exports = { takenBackText, autoVouches, redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };

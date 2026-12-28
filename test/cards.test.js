@@ -59,6 +59,7 @@ whop._test.setFetch(async (url, opts) => {
     let data = W.payments;
     if (q.get('variant_id')) data = data.filter((x) => x.variant_id === q.get('variant_id'));
     if (q.get('refunded_after')) data = data.filter((x) => x.refunded_at);
+    if (q.getAll('substatuses').length) data = data.filter((x) => q.getAll('substatuses').includes(x.substatus));
     if (q.get('dispute_alerted_after')) data = data.filter((x) => x.dispute_alerted_at);
     if (q.get('dispute_created_after')) data = data.filter((x) => x.dispute_created_at);
     return answer({ data, page_info: { has_next_page: false, end_cursor: null } });
@@ -225,14 +226,61 @@ test('paid twice: one delivery, and staff are told once to refund the other', as
   assert.equal(staffSaw(/paid 2 times by card/), 1);
 });
 
-test('refunded before delivery: nothing goes out', async () => {
+test('refunded before delivery: nothing goes out, the order ends and everyone is told', async () => {
+  for (const seen of [null, 1]) {
+    sent.length = 0;
+    const o = await open();
+    if (seen) orders.update(o.id, { pay_seen_at: seen, last_status: 'partial' });
+    pay(o, o.total_cents, { substatus: 'refunded', refunded_at: '2026-12-28T00:00:00Z' });
+    await shop.pollPayments(client);
+    await shop.pollPayments(client);
+    assert.equal(status(o), 'cancelled');
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM codes WHERE order_id = ?').get(o.id).n, 0);
+    assert.equal(orders.openFor(o.user_id), undefined, 'the buyer can order again');
+    assert.equal(staffSaw(/refunded or disputed before its code went out/), 1);
+    assert.equal(sent.filter((x) => x.to === `t${o.id}` && /this order is closed/.test(x.text)).length, 1);
+  }
+});
+
+test('taken back while the codes are being checked: the last look stops it', async () => {
   const o = await open();
-  pay(o, o.total_cents, { substatus: 'refunded', refunded_at: '2026-12-28T00:00:00Z' });
-  await shop.pollPayments(client);
-  await shop.pollPayments(client);
+  const p = pay(o);
+  const real = codecheck.checkOrder;
+  codecheck.checkOrder = async (id) => { Object.assign(p, { substatus: 'refunded', refunded_at: '2026-12-28T00:00:00Z' }); return real(id); };
+  try { await shop.pollPayments(client); } finally { codecheck.checkOrder = real; }
   assert.notEqual(status(o), 'delivered');
-  assert.equal(db.prepare(`SELECT COUNT(*) n FROM codes WHERE order_id = ? AND status = 'sold'`).get(o.id).n, 0);
-  assert.equal(staffSaw(/refunded or disputed before its code went out/), 1);
+  await shop.pollPayments(client);
+  assert.equal(status(o), 'cancelled');
+});
+
+test('charged back while on hold for staff: sending the code needs a clear yes from staff first', async () => {
+  const o = await open();
+  const p = pay(o);
+  orders.update(o.id, { last_status: 'check_hold', pay_seen_at: 1 });
+  Object.assign(p, { substatus: 'dispute_needs_response', dispute_created_at: '2026-12-29T00:00:00Z' });
+  await cardwatch.watch(client);
+  assert.equal(await shop.deliver(client, o.id, { force: true }), 'taken_back');
+  assert.equal(status(o), 'pending');
+  funds.releaseOrder(o.id);
+  funds.markStaffHold(o.id);
+  assert.equal(await shop.deliver(client, o.id, { force: true }), 'delivered');
+  assert.equal(ledger(o), 'frozen', 'an order staff hold books its share frozen');
+});
+
+test('a wrong amount: staff get the message even if Discord refused it at first', async () => {
+  const o = await open();
+  pay(o, 100);
+  const fetch = client.channels.fetch;
+  client.channels.fetch = async () => null;
+  try { await shop.pollPayments(client); } finally { client.channels.fetch = fetch; }
+  assert.equal(staffSaw(/doesn't match its price/), 0);
+  await shop.pollPayments(client);
+  await shop.pollPayments(client);
+  assert.equal(staffSaw(/doesn't match its price/), 1);
+  W.payments.length = 0; // Whop can't find it for a moment
+  await shop.pollPayments(client);
+  assert.equal(orders.get(o.id).last_status, 'partial');
+  orders.release(o.id, 'cancelled');
 });
 
 test('a declined card changes nothing: the buyer can try again, cancel, or let it run out', async () => {
@@ -308,6 +356,8 @@ test('a payment on an order that ended: delivered if it can be, otherwise staff 
   await later(15, () => cardwatch.watch(client));
   await later(30, () => cardwatch.watch(client));
   assert.equal(staffSaw(/a card payment for it came in/), 1);
+  assert.equal(sent.filter((x) => x.to === `t${c.id}` && /came in after the order ended/.test(x.text)).length, 1);
+  assert.ok(setting.get(`latepay.${c.id}`), 'its ticket is kept');
   assert.equal(status(c), 'cancelled');
 });
 
@@ -380,6 +430,38 @@ test('part of an order refunded: other suppliers keep their share, and a full re
   await later(20, () => cardwatch.watch(client));
   assert.equal(staffSaw(/refunded in full/), 1);
   assert.equal(ledger(o), 'frozen,frozen');
+});
+
+test('refunding an extra payment leaves the order alone', async () => {
+  const { o, p } = await delivered();
+  const extra = pay(o);
+  Object.assign(extra, { substatus: 'refunded', refunded_at: '2026-12-29T00:00:00Z', refunded_amount: money(o.total_cents) });
+  await cardwatch.watch(client);
+  assert.equal(staffSaw(/An extra card payment/), 1);
+  assert.equal(ledger(o), 'held');
+  assert.ok(!cardwatch.moneyGone(o.id));
+  Object.assign(p, dispute); // now the real one goes too
+  await later(20, () => cardwatch.watch(client));
+  assert.equal(ledger(o), 'frozen');
+  assert.ok(cardwatch.moneyGone(o.id));
+  funds.releaseOrder(o.id);
+  assert.ok(!cardwatch.moneyGone(o.id));
+});
+
+test('a refund claim at Whop freezes the share too', async () => {
+  const { o, p } = await delivered();
+  p.substatus = 'resolution_needs_response';
+  await cardwatch.watch(client);
+  assert.equal(staffSaw(/Refund claim/), 1);
+  assert.equal(ledger(o), 'frozen');
+});
+
+test('a disputed payment on an ended order never invites staff to deliver', async () => {
+  const o = await open();
+  pay(o, o.total_cents, dispute);
+  orders.release(o.id, 'cancelled');
+  await later(15, () => cardwatch.watch(client));
+  assert.equal(staffSaw(/order deliver/), 0);
 });
 
 test('a chargeback warning tells staff early', async () => {
