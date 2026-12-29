@@ -70,7 +70,7 @@ test('a sale pings the supplier in their desk with the order number, and goes in
   const o = orders.reserve('buyer9', pid, 1, 'ltc', 30);
   const done = orders.fulfill(o.id);
   const client = fakeClient();
-  await shop.tellSupplierSold(client, done.shares[0], products.get(pid), o.id);
+  await shop.tellSupplierSold(client, done.shares[0], o.id);
   assert.match(client.in('deskA').join(), new RegExp(`<@501>.*just sold for \\*\\*\\$25\\*\\*.*order #${o.id}`));
   const s = sales.stats(0);
   assert.equal(s.codes.n, 1);

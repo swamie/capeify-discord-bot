@@ -5,9 +5,24 @@
   let cat = null;
   let heroList = [];
   let heroAt = 0;
+  let heroShown = null; // the one on screen, which trails heroAt while it fades
   let heroTimer = null;
 
-  const checkoutUrl = (p) => '/checkout?cape=' + encodeURIComponent(p.key);
+  let heroView = null;
+  let gridShown = '';
+  let gridViews = [];
+
+  /** ?cape= puts the cape in the cart, ?view= only opens it. */
+  const buyUrl = (p) => '/checkout?cape=' + encodeURIComponent(p.key);
+  const viewUrl = (p) => '/checkout?view=' + encodeURIComponent(p.key);
+
+  /** Says on the button itself whether the cape went in. */
+  function addToCart(p, btn) {
+    const ok = C.cart.add(p, cat.maxQuantity);
+    btn.textContent = C.t(ok ? 'added' : C.cart.has(p.id) >= p.stock ? 'cart_all' : 'cart_full', { max: cat.maxQuantity });
+    clearTimeout(btn.back);
+    btn.back = setTimeout(() => { btn.textContent = C.t('add_to_cart'); }, 1500);
+  }
 
   /** "Purple Heart Cape" shows as Purple Heart / Cape, like the old site. */
   function splitName(name) {
@@ -20,6 +35,7 @@
     heroAt = (i + heroList.length) % heroList.length;
     const p = heroList[heroAt];
     const apply = () => {
+      heroShown = p;
       const [main, tail] = splitName(p.name);
       $('heroName').textContent = main;
       $('heroTail').textContent = '';
@@ -32,11 +48,12 @@
       st.textContent = p.stock ? C.t('hero_in_stock', { stock: p.stock }) : C.t('hero_out');
       st.classList.toggle('out', !p.stock);
       const buy = $('heroBuy');
-      buy.href = checkoutUrl(p);
+      buy.href = p.stock ? buyUrl(p) : viewUrl(p);
       buy.classList.toggle('off', !p.stock);
+      $('heroAdd').classList.toggle('hidden', !p.stock);
       const box = $('heroCape');
-      box.textContent = '';
-      box.appendChild(C.cape(p.texture));
+      if (heroView) heroView.cape(p);
+      else { box.textContent = ''; box.appendChild(C.cape(p.texture)); }
       $('heroDots').querySelectorAll('button').forEach((b, k) => b.classList.toggle('on', k === heroAt));
       $('heroText').classList.remove('out');
       box.classList.remove('out');
@@ -44,7 +61,7 @@
     if (!animate) return apply();
     $('heroText').classList.add('out');
     $('heroCape').classList.add('out');
-    setTimeout(apply, 350);
+    setTimeout(() => { if (heroView) heroView.reset(); apply(); }, 350);
   }
 
   function renderHero() {
@@ -52,6 +69,8 @@
     const next = (inStock.length ? inStock : cat.products).slice(0, 3);
     const same = next.map((p) => p.id).join() === heroList.map((p) => p.id).join();
     heroList = next;
+    if (!heroView) heroView = C.view3d($('heroCape'), { idle: true });
+    $('heroHint').classList.toggle('hidden', !heroView);
     const dots = $('heroDots');
     if (!same) {
       dots.textContent = '';
@@ -70,22 +89,39 @@
 
   function restartTimer() {
     clearInterval(heroTimer);
-    if (heroList.length > 1) heroTimer = setInterval(() => showHero(heroAt + 1, true), 6000);
+    if (heroList.length > 1) heroTimer = setInterval(() => { if (!(heroView && heroView.busy())) showHero(heroAt + 1, true); }, 6000);
   }
 
   function renderGrid() {
+    // Only drawn again when something changed, so a cape someone is turning isn't swapped out under their mouse.
+    const now = JSON.stringify(cat.products.map((p) => [p.id, p.name, p.stock > 0, p.minPrice]));
+    if (now === gridShown) return;
+    gridShown = now;
+    gridViews.forEach((v) => v.remove());
+    gridViews = [];
     const grid = $('grid');
     grid.textContent = '';
     for (const p of cat.products) {
-      const a = C.el('a', 'cape-card rounded-2xl p-4 flex flex-col items-center text-center group' + (p.stock ? '' : ' out'));
-      a.href = checkoutUrl(p);
-      const art = C.el('div', 'flex-1 flex items-center justify-center');
-      art.appendChild(C.cape(p.texture));
-      a.appendChild(art);
-      a.appendChild(C.el('h3', 'name text-sm font-bold text-white mb-1.5 leading-tight of', p.name));
-      a.appendChild(C.el('span', 'text-xl font-black mb-3 blue of', p.stock ? C.money(p.minPrice) : C.t('sold_out')));
-      a.appendChild(C.el('span', 'buy w-full py-2.5 rounded-xl text-xs font-semibold text-center transition-all of', p.stock ? C.t('buy_now') : C.t('sold_out')));
-      grid.appendChild(a);
+      const card = C.el('div', 'cape-card rounded-2xl p-4 flex flex-col items-center text-center' + (p.stock ? '' : ' out'));
+      const look = C.el('a', 'look flex-1 flex flex-col items-center w-full');
+      look.href = viewUrl(p);
+      look.draggable = false;
+      const art = C.el('div', 'art');
+      look.appendChild(art);
+      look.appendChild(C.el('h3', 'name text-sm font-bold text-white mb-1.5 leading-tight of', p.name));
+      look.appendChild(C.el('span', 'text-xl font-black mb-3 blue of', p.stock ? C.money(p.minPrice) : C.t('sold_out')));
+      card.appendChild(look);
+      const view = C.view3d(art, { hover: card, label: p.name });
+      if (view) { view.cape(p); gridViews.push(view); } else art.appendChild(C.cape(p.texture));
+      if (p.stock) {
+        const buy = C.el('a', 'buy w-full py-2.5 rounded-xl text-xs font-semibold text-center transition-all of', C.t('buy_now'));
+        buy.href = buyUrl(p);
+        const add = C.el('button', 'add w-full py-2.5 mt-2 rounded-xl text-xs font-semibold text-center transition-all of', C.t('add_to_cart'));
+        add.type = 'button';
+        add.addEventListener('click', () => addToCart(cat.products.find((x) => x.id === p.id) || p, add));
+        card.append(buy, add);
+      }
+      grid.appendChild(card);
     }
   }
 
@@ -143,6 +179,8 @@
     if (!r.ok) return;
     const first = !cat;
     cat = r.data;
+    C.cart.keep(cat.products);
+    $('paused').classList.toggle('hidden', !cat.paused);
     renderHero();
     renderGrid();
     if (first) {
@@ -152,6 +190,7 @@
     }
   }
 
+  $('heroAdd').addEventListener('click', (e) => heroShown && addToCart(cat.products.find((p) => p.id === heroShown.id) || heroShown, e.currentTarget));
   C.loadCopy().then(() => {
     renderOrders();
     load();

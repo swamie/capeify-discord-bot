@@ -101,10 +101,11 @@ async function command(interaction) {
   if (sub === 'pause' || sub === 'resume') {
     const on = sub === 'pause';
     funds.setPaused(on);
+    const shut = !on && funds.paused(); // the whole shop is paused, and only the payout owners can open that
     await guild.log(client, new Card().text(`${on ? 'All supplier payouts paused' : 'Supplier payouts resumed'} by <@${by}>${reason ? ` (${reason})` : ''}.`).payload(), 'suppliers');
     return interaction.reply(note(on
       ? 'Paused. No money moves to supplier balances and nobody can cash out until you run `/funds resume`. Sales keep running.'
-      : 'Resumed. Held money releases as normal again.'));
+      : shut ? 'Done, but the whole shop is paused, so payouts stay paused until a payout owner runs `/shop resume`.' : 'Resumed. Held money releases as normal again.'));
   }
 }
 

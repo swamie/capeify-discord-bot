@@ -11,14 +11,13 @@ let fetchImpl = (...a) => fetch(...a);
 const enabled = () => Boolean((process.env.RESEND_API_KEY || '').trim());
 
 function build(o) {
-  const p = products.get(o.product_id);
   const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'sold' ORDER BY sold_at, id`).all(o.id);
   const base = (process.env.STORE_PUBLIC_URL || 'https://capeify.com').replace(/\/$/, '');
   let link = `${base}/`;
   try { if (o.web_token_enc) link = `${base}/order#${crypt.decrypt(o.web_token_enc)}`; } catch {}
   const vars = {
-    ref: o.id, qty: o.quantity, product: p?.name || 'Cape', link, discord: content.t('web.discord_url'),
-    codes: rows.map((c, i) => `${i + 1}. ${codes.reveal(c)}`).join('\n'),
+    ref: o.id, qty: o.quantity, product: orders.capeName(o, 'name'), link, discord: content.t('web.discord_url'),
+    codes: rows.map((c, i) => `${i + 1}. ${o.items ? `${products.get(c.product_id)?.name || 'Cape'}: ` : ''}${codes.reveal(c)}`).join('\n'),
   };
   return { subject: content.t('web.email_subject', vars), text: content.t('web.email_body', vars) };
 }

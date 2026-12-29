@@ -17,8 +17,8 @@ if (!o) {
   process.exit(1);
 }
 const when = (ms) => (ms ? `${new Date(ms).toISOString().replace('T', ' ').slice(0, 19)} UTC` : '-');
-console.log(`Order #${o.id} · ${o.status} · buyer ${o.user_id} · ${o.quantity}x ${products.get(o.product_id)?.name || o.product_id} · $${(o.total_cents / 100).toFixed(2)} ${o.coin}`);
+console.log(`Order #${o.id} · ${o.status} · buyer ${o.user_id} · ${o.quantity}x ${orders.capeName(o, 'name')} · $${(o.total_cents / 100).toFixed(2)} ${o.coin}`);
 console.log(`Created ${when(o.created_at)} · payment seen ${when(o.pay_seen_at)} · delivered ${when(o.paid_at)}`);
 const rows = db.prepare('SELECT * FROM codes WHERE order_id = ? ORDER BY sold_at, id').all(id);
 if (!rows.length) console.log('No codes are linked to this order.');
-rows.forEach((c, i) => console.log(`${i + 1}. ${codes.reveal(c)}  [${c.status}] code #${c.id} · supplier ${c.supplier_id} · sold ${when(c.sold_at)}`));
+rows.forEach((c, i) => console.log(`${i + 1}. ${codes.reveal(c)}  [${c.status}] ${products.get(c.product_id)?.name || 'cape'} · code #${c.id} · supplier ${c.supplier_id} · sold ${when(c.sold_at)}`));

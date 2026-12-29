@@ -207,7 +207,7 @@ function reportCard(r, { ping = null } = {}) {
   const web = o.source === 'web';
   const s = suppliers.get(r.supplier_id);
   const code = db.prepare('SELECT * FROM codes WHERE id = ?').get(r.code_id);
-  const p = products.get(o.product_id);
+  const p = products.get(code?.product_id ?? o.product_id);
   const money = db.prepare('SELECT state, amount_cents, release_at FROM ledger WHERE code_id = ?').get(r.code_id);
   const moneyTxt = !money ? 'house stock, no supplier money'
     : money.state === 'released' ? `${usd(money.amount_cents)} already paid into their balance (will be taken back out)`
@@ -275,7 +275,7 @@ async function submitReport(interaction, orderId) {
   const id = trust.addReport({ orderId: o.id, codeN: list.indexOf(code) + 1, codeId, supplierId: code.supplier_id, userId: o.user_id, reason, note: noteTxt });
   funds.holdOrder(o.id); // freeze this order's supplier money while staff look
   await postReport(interaction.client, id);
-  await notifySupplier(interaction.client, code.supplier_id, t('supply.report_opened', { product: products.get(o.product_id)?.label || 'cape', order: o.id, reason: REASONS[reason] || reason }));
+  await notifySupplier(interaction.client, code.supplier_id, t('supply.report_opened', { product: products.get(code.product_id)?.label || 'cape', order: o.id, reason: REASONS[reason] || reason }));
   if (code.supplier_id !== 'house') await require('./suppliers').warnOpenPayouts(interaction.client, code.supplier_id);
   const role = guild.get('staffRole');
   await interaction.channel?.send({ content: t('report.posted', { staff: role ? `<@&${role}>` : '', id }), allowedMentions: { roles: role ? [role] : [] } }).catch(() => {});
@@ -297,7 +297,8 @@ async function webReport(client, o, message) {
     return false;
   }
   for (const id of new Set(rows.map((c) => c.supplier_id))) {
-    await notifySupplier(client, id, t('supply.report_opened', { product: products.get(o.product_id)?.label || 'cape', order: o.id, reason: REASONS.website }));
+    const capes = [...new Set(rows.filter((c) => c.supplier_id === id).map((c) => products.get(c.product_id)?.label || 'cape'))].join(', ');
+    await notifySupplier(client, id, t('supply.report_opened', { product: capes, order: o.id, reason: REASONS.website }));
     if (id !== 'house') await require('./suppliers').warnOpenPayouts(client, id);
   }
   for (const id of ids.slice(1)) await postReport(client, id);
@@ -393,7 +394,7 @@ async function settleReport(interaction, action, id, r) {
     } else {
       await shop.sendCodesToBuyer(interaction.client, o, { title: t('report.replaced_buyer'), dmLines: [t('order.delivered_code', { n: res.n, code: res.code })] });
       line = `Replaced (${usd(res.back.cents)} taken back from the supplier's ${res.back.from})${o.source === 'web' ? ', the new code is on their order page' : ''}`;
-      if (res.soldTo) await shop.tellSupplierSold(interaction.client, res.soldTo, products.get(o.product_id), o.id);
+      if (res.soldTo) await shop.tellSupplierSold(interaction.client, res.soldTo, o.id);
       badBack = res.back;
     }
   }
@@ -415,7 +416,7 @@ async function settleReport(interaction, action, id, r) {
   if (r.supplier_id && r.supplier_id !== 'house') {
     await require('./suppliers').warnOpenPayouts(interaction.client, r.supplier_id);
     await notifySupplier(interaction.client, r.supplier_id, t('supply.report_bad', {
-      product: products.get(o.product_id)?.label || 'cape', order: o.id, fix: t(action === 'replace' ? 'supply.report_fix_replaced' : 'supply.report_fix_refunded'),
+      product: products.get(db.prepare('SELECT product_id FROM codes WHERE id = ?').get(r.code_id)?.product_id)?.label || 'cape', order: o.id, fix: t(action === 'replace' ? 'supply.report_fix_replaced' : 'supply.report_fix_refunded'),
       back: badBack?.cents ? t('supply.report_taken_back', { amount: usd(badBack.cents), from: badBack.from === 'balance' ? 'balance' : 'money on hold' }) : '',
     }));
     const s = await giveStrike(interaction, r.supplier_id, `${REASONS[r.reason] || r.reason} on order #${o.id}`);

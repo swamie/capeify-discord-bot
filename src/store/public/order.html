@@ -109,13 +109,9 @@
       <div class="lg:w-[380px] flex-shrink-0 flex flex-col gap-4">
         <div class="summary rounded-2xl p-6 md:p-8">
           <h2 class="text-lg font-bold text-white mb-6 of">{{web.summary_title}}</h2>
-          <div class="flex gap-4 mb-6 pb-6 sep">
-            <div class="thumb w-[50px] h-[80px] rounded-lg overflow-hidden flex-shrink-0 flex items-center justify-center" id="sumCape"></div>
-            <div class="flex-1 min-w-0">
-              <p class="text-sm font-bold text-white of" id="sumName"></p>
-              <p class="text-xs mt-0.5 w30 pj" id="sumQty"></p>
-              <p class="text-xs mt-2 w30 pj" id="sumCoin"></p>
-            </div>
+          <div class="mb-6 pb-6 sep">
+            <ul class="lines" id="sumItems"></ul>
+            <p class="text-xs mt-4 w30 pj" id="sumCoin"></p>
           </div>
           <div class="space-y-3 mb-6 pb-6 sep">
             <div class="flex justify-between"><span class="text-sm w40 pj">{{web.summary_subtotal}}</span><span class="text-sm font-semibold text-white of" id="sumSub"></span></div>

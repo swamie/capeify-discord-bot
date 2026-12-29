@@ -25,9 +25,8 @@ function tosVars() {
   const s = config.shop;
   const tr = config.trust || {};
   return {
-    paying: t('tos.paying', { reserve: s.reserveMinutes }),
+    paying: t('tos.paying'),
     cardhold: payments.cardsOn() ? ` ${t('tos.card_hold', { days: cards.settings().supplierHoldDays })}` : '',
-    reserve: s.reserveMinutes,
     minprice: usd(Math.round(s.minPriceUsd * 100)),
     maxprice: `$${Number(s.maxPriceUsd).toLocaleString('en-US')}`,
     cut: s.houseCutPercent,

@@ -5,7 +5,7 @@ const config = require('../config.json');
 const { Card, note, usd, usdExact, buyerTag, t, asEdit, capLines } = require('./ui');
 const ansi = require('./ansi');
 const content = require('./content');
-const { products, orders, codes, setting, db } = require('./db');
+const { products, orders, codes, setting, shopSwitch, db } = require('./db');
 const guild = require('./guild');
 const shop = require('./features/shop');
 const suppliers = require('./features/suppliers');
@@ -16,6 +16,7 @@ const vet = require('./features/trust');
 const tokens = require('./features/tokens');
 const maintenance = require('./features/maintenance');
 const verify = require('./features/verify');
+const shopswitch = require('./features/shopswitch');
 
 const PANELS = {
   welcome: panels.welcomePanel,
@@ -183,6 +184,7 @@ const defs = [
       .addStringOption((o) => o.setName('code').setDescription('A code you know the cape of').setRequired(true))
       .addStringOption((o) => o.setName('cape').setDescription('Which cape it is').setRequired(true).setAutocomplete(true))),
   maintenance.def,
+  shopswitch.def,
   maintenance.layoutDef,
   new SlashCommandBuilder().setName('new').setDescription('Admin: feature switches').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addSubcommandGroup((g) => g.setName('debug').setDescription('Debug switches')
@@ -194,7 +196,7 @@ const defs = [
 const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild, new: PermissionFlagsBits.Administrator };
 // Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
 const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust',
-  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'funds resume', 'funds refund']);
+  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'shop pause', 'shop resume', 'shop hold', 'funds resume', 'funds refund']);
 
 async function run(interaction) {
   const name = interaction.commandName;
@@ -332,6 +334,7 @@ async function run(interaction) {
   }
   if (name === 'stealemoji') return require('./features/emoji').command(interaction);
   if (name === 'maintenance') return maintenance.command(interaction);
+  if (name === 'shop') return shopswitch.command(interaction);
   if (name === 'layout') return maintenance.layoutCommand(interaction);
 
   if (name === 'product') {
@@ -415,15 +418,16 @@ async function run(interaction) {
     }
     if (sub === 'info') {
       const cs = codes.forOrder(id);
+      const capeOf = (c) => (o.items ? `${products.get(c.product_id)?.name || 'cape'}  ` : ''); // which code is which, when the order mixes capes
       const sold = shop.orderCodes(id).map((c) => c.id); // the numbers the buyer sees, and the ones /order replace takes
       if (ansi.enabled()) {
         const stColor = o.status === 'delivered' ? ansi.green : o.status === 'pending' ? ansi.yellow : ansi.red;
         const codeColor = (st) => (st === 'sold' || st === 'available' ? ansi.green(st) : st === 'reserved' ? ansi.yellow(st) : ansi.red(st));
         const rows = [
           `Order   #${o.id}  ${stColor(o.status)}`,
-          `Item    ${o.quantity}x ${products.get(o.product_id)?.name || 'cape'}  ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
+          `Item    ${o.quantity}x ${orders.capeName(o, 'name')}  ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
           `Payment ${o.provider || '-'} ${o.payment_id || ''}`.trimEnd(),
-          ...cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${codeColor(c.status)}  ${usd(c.price_cents)}  ${c.supplier_id === 'house' ? 'House' : `supplier ${c.supplier_id}`}`),
+          ...cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${codeColor(c.status)}  ${capeOf(c)}${usd(c.price_cents)}  ${c.supplier_id === 'house' ? 'House' : `supplier ${c.supplier_id}`}`),
         ];
         const cardColor = o.status === 'delivered' ? ansi.NEON.green : o.status === 'pending' ? ansi.NEON.yellow : ansi.NEON.red;
         return interaction.reply(new Card().color(cardColor).text([
@@ -435,13 +439,14 @@ async function run(interaction) {
       return interaction.reply(note([
         `### Order #${o.id}`,
         `Buyer: ${buyerTag(o.user_id)}, status: **${o.status}**`,
-        `${o.quantity}x ${products.get(o.product_id)?.name}, ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
+        `${o.quantity}x ${orders.capeName(o, 'name')}, ${usdExact(o.total_cents)} in ${o.coin.toUpperCase()}`,
         `Payment: ${o.provider || '-'} ${o.payment_id || ''}`,
         o.channel_id ? `Ticket: <#${o.channel_id}>` : '',
-        cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${c.status} · ${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
+        cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${c.status} · ${capeOf(c)}${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
       ].filter(Boolean).join('\n')));
     }
     if (sub === 'deliver') {
+      if (shopSwitch.paused()) return interaction.reply(note(shop.PAUSED_TEXT));
       if (o.status === 'delivered') {
         if (o.source === 'web') return interaction.reply(note("Already delivered. Website orders show their codes on the buyer's order page."));
         // The bot can stop, or Discord can refuse the DM and the ticket note, after the codes are sold: send the same codes again, to the buyer only.
@@ -476,7 +481,7 @@ async function run(interaction) {
       if (o.source === 'web') deliveryNote = ` Updated on their website order page${sent.mailed ? ' and emailed' : ''}.`;
       else if (!sent.reached) deliveryNote = ' Could not reach the buyer by DM or ticket: run `/order deliver` once their DMs are open.';
       shop.refreshShop(interaction.client);
-      if (r.soldTo) await shop.tellSupplierSold(interaction.client, r.soldTo, products.get(o.product_id), o.id);
+      if (r.soldTo) await shop.tellSupplierSold(interaction.client, r.soldTo, o.id);
       return interaction.reply(note(`Replaced. ${r.clawed ? "The bad code's supplier share was clawed back." : r.supplier === 'house' ? 'Bad code was house stock.' : 'The bad code had no supplier money left to take back.'}${deliveryNote}`));
     }
   }

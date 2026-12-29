@@ -11,6 +11,9 @@
     'chevron-down': '<path d="m6 9 6 6 6-6"/>',
     lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
     copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    cart: '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    rotate: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   };
   C.icon = (name) => {
@@ -94,6 +97,45 @@
     list.unshift(o);
     try { localStorage.setItem(KEY, JSON.stringify(list.slice(0, 20))); } catch (e) { /* private mode */ }
   };
+
+  // The cart: { product id: how many }. Only kept in this browser. Prices and stock always come fresh from the shop.
+  const CART = 'capeify.cart';
+  const isCount = (n) => Number.isInteger(n) && n > 0;
+  function readCart() {
+    try {
+      const got = JSON.parse(localStorage.getItem(CART) || '{}');
+      return Object.fromEntries(Object.entries(got || {}).filter(([id, n]) => /^\d+$/.test(id) && isCount(n)));
+    } catch (e) { return {}; }
+  }
+  let cart = readCart();
+  const cartWatchers = [];
+  const cartChanged = () => cartWatchers.forEach((f) => f());
+  C.cart = {
+    has: (id) => cart[id] || 0,
+    ids: () => Object.keys(cart).map(Number),
+    count: () => Object.values(cart).reduce((a, n) => a + n, 0),
+    set(id, n) {
+      if (isCount(n)) cart[id] = n; else delete cart[id];
+      try { localStorage.setItem(CART, JSON.stringify(cart)); } catch (e) { /* private mode: the cart lasts as long as the page */ }
+      cartChanged();
+    },
+    clear() { cart = {}; try { localStorage.removeItem(CART); } catch (e) { /* private mode */ } cartChanged(); },
+    /** Takes out capes the shop no longer sells. */
+    keep(products) { C.cart.ids().filter((id) => !products.some((p) => p.id === id)).forEach((id) => C.cart.set(id, 0)); },
+    /** Puts one more in, if there is stock for it and room in the order. Returns whether it did. */
+    add(p, max) {
+      if (C.cart.has(p.id) >= p.stock || C.cart.count() >= max) return false;
+      C.cart.set(p.id, C.cart.has(p.id) + 1);
+      return true;
+    },
+    watch(f) { cartWatchers.push(f); f(); },
+  };
+  window.addEventListener('storage', (e) => { if (e.key === CART) { cart = readCart(); cartChanged(); } });
+  C.cart.watch(() => document.querySelectorAll('[data-cart-count]').forEach((b) => {
+    b.textContent = String(C.cart.count());
+    b.classList.toggle('hidden', !C.cart.count());
+  }));
+
   C.copyText = async (text, btn) => {
     try {
       await navigator.clipboard.writeText(text);

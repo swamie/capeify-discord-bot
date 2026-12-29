@@ -4,8 +4,9 @@
 
 The website store is the Discord shop as a website. It runs inside the bot. It sells the same codes as the Discord shop, from the same database, at the same prices.
 
-- Buyers pick a cape, a quantity and a coin, then pay in crypto.
-- Orders use the same `orders.reserve()` as Discord, so a code can never be sold twice.
+- Buyers fill a cart with one or more capes, pick a coin, then pay in crypto. One cart is one order with one payment and one service fee.
+- The cart only lives in the buyer's browser. An order with several capes lists them in `orders.items` (read it with `orders.items(o)` and `orders.capeName(o)`, never `product_id` alone).
+- Orders use the same `orders.reserveItems()` as Discord, so a code can never be sold twice.
 - Buyers don't log in. Each order gets a private link (`/order#<token>`). Codes only show on that page.
 - The bot's payment loop (`pollPayments` in `src/features/shop.js`) spots the payment and delivers the codes. The store only shows the result.
 - After delivery the order page asks for a vouch, once per order. It is posted in the Discord vouches channel. The site shows every vouch at `/vouches`.
@@ -18,6 +19,9 @@ The website store is the Discord shop as a website. It runs inside the bot. It s
 | File | What it is |
 |---|---|
 | `src/store/server.js` | The web server: pages, `/api/catalog`, `/api/vouches`, `/api/checkout`, `/api/order`, rate limits and the maintenance switch. |
+| `src/store/public/cape3d.js` | The 3D capes and the player for "Try it on". Textures are in `src/store/public/capes/`, one `<key>.png` per cape. A cape without one is built from its front in `scripts/capes.json`. |
+| `src/store/skins.js` | Looks up a player's skin on Mojang's API for "Try it on". |
+| `src/features/shopswitch.js` | `/shop`: pauses the Discord shop and the website together, and sets how long unpaid orders hold codes. |
 | `src/store/email.js` | Emails the codes after delivery. |
 | `src/features/shop.js` | `webVouch` and `webProblem` post what a website buyer sends to Discord. `addVouch` is the one place a vouch is made, for Discord and the site. |
 | `src/features/trust.js` | `webReport` makes the reports for a delivered order, and the report buttons settle them. |

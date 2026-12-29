@@ -57,6 +57,9 @@ Pick a cape below, then a coin. Your order opens in a private ticket.
 ## shop.stock_empty
 Nothing in stock right now. Check back soon or ping staff.
 
+## shop.paused
+**The shop is paused.** New orders are off for now. Orders you already paid for keep their codes and arrive when it opens again.
+
 ## shop.select_placeholder
 Pick a cape to buy
 
@@ -244,6 +247,12 @@ A payment for this order is already on the way, so it can't be cancelled here. P
 
 ## order.payment_seen_msg
 {user} we've seen your **{coin}** payment for order #{id}. Your code is sent once the network confirms it. You don't need to do anything.
+
+## order.status_paused
+Payment received. The shop is paused, so your codes arrive when it opens again.
+
+## order.shop_paused
+{user} Your payment is in and your codes are held for you. The shop is paused right now, so they arrive as soon as it opens again. You don't need to do anything.
 
 ## order.payment_partial_msg
 {user} part of your **{coin}** payment for order #{id} arrived, but it's less than the amount shown. Send the rest to the same address, or press **Get staff**.
@@ -969,8 +978,11 @@ Nothing was pulled. Every code in the box is still on sale.
 ## supply.pull_typos
 {count} line(s) looked like one of your codes with a typo, so that code was kept as it was: {codes}. Your codes are never changed from this box.
 
+## supply.shop_paused
+The shop is paused, so listings, wallets and cash outs are locked for now. Your codes and balance are safe, and everything works again when it opens.
+
 ## supply.pull_only_reserved
-These **{count}** code(s) are in a buyer's open order right now, so you can't pull them yet. If the buyer doesn't pay within 30 minutes, they come back and you can pull them.
+These **{count}** code(s) are in a buyer's open order right now, so you can't pull them yet. If the buyer doesn't pay in time, they come back and you can pull them.
 
 ## supply.pull_reserved
 {count} more of your codes for this cape are in a buyer's open order right now, so they couldn't be pulled. If the order doesn't go through, they come back to you here.
@@ -1661,10 +1673,10 @@ We can refuse service, remove listings, freeze funds that are under investigatio
 We may update these Terms at any time. The new version is posted in the server with its date and applies from then on. If you keep using Capeify after a change, you accept it.
 
 ## tos.paying
-**Paying.** Payment is in crypto only. We accept LTC, BTC, ETH, SOL, USDT, USDC and DAI. Pay the exact invoice shown in your ticket, in the right coin and on the right network, within {reserve} minutes. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
+**Paying.** Payment is in crypto only. We accept LTC, BTC, ETH, SOL, USDT, USDC and DAI. Pay the exact invoice shown in your ticket, in the right coin and on the right network, before the timer on your order runs out. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
 
 ## tos.paying_cards
-**Paying.** You can pay by card, Apple Pay or Google Pay, or in crypto (LTC, BTC, ETH, SOL, USDT, USDC and DAI). Card payments are taken on Whop's own page and Whop handles your card details, we never see them. If you ask your bank to take back a payment for a code that worked, we can refuse future orders. For crypto, pay in the right coin and on the right network. Pay the exact amount shown in your order within {reserve} minutes. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
+**Paying.** You can pay by card, Apple Pay or Google Pay, or in crypto (LTC, BTC, ETH, SOL, USDT, USDC and DAI). Card payments are taken on Whop's own page and Whop handles your card details, we never see them. If you ask your bank to take back a payment for a code that worked, we can refuse future orders. For crypto, pay in the right coin and on the right network. Pay the exact amount shown in your order before its timer runs out. If the timer runs out, the order closes. Crypto sent to the wrong address, in the wrong coin, on the wrong network, or after the timer ends may be lost, and that loss is yours. Prices are in US dollars and can change without notice, but never after you've opened an order.
 
 ## tos.card_hold
 Sales the buyer pays for by card are the one exception: the supplier's share is held for {days} days, because a bank can still take a card payment back. If that happens, the share for that sale isn't paid.
@@ -2022,7 +2034,7 @@ Card orders get their own pay link. Coin orders get their own address and exact 
 ## payments.notes
 **Good to know**
 Send it in one transaction. You pay the network fee.
-You have 30 minutes to pay. If time runs out, open a new order.
+Pay before the timer in your order runs out. If it does, open a new order.
 USDT, USDC and DAI are Ethereum (ERC-20) only.
 -# Wrong amount or wrong coin? Press **Get staff** in your ticket right away.
 
@@ -2185,8 +2197,71 @@ The website shop is closed while we build it. You can still buy capes in our Dis
 ## web.maintenance_button
 Join the Discord
 
-## web.nav_checkout
-Buy a cape
+## web.paused
+The shop is paused right now, so new orders are off. Check back soon.
+
+## web.state_paused_order
+Payment received
+
+## web.state_paused_order_body
+Your payment is in and your codes are held for you. The shop is paused right now, and they show here when it opens again. You don't need to do anything.
+
+## web.nav_cart
+Cart
+
+## web.spin_hint
+Drag to rotate it
+
+## web.add_to_cart
+Add to cart
+
+## web.added
+Added to cart
+
+## web.add_another
+Add another ({n} in cart)
+
+## web.cart_all
+No more in stock
+
+## web.cart_full
+Limit of {max} codes per order
+
+## web.cart_empty
+Your cart is empty. Pick a cape and press Add to cart.
+
+## web.only_left
+Only {n} left
+
+## web.remove
+Remove
+
+## web.one_less
+One less
+
+## web.one_more
+One more
+
+## web.pick_label
+Capes
+
+## web.try_title
+Try it on
+
+## web.try_placeholder
+Minecraft username
+
+## web.try_button
+Done
+
+## web.try_no_player
+There's no Minecraft player with that name.
+
+## web.try_no_skin
+That player hasn't set a skin.
+
+## web.try_failed
+Couldn't load that skin. Try again in a minute.
 
 ## web.nav_orders
 My orders
@@ -2214,15 +2289,6 @@ Buy Now
 
 ## web.more_capes_button
 More Capes
-
-## web.feat_1
-Instant delivery
-
-## web.feat_2
-Verified codes
-
-## web.feat_3
-24/7 Discord support
 
 ## web.more_title
 More
@@ -2291,10 +2357,10 @@ Minecraft creators who use our capes.
 How it works
 
 ## web.how_1_title
-Pick your quantity
+Pick your capes
 
 ## web.how_1_body
-Choose how many capes you want. Stock is updated live and shared with our Discord shop.
+Add as many as you want to your cart. Stock is updated live and shared with our Discord shop.
 
 ## web.how_2_title
 Pay with crypto
@@ -2422,12 +2488,6 @@ Your code shows on your private order page once your payment confirms.
 ## web.checkout_sub_email
 Your code is emailed and shown on your order page once your payment confirms.
 
-## web.cape_label
-Cape
-
-## web.qty_label
-Quantity
-
 ## web.email_label
 Delivery Email
 
@@ -2461,12 +2521,6 @@ Tick the box above to continue.
 ## web.summary_title
 Order Summary
 
-## web.summary_item
-25-character redemption code
-
-## web.summary_each
-each
-
 ## web.summary_subtotal
 Subtotal
 
@@ -2493,9 +2547,6 @@ Card, Apple Pay or Google Pay on Whop's secure page. We never see your card deta
 
 ## web.card_limits
 Card orders have to be between {min} and {max} in total. Change the quantity or pick a coin.
-
-## web.pay_button_sold_out
-Sold out
 
 ## web.each_note
 Cheapest codes are sold first, so a bigger order can cost a little more per code.

@@ -129,6 +129,7 @@ if (addColumn('ALTER TABLE orders ADD COLUMN told_at INTEGER')) db.exec(`UPDATE 
 const countOldVouchButtonsAsAsked = () => db.exec(`UPDATE orders SET vouch_asked_at = told_at WHERE status = 'delivered' AND told_at IS NOT NULL`);
 if (addColumn('ALTER TABLE orders ADD COLUMN vouch_asked_at INTEGER')) countOldVouchButtonsAsAsked();
 addColumn('ALTER TABLE orders ADD COLUMN ticket_closed INTEGER DEFAULT 0');
+addColumn('ALTER TABLE orders ADD COLUMN items TEXT'); // see orders.items
 addColumn('ALTER TABLE orders ADD COLUMN ended_at INTEGER');
 // The payment's transaction and when the chain confirmed it, so a slow order can be explained afterwards.
 addColumn('ALTER TABLE orders ADD COLUMN pay_tx TEXT');
@@ -186,6 +187,18 @@ BEGIN SELECT RAISE(ABORT, 'sold code cannot move'); END;`);
 const setting = {
   get: (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null,
   set: (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v == null ? null : String(v)),
+};
+
+// ---------- the shop's own switches (/shop) ----------
+const shopSwitch = {
+  /** Paused: no new orders, no codes going out, no withdrawals, and suppliers can't change their listings. */
+  paused: () => setting.get('shop.paused') === '1',
+  setPaused: (on) => setting.set('shop.paused', on ? '1' : null),
+  /** When an order that gets its payment details now runs out. The time spent checking its codes before that doesn't count. */
+  holdUntil: () => now() + shopSwitch.holdMinutes() * 60000,
+  /** How long an unpaid order holds its codes. */
+  holdMinutes: () => Number(setting.get('shop.hold_minutes')) || config.shop.reserveMinutes,
+  setHoldMinutes: (minutes) => setting.set('shop.hold_minutes', String(minutes)),
 };
 
 // ---------- products & stock ----------
@@ -269,8 +282,27 @@ const STALE = Object.freeze({ stale: true });
 // House stock counts like a supplier's: its sale value is money Capeify gives up.
 const sharesOf = (rows) => rows.reduce((s, c) => s + Math.floor((c.price_cents * (100 - config.shop.houseCutPercent)) / 100), 0);
 const wouldOverpay = (rows, order) => sharesOf(rows) > order.total_cents;
-const reservedOf = (orderId) => db.prepare(`SELECT id, price_cents, supplier_id FROM codes WHERE order_id = ? AND status = 'reserved'`).all(orderId);
+const reservedOf = (orderId) => db.prepare(`SELECT id, product_id, price_cents, supplier_id FROM codes WHERE order_id = ? AND status = 'reserved'`).all(orderId);
+/** The cheapest codes for a list of { productId, quantity }, or null if any cape is short. */
+function cheapestOf(items, userId) {
+  const picks = [];
+  for (const i of items) {
+    const some = products.cheapest(i.productId, i.quantity, userId);
+    if (some.length < i.quantity) return null;
+    picks.push(...some);
+  }
+  return picks;
+}
 const orders = {
+  /** The capes in an order. A website cart with several capes lists them in the items column; product_id is then only the first one. */
+  items: (o) => (o.items ? JSON.parse(o.items) : [{ productId: o.product_id, quantity: o.quantity }]),
+  /** What an order is for, to go after its quantity: "Home Cape", or "mixed capes (2x Home Cape, 1x Copper Cape)". field: label (with its emoji) or name. */
+  capeName(o, field = 'label', items = orders.items(o)) {
+    const name = (i) => products.get(i.productId)?.[field] || 'cape';
+    return items.length === 1 ? name(items[0]) : `mixed capes (${items.map((i) => `${i.quantity}x ${name(i)}`).join(', ')})`;
+  },
+  /** The cheapest codes on the shelf that would fill this order, or null. */
+  cheapestFor: (o) => cheapestOf(orders.items(o), o.user_id),
   get: (id) => db.prepare('SELECT * FROM orders WHERE id = ?').get(id),
   byChannel: (channelId) => db.prepare('SELECT * FROM orders WHERE channel_id = ?').get(channelId),
   /** Pending orders that never got a ticket channel, created before `before`. */
@@ -292,20 +324,23 @@ const orders = {
     db.prepare(`UPDATE orders SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
   },
   /** Reserves the cheapest N codes and creates the order. Returns order or null if not enough stock. */
+  reserve: (userId, productId, qty, coin, holdMinutes, extra = {}) => orders.reserveItems(userId, [{ productId, quantity: qty }], coin, holdMinutes, extra),
+  /** The same for several capes at once ([{ productId, quantity }], each cape once): all of them or none, with one service fee. */
   /** extra: { feeDiscount } (percent off the service fee, unused now), plus { source, webTokenHash, webIpHash, maxTotalCents } for website orders. maxTotalCents: null if the price went up. */
-  reserve(userId, productId, qty, coin, holdMinutes, extra = {}) {
+  reserveItems(userId, items, coin, holdMinutes, extra = {}) {
     return tx(() => {
+      if (shopSwitch.paused()) return null;
       if (db.prepare(`SELECT 1 FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId)) return null;
-      const picks = products.cheapest(productId, qty, userId);
-      if (picks.length < qty) return null;
+      const picks = cheapestOf(items, userId);
+      if (!picks) return null;
       const sub = picks.reduce((s, c) => s + c.price_cents, 0);
       const fee = buyerFee(sub, extra.feeDiscount || 0);
       const total = sub + fee;
       if (extra.maxTotalCents != null && total > extra.maxTotalCents) return { priceChanged: true, total_cents: total };
       const t = now();
-      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, fee_cents, fee_discount, coin, created_at, expires_at, source, web_token_hash, web_ip_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(userId, productId, qty, total, fee, extra.feeDiscount || 0, coin, t, t + holdMinutes * 60000,
-        extra.source || 'discord', extra.webTokenHash || null, extra.webIpHash || null).lastInsertRowid;
+      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, fee_cents, fee_discount, coin, created_at, expires_at, source, web_token_hash, web_ip_hash, items)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(userId, items[0].productId, picks.length, total, fee, extra.feeDiscount || 0, coin, t, t + holdMinutes * 60000,
+        extra.source || 'discord', extra.webTokenHash || null, extra.webIpHash || null, items.length > 1 ? JSON.stringify(items) : null).lastInsertRowid;
       const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
       for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
       return orders.get(id);
@@ -330,8 +365,8 @@ const orders = {
     return tx(() => {
       const o = orders.get(id);
       if (!o || !['expired', 'cancelled', 'paid_no_stock'].includes(o.status) || reservedOf(id).length) return false;
-      const picks = products.cheapest(o.product_id, o.quantity, o.user_id);
-      if (picks.length < o.quantity) return false;
+      const picks = orders.cheapestFor(o);
+      if (!picks) return false;
       if (wouldOverpay(picks, o)) return false;
       const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
       for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
@@ -349,7 +384,7 @@ const orders = {
       const o = orders.get(id);
       if (!o || o.status !== 'pending') return STALE;
       if (!db.prepare(`UPDATE codes SET status = ? WHERE id = ? AND order_id = ? AND status = 'reserved'`).run(status, codeId, id).changes) return STALE;
-      const next = products.cheapest(o.product_id, 1, o.user_id)[0];
+      const next = products.cheapest(db.prepare('SELECT product_id FROM codes WHERE id = ?').get(codeId).product_id, 1, o.user_id)[0];
       if (!next) return null;
       if (!reprice && wouldOverpay([...reservedOf(id), next], o)) return null;
       if (reprice && maxTotalCents != null) {
@@ -371,10 +406,12 @@ const orders = {
       const o = orders.get(id);
       if (!o || o.status !== 'pending') return false;
       const have = reservedOf(id);
-      const missing = o.quantity - have.length;
-      if (missing <= 0) return true;
-      const picks = products.cheapest(o.product_id, missing, o.user_id);
-      if (picks.length < missing || wouldOverpay([...have, ...picks], o)) return false;
+      const missing = orders.items(o)
+        .map((i) => ({ ...i, quantity: i.quantity - have.filter((c) => c.product_id === i.productId).length }))
+        .filter((i) => i.quantity > 0);
+      if (!missing.length) return true;
+      const picks = cheapestOf(missing, o.user_id);
+      if (!picks || wouldOverpay([...have, ...picks], o)) return false;
       const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
       for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
       return true;
@@ -387,7 +424,7 @@ const orders = {
       const o = orders.get(id);
       if (!o || o.status === 'delivered') return null;
       const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved' ORDER BY id`).all(id);
-      if (rows.length < o.quantity) return { order: o, codes: rows, short: true };
+      if (orders.items(o).some((i) => rows.filter((c) => c.product_id === i.productId).length < i.quantity)) return { order: o, codes: rows, short: true };
       const t = now();
       const shares = [];
       for (const c of rows) {
@@ -399,7 +436,7 @@ const orders = {
           db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + hold * 3600000, immediate ? 'released' : cards.isCard(o.coin) && setting.get(`fundshold.${id}`) ? 'frozen' : 'held');
           if (immediate) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ?, sold_count = sold_count + 1 WHERE user_id = ?').run(share, c.supplier_id);
           else db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
-          shares.push({ supplierId: c.supplier_id, price: c.price_cents, share, hold, immediate, card: cards.isCard(o.coin) });
+          shares.push({ supplierId: c.supplier_id, productId: c.product_id, price: c.price_cents, share, hold, immediate, card: cards.isCard(o.coin) });
           sales.record({ ...c, sold_at: t }, o, share);
         } else sales.record({ ...c, sold_at: t }, o, 0);
       }
@@ -556,7 +593,9 @@ const suppliers = {
 // ---------- staff money controls ----------
 const funds = {
   /** Global pause: nothing moves into balances and no payouts can be requested or marked paid. */
-  paused: () => setting.get('funds.paused') === '1',
+  paused: () => shopSwitch.paused() || setting.get('funds.paused') === '1',
+  /** What opens payouts again. */
+  resumeWith: () => (shopSwitch.paused() ? '/shop resume' : '/funds resume'),
   setPaused: (on) => setting.set('funds.paused', on ? '1' : '0'),
   /** Whether rejecting an approved payout refunds supplier balance automatically ('auto') or requires a separate manual step ('manual'). */
   payoutRefundMode: () => setting.get('funds.payout_refund') || (config.shop.payoutAutoRefund ? 'auto' : 'manual'),
@@ -870,12 +909,14 @@ const vouches = {
   setName: (userId, name) => db.prepare('UPDATE vouches SET name = ? WHERE user_id = ? AND name IS NULL').run(name, userId),
   /** Vouches for the website, newest first, with the ones from before this bot. No user ids, order ids or amounts. */
   public: ({ offset = 0, limit = 30 } = {}) =>
-    db.prepare(`SELECT name, comment, at, item FROM (
-        SELECT v.name, v.comment, v.created_at AS at, o.quantity || 'x ' || p.name AS item, 1 AS ours, v.number AS n
-          FROM vouches v LEFT JOIN orders o ON o.id = v.order_id LEFT JOIN products p ON p.id = o.product_id
+    db.prepare(`SELECT name, comment, at, order_id FROM (
+        SELECT v.name, v.comment, v.created_at AS at, v.order_id, 1 AS ours, v.number AS n FROM vouches v
         UNION ALL SELECT name, comment, created_at, NULL, 0, ref FROM past_vouches)
       WHERE ${HAS_COMMENT} ORDER BY at DESC, ours DESC, n DESC LIMIT ? OFFSET ?`).all(limit, offset)
-      .map((v) => ({ name: v.name || 'Capeify buyer', comment: forWebsite(v.comment), at: v.at, item: v.item })),
+      .map((v) => {
+        const o = v.order_id && orders.get(v.order_id);
+        return { name: v.name || 'Capeify buyer', comment: forWebsite(v.comment), at: v.at, item: o ? `${o.quantity}x ${orders.capeName(o, 'name')}` : null };
+      }),
   publicCount: () => db.prepare(`SELECT (SELECT COUNT(*) FROM vouches WHERE ${HAS_COMMENT}) + (SELECT COUNT(*) FROM past_vouches WHERE ${HAS_COMMENT}) AS n`).get().n,
 };
 const customers = {
@@ -913,7 +954,7 @@ const giveaways = {
   end: (id) => db.prepare('UPDATE giveaways SET ended = 1 WHERE id = ?').run(id),
 };
 
-module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, products, codes, orders, suppliers, funds, trust, sales, payoutMath, vouches, customers, tickets, giveaways, hashCode };
+module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, shopSwitch, products, codes, orders, suppliers, funds, trust, sales, payoutMath, vouches, customers, tickets, giveaways, hashCode };
 
 // Adds server cape emojis to product rows (p.emoji, p.label). Loaded last to avoid a require loop.
 require('./capes');

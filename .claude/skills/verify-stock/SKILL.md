@@ -22,7 +22,7 @@ Stock counts are row counts (`products.stock()`: `COUNT(*) ... status = 'availab
 
 Scope: 2 orders (order 1 for cape A, order 2 for either), 3 codes that start on the shelf (2 of cape A, 1 of cape B), quantity 1. About 716,000 states, about 18 seconds.
 
-Not covered: quantities above 1, prices and the overpay check (a refill may take any code on the shelf of the right cape), which supplier a code belongs to (a pull or ban is per code), `codes.reprice` (prices only), the website store's own reserve path (it calls the same `orders.reserve`), and which caller runs a helper (`orders/Orders.tla` checks that). `StaffForgets` ends a code's life in the model: re-listing it would be a new row. The `codes_guard_*` triggers are `CREATE TRIGGER IF NOT EXISTS`, so changing their text in `src/db.js` does not change them in an existing database.
+Not covered: a website cart with several capes in one order (`orders.items`: the helpers fill, swap and count per cape; `test/cart.test.js` tests that), quantities above 1, prices and the overpay check (a refill may take any code on the shelf of the right cape), which supplier a code belongs to (a pull or ban is per code), `codes.reprice` (prices only), the website store's own reserve path (it calls the same `orders.reserve`), and which caller runs a helper (`orders/Orders.tla` checks that). `StaffForgets` ends a code's life in the model: re-listing it would be a new row. The `codes_guard_*` triggers are `CREATE TRIGGER IF NOT EXISTS`, so changing their text in `src/db.js` does not change them in an existing database.
 
 ## Run it
 
