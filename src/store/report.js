@@ -1,7 +1,7 @@
 // The numbers behind the admin dashboard. Reads the same tables as /stats and /wallet, so they always agree.
 // Money kept by Capeify = service fees on delivered orders + the cut on sold codes, without sales by staff (sales.stats).
 const config = require('../../config.json');
-const { db, sales, products } = require('../db');
+const { db, sales, orders, products } = require('../db');
 const { withFee } = require('../fees');
 
 const DAY = 86400000;
@@ -49,10 +49,25 @@ function timeline(from, to, weekly) {
   return [...rows.values()];
 }
 
+/** A mixed order's kept service fee, split between its capes by what each one's own (non staff) codes sold for. The last cape takes the rounding. */
+function feeByCape(o) {
+  const kept = (o.fee_cents || 0) - (o.staff_fee_cents || 0);
+  const parts = db.prepare('SELECT product_id id, SUM(price_cents) cents FROM sales WHERE order_id = ? AND bad = 0 AND staff = 0 GROUP BY product_id').all(o.id);
+  const all = parts.reduce((s, x) => s + x.cents, 0);
+  if (!all) return [[o.product_id, kept]];
+  let left = kept;
+  return parts.map((x, i) => {
+    const cents = i === parts.length - 1 ? left : Math.round((kept * x.cents) / all);
+    left -= cents;
+    return [x.id, cents];
+  });
+}
+
 /** Every cape in the shop, plus any removed one that sold in the period, best seller first. */
 function capes(from, to) {
   const sold = new Map(db.prepare(`SELECT product_id id, COUNT(*) n, SUM(price_cents) cents, SUM(CASE WHEN staff THEN 0 ELSE house_cents END) house FROM sales WHERE ${SOLD} GROUP BY product_id`).all(from, to).map((r) => [r.id, r]));
-  const fees = new Map(db.prepare(`SELECT product_id id, SUM(COALESCE(fee_cents,0) - COALESCE(staff_fee_cents,0)) c FROM orders WHERE ${PAID} GROUP BY product_id`).all(from, to).map((r) => [r.id, r.c]));
+  const fees = new Map(db.prepare(`SELECT product_id id, SUM(COALESCE(fee_cents,0) - COALESCE(staff_fee_cents,0)) c FROM orders WHERE ${PAID} AND items IS NULL GROUP BY product_id`).all(from, to).map((r) => [r.id, r.c]));
+  for (const o of db.prepare(`SELECT * FROM orders WHERE ${PAID} AND items IS NOT NULL`).all(from, to)) for (const [id, cents] of feeByCape(o)) fees.set(id, (fees.get(id) || 0) + cents);
   const last = new Map(db.prepare('SELECT product_id id, MAX(sold_at) at FROM sales WHERE bad = 0 GROUP BY product_id').all().map((r) => [r.id, r.at]));
   const weeks = Math.max(1, (to - from) / WEEK);
   const shop = products.stock();
@@ -198,12 +213,12 @@ function orderPage(page) {
   const count = db.prepare('SELECT COUNT(*) n FROM orders').get().n;
   const pages = Math.max(1, Math.ceil(count / ORDERS_PER_PAGE));
   const at = Math.min(page, pages);
-  const rows = db.prepare(`SELECT o.id, o.created_at, o.user_id, o.quantity, p.name, o.total_cents, o.fee_cents, o.coin, o.source, o.vouched, ${OUTCOME} status
-    FROM orders o LEFT JOIN products p ON p.id = o.product_id ORDER BY o.id DESC LIMIT ? OFFSET ?`).all(ORDERS_PER_PAGE, (at - 1) * ORDERS_PER_PAGE);
+  const rows = db.prepare(`SELECT o.id, o.created_at, o.user_id, o.quantity, o.product_id, o.items, o.total_cents, o.fee_cents, o.coin, o.source, o.vouched, ${OUTCOME} status
+    FROM orders o ORDER BY o.id DESC LIMIT ? OFFSET ?`).all(ORDERS_PER_PAGE, (at - 1) * ORDERS_PER_PAGE);
   return {
     count, page: at, pages,
     orders: rows.map((o) => ({
-      id: o.id, at: o.created_at, buyerId: o.user_id, item: `${o.quantity}x ${o.name || 'Removed cape'}`, totalCents: o.total_cents, feeCents: o.fee_cents || 0,
+      id: o.id, at: o.created_at, buyerId: o.user_id, item: `${o.quantity}x ${orders.capeName(o, 'name')}`, totalCents: o.total_cents, feeCents: o.fee_cents || 0,
       coin: config.coins.find((c) => c.id === o.coin)?.label || String(o.coin).toUpperCase(), source: o.source || 'discord', status: o.status, vouched: Boolean(o.vouched),
     })),
   };

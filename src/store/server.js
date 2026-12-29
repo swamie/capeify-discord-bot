@@ -18,7 +18,7 @@ const crypto = require('node:crypto');
 const QRCode = require('qrcode');
 const config = require('../../config.json');
 const content = require('../content');
-const { products, orders, codes, vouches, setting, db, crypt } = require('../db');
+const { products, orders, codes, vouches, setting, shopSwitch, db, crypt } = require('../db');
 const { withFee } = require('../fees');
 const { oneLine } = require('../buyertext');
 const payments = require('../payments');
@@ -26,6 +26,7 @@ const { cards } = payments;
 const { confirmationsNeeded, stillOwed } = payments.providers.wallet;
 const email = require('./email');
 const admin = require('./admin');
+const skins = require('./skins');
 
 const S = {
   port: 8080, host: '127.0.0.1', checkoutPerTenMinutes: 6,
@@ -145,6 +146,10 @@ function textureFor(p) {
   return key ? TEXTURES[key] : null;
 }
 
+/** The cape's whole texture (front, back and edges) for the 3D view. Without one the page builds it from the front. */
+const CAPE_FILES = new Set(fs.readdirSync(path.join(PUBLIC, 'capes')));
+const fullTexture = (p) => (CAPE_FILES.has(`${capeKey(p)}.png`) ? `/capes/${capeKey(p)}.png` : null);
+
 const VOUCHES_PER_PAGE = 30;
 /** One page of vouches. A page past the end shows the last one. */
 function vouchPage(asked) {
@@ -172,6 +177,7 @@ function catalog() {
     prices: p.stock ? products.cheapest(p.id, maxQty()).map((c) => c.price_cents) : [],
     key: capeKey(p) || String(p.id),
     texture: textureFor(p),
+    full: fullTexture(p),
   }));
 }
 
@@ -180,7 +186,7 @@ const paymentSeen = (o) => Boolean(o.pay_seen_at || setting.get(`latepay.${o.id}
 
 // ---------- order view (what the buyer's private page shows) ----------
 function viewOrder(o) {
-  const p = products.get(o.product_id);
+  const items = orders.items(o).map((i) => ({ p: products.get(i.productId), quantity: i.quantity }));
   const coin = coinById(o.coin);
   let state;
   if (o.status === 'delivered') state = 'delivered';
@@ -194,8 +200,8 @@ function viewOrder(o) {
   const v = {
     ref: o.id,
     state,
-    product: p?.name,
-    texture: p ? textureFor(p) : null,
+    product: orders.capeName(o, 'name'),
+    items: items.map(({ p, quantity }) => ({ product: p?.name, texture: p ? textureFor(p) : null, quantity })),
     quantity: o.quantity,
     subtotalCents: o.total_cents - (o.fee_cents || 0),
     feeCents: o.fee_cents || 0,
@@ -221,12 +227,16 @@ function viewOrder(o) {
     v.missing = state === 'partial' ? stillOwed(o.id) : null;
   }
   // Codes leave the database decrypted only here, only for the holder of the private link.
-  if (o.status === 'delivered') v.codes = rows.map((c) => (c.status === 'sold' ? { code: codes.reveal(c) } : { [c.refund_owed ? 'refund' : 'replaced']: true }));
+  if (o.status === 'delivered') {
+    const cape = (c) => (items.length > 1 ? { cape: products.get(c.product_id)?.name } : {});
+    v.codes = rows.map((c) => ({ ...cape(c), ...(c.status === 'sold' ? { code: codes.reveal(c) } : { [c.refund_owed ? 'refund' : 'replaced']: true }) }));
+  }
   return v;
 }
 
 /** Why the order is in its state, when the page has something more exact to say (web.state_<reason>_body), else null. */
 function reasonFor(o, state, rows) {
+  if (state === 'confirming' && shopSwitch.paused()) return 'paused_order';
   if (cards.isCard(o.coin) && ['waiting', 'confirming', 'partial'].includes(state)) return `${state}_card`;
   if (state === 'partial') return stillOwed(o.id) ? 'partial_missing' : null;
   if (state === 'delivered') return rows.some((c) => c.status === 'sold') ? null : 'refund';
@@ -246,10 +256,12 @@ async function qrFor(o, provider) {
 
 // ---------- pages ----------
 // Read on every request so /reload (content.md) changes show straight away.
+// Scripts and styles get a version from their contents, so nobody runs an old script on a new page.
+const versionOf = (f) => (STATIC[f] ? `?v=${sha(fs.readFileSync(path.join(PUBLIC, f.slice(1)))).slice(0, 8)}` : '');
 function page(name) {
-  return fs.readFileSync(path.join(PUBLIC, name), 'utf8').replace(/\{\{([a-z0-9_.]+)\}\}/g, (_, k) => esc(content.t(k)));
+  return fs.readFileSync(path.join(PUBLIC, name), 'utf8').replace(/(src|href)="(\/[\w.]+\.(?:js|css))"/g, (_, a, f) => `${a}="${f}${versionOf(f)}"`).replace(/\{\{([a-z0-9_.]+)\}\}/g, (_, k) => esc(content.t(k)));
 }
-const STATIC = { '/app.js': 'application/javascript', '/checkout.js': 'application/javascript', '/order.js': 'application/javascript', '/vouches.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/base.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
+const STATIC = { '/app.js': 'application/javascript', '/cape3d.js': 'application/javascript', '/checkout.js': 'application/javascript', '/order.js': 'application/javascript', '/vouches.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/base.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
 
 // ---------- maintenance (config.store.maintenance) ----------
 // Separate from the Discord /maintenance command. Read on every request so it can be flipped without a new server.
@@ -267,6 +279,7 @@ function sendMaintenance(res, p) {
   if (p.startsWith('/api/')) return send(res, 503, { error: 'maintenance', message: content.t('web.maintenance_body') }, 'application/json; charset=utf-8', extra);
   return send(res, 503, page('maintenance.html'), 'text/html; charset=utf-8', extra);
 }
+const MAX_CAPES_PER_ORDER = 25;
 const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i;
 
 function copyStrings() {
@@ -307,7 +320,7 @@ function createStore(hooks) {
       if (card && !cards.allowed(fresh.total_cents)) throw new Error('the card total is outside its limits');
       const provider = card ? payments.providerFor(o.coin) : hooks.provider;
       // The return link carries no order token: it goes through the card company, and the token opens the codes.
-      const pay = await provider.create(fresh, coin, card ? { item: `${products.get(o.product_id)?.name || 'Minecraft cape'} code`, returnUrl: `${siteOrigin()}/order` } : undefined);
+      const pay = await provider.create(fresh, coin, card ? { item: o.items ? 'Minecraft cape codes' : `${orders.capeName(o, 'name')} code`, returnUrl: `${siteOrigin()}/order` } : undefined);
       if (orders.get(o.id).status !== 'pending') { // cancelled while the payment was being made
         if (card) return orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId }); // so its link gets closed
         const qr = provider.qrFile?.(o.id);
@@ -331,14 +344,25 @@ function createStore(hooks) {
     alert(`The website is turning buyers away because too many orders were opened without paying: ${all.open} open now holding ${all.codes} codes, ${all.ended} ended unpaid in the last 24 hours. The Discord shop still works. If this looks like someone doing it on purpose, close the website for a while: \`"maintenance": true\` under \`store\` in config.json, then restart the bot.`);
   }
 
+  /** What the buyer wants: [{ productId, quantity }], each cape once, or null if it makes no sense. A page from before the cart sends one cape on its own. */
+  function cartOf(body) {
+    const list = Array.isArray(body.items) ? body.items : [body];
+    if (!list.length || list.length > MAX_CAPES_PER_ORDER) return null;
+    const items = list.map((i) => ({ productId: Number(i?.productId), quantity: Number(i?.quantity) }));
+    if (!items.every((i) => Number.isInteger(i.productId) && Number.isInteger(i.quantity) && i.quantity >= 1)) return null;
+    if (new Set(items.map((i) => i.productId)).size !== items.length) return null;
+    return items.reduce((n, i) => n + i.quantity, 0) <= maxQty() ? items : null;
+  }
+
   async function checkout(req, res, ip) {
+    if (shopSwitch.paused()) return json(res, 503, { error: 'paused' });
     if (limited(ip, 'checkout', S.checkoutPerTenMinutes, 10 * 60000)) return json(res, 429, { error: 'slow_down' });
     const body = await readJson(req);
-    const pid = Number(body.productId);
-    const qty = Number(body.quantity);
+    const items = cartOf(body || {});
+    const qty = items?.reduce((n, i) => n + i.quantity, 0);
     const coin = payments.methods().find((c) => c.id === body.coin);
     const expected = Number(body.expectedTotalCents);
-    if (!Number.isInteger(pid) || !Number.isInteger(qty) || qty < 1 || qty > maxQty() || !coin || !Number.isInteger(expected) || expected < 1) {
+    if (!items || !coin || !Number.isInteger(expected) || expected < 1) {
       return json(res, 400, { error: 'bad_request' });
     }
     if (cards.isCard(coin) && !cards.allowed(expected)) return json(res, 400, { error: 'card_limits' });
@@ -348,8 +372,7 @@ function createStore(hooks) {
       if (!EMAIL_RE.test(mail) || mail.length > 254) return json(res, 400, { error: 'bad_email' });
     }
     if (body.acceptTerms !== true) return json(res, 400, { error: 'terms' });
-    const p = products.get(pid);
-    if (!p || !p.active) return json(res, 404, { error: 'not_found' });
+    if (!items.every((i) => products.get(i.productId)?.active)) return json(res, 404, { error: 'not_found', catalog: catalog() });
     // Stop one visitor (or a bot) from holding the whole shelf with unpaid orders.
     // Orders that ended unpaid count too: each keeps its payment amount and gets looked at for a day.
     const ih = ipHash(ip);
@@ -366,7 +389,7 @@ function createStore(hooks) {
     const ref = crypto.randomBytes(9).toString('base64url');
     let o;
     try {
-      o = orders.reserve(`web:${ref}`, pid, qty, coin.id, SHOP.reserveMinutes, { source: 'web', webTokenHash: sha(token), webIpHash: ih, maxTotalCents: expected });
+      o = orders.reserveItems(`web:${ref}`, items, coin.id, shopSwitch.holdMinutes(), { source: 'web', webTokenHash: sha(token), webIpHash: ih, maxTotalCents: expected });
     } catch (e) {
       if (/race|not available|another order/.test(e.message)) o = null;
       else throw e;
@@ -375,7 +398,7 @@ function createStore(hooks) {
     if (o.priceChanged) return json(res, 409, { error: 'price_changed', totalCents: o.total_cents, catalog: catalog() });
     if (mail) orders.update(o.id, { web_email: mail, web_token_enc: crypt.encrypt(token) });
     refresh();
-    log(`Website order #${o.id} opened, ${qty}x ${p.name}, $${(o.total_cents / 100).toFixed(2)}, ${coin.label}`);
+    log(`Website order #${o.id} opened, ${qty}x ${orders.capeName(o, 'name')}, $${(o.total_cents / 100).toFixed(2)}, ${coin.label}`);
     prepare(o); // runs in the background, the page polls
     return json(res, 201, { token, ref: o.id });
   }
@@ -426,6 +449,11 @@ function createStore(hooks) {
         if (!/^[\w.-]+\.(jpg|jpeg|png|webp)$/.test(f) || !fs.existsSync(file)) return json(res, 404, { error: 'not_found' });
         return send(res, 200, fs.readFileSync(file), f.endsWith('png') ? 'image/png' : f.endsWith('webp') ? 'image/webp' : 'image/jpeg', { 'cache-control': 'public, max-age=86400' });
       }
+      if (p.startsWith('/capes/')) {
+        const f = path.basename(p);
+        if (!CAPE_FILES.has(f)) return json(res, 404, { error: 'not_found' });
+        return send(res, 200, fs.readFileSync(path.join(PUBLIC, 'capes', f)), 'image/png', { 'cache-control': 'public, max-age=86400' });
+      }
       if (p === '/order') return send(res, 200, page('order.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-store' });
       if (STATIC[p]) return send(res, 200, fs.readFileSync(path.join(PUBLIC, p.slice(1))), STATIC[p], { 'cache-control': 'public, max-age=300' });
       if (p.startsWith('/fonts/')) {
@@ -435,12 +463,20 @@ function createStore(hooks) {
       }
       if (p === '/api/catalog') {
         return json(res, 200, {
-          products: catalog(), coins: coinsPublic(), fee: feePublic(), maxQuantity: maxQty(), reserveMinutes: SHOP.reserveMinutes,
+          products: catalog(), coins: coinsPublic(), fee: feePublic(), maxQuantity: maxQty(), reserveMinutes: shopSwitch.holdMinutes(), paused: shopSwitch.paused(),
           emailDelivery: email.enabled(), vouches: { count: vouches.publicCount(), latest: vouches.public({ limit: 3 }) },
           creators: (S.creators || []).map((c) => ({ ...c, image: c.image && fs.existsSync(path.join(PUBLIC, 'creators', path.basename(c.image))) ? `/creators/${path.basename(c.image)}` : null })),
         });
       }
       if (p === '/api/vouches') return json(res, 200, vouchPage(url.searchParams.get('page')));
+      if (p === '/api/skin') {
+        if (limited(ip, 'skin', 20, 60000)) return json(res, 429, { error: 'slow_down' });
+        const name = String(url.searchParams.get('name') || '').trim();
+        if (!skins.NAME_RE.test(name)) return json(res, 400, { error: 'bad_name' });
+        const got = await skins.skinOf(name).catch((e) => { console.error('store skin:', e.message); return { failed: true }; });
+        if (got?.failed) return json(res, 503, { error: 'try_again' });
+        return got?.skin ? json(res, 200, got) : json(res, 404, { error: got ? 'no_skin' : 'no_player' });
+      }
       if (p === '/api/copy') return json(res, 200, copyStrings());
       if (p === '/api/order') {
         if (limited(ip, 'order', 60, 60000)) return json(res, 429, { error: 'slow_down' });

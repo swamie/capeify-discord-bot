@@ -44,11 +44,19 @@
     view = v;
     document.title = C.t('order_title', { ref: v.ref }) + ' | Capeify';
     $('title').textContent = C.t('order_title', { ref: v.ref });
-    const sum = $('sumCape');
+    const sum = $('sumItems');
     sum.textContent = '';
-    sum.appendChild(C.cape(v.texture));
-    $('sumName').textContent = v.product;
-    $('sumQty').textContent = C.t('order_summary_qty', { qty: v.quantity }) || ('x ' + v.quantity);
+    for (const i of v.items) {
+      const li = C.el('li', 'line');
+      const thumb = C.el('div', 'thumb rounded-lg flex-shrink-0 flex items-center justify-center');
+      thumb.appendChild(C.cape(i.texture));
+      const words = C.el('div', 'flex-1 min-w-0');
+      words.appendChild(C.el('p', 'text-sm font-bold text-white of', i.product));
+      words.appendChild(C.el('p', 'text-xs mt-0.5 w30 pj', C.t('order_summary_qty', { qty: i.quantity }) || ('x ' + i.quantity)));
+      li.appendChild(thumb);
+      li.appendChild(words);
+      sum.appendChild(li);
+    }
     $('sumCoin').textContent = !v.coin ? '' : v.coin.id === 'card' ? v.coin.label : v.coin.name + ' (' + v.coin.label + ')';
     $('sumSub').textContent = C.money(v.subtotalCents);
     $('sumFee').textContent = C.money(v.feeCents);
@@ -108,8 +116,9 @@
         const li = C.el('li', 'code-row rounded-xl px-4 py-3 flex items-center gap-4' + (c.code ? '' : ' replaced'));
         li.appendChild(C.el('span', 'text-sm font-black green of', String(i + 1)));
         if (!c.code) {
-          li.appendChild(C.el('span', 'text-sm ' + (c.refund ? 'w60' : 'w40') + ' pj', C.t(c.refund ? 'code_refund' : 'code_replaced', { ref: v.ref })));
+          li.appendChild(C.el('span', 'text-sm ' + (c.refund ? 'w60' : 'w40') + ' pj', (c.cape ? c.cape + ': ' : '') + C.t(c.refund ? 'code_refund' : 'code_replaced', { ref: v.ref })));
         } else {
+          if (c.cape) li.appendChild(C.el('span', 'code-cape text-xs w60 pj', c.cape));
           li.appendChild(C.el('code', 'flex-1 text-base font-bold text-white', c.code));
           const b = C.el('button', 'copy-btn shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold of', C.t('copy'));
           b.addEventListener('click', () => C.copyText(c.code, b));
@@ -140,7 +149,7 @@
   }
 
   $('saveCodes').addEventListener('click', () => {
-    const lines = ['Capeify ' + C.t('order_title', { ref: view.ref }), view.quantity + ' x ' + view.product, '', ...view.codes.filter((c) => c.code).map((c) => c.code), '', C.t('order_save') + ': ' + location.href, ''];
+    const lines = ['Capeify ' + C.t('order_title', { ref: view.ref }), view.quantity + ' x ' + view.product, '', ...view.codes.filter((c) => c.code).map((c) => (c.cape ? c.cape + ': ' : '') + c.code), '', C.t('order_save') + ': ' + location.href, ''];
     const a = C.el('a');
     a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/plain' }));
     a.download = 'capeify-order-' + view.ref + '.txt';

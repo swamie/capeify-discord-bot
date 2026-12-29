@@ -2,7 +2,7 @@ const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSele
 const config = require('../../config.json');
 const { Card, button, note, usd, parseUsd, usdExact, ButtonStyle, t, asEdit, coinById, capLines, TEXT_LIMIT } = require('../ui');
 const { buyerFee, withFee, feePercent } = require('../fees');
-const { db, products, codes, suppliers, setting, funds, tickets, trust, payoutMath } = require('../db');
+const { db, products, codes, suppliers, setting, funds, tickets, trust, payoutMath, shopSwitch } = require('../db');
 const guild = require('../guild');
 const { refreshShop } = require('./shop');
 const vet = require('./trust');
@@ -135,6 +135,7 @@ async function command(interaction) {
   const uid = interaction.user.id;
 
   if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+  if (shopSwitch.paused() && ['add', 'price', 'remove', 'payout'].includes(sub)) return interaction.reply(note(t('supply.shop_paused')));
   if (sub === 'panel') {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const ch = await deskChannel(interaction.guild, interaction.user);
@@ -216,7 +217,7 @@ const savedQuote = (p) => ({ n: p.sales_n, sold: p.sold_cents, kept: p.kept_cent
 /** Why this supplier can't cash out right now, or null. */
 function payoutBlock(uid, coin, address, byStaff = false) {
   if (!coin || !address) return t('common.error');
-  if (funds.blocked(uid)) return byStaff ? (funds.paused() ? 'Payouts are paused. Run `/funds resume` first.' : `<@${uid}>'s money is frozen. Run \`/funds unfreeze\` first.`) : t('supply.payout_paused');
+  if (funds.blocked(uid)) return byStaff ? (funds.paused() ? `Payouts are paused. Run \`${funds.resumeWith()}\` first.` : `<@${uid}>'s money is frozen. Run \`/funds unfreeze\` first.`) : t('supply.payout_paused');
   if (funds.payoutStop(uid) === 'report') return byStaff ? `<@${uid}> has an open buyer report. Settle it before paying them out.` : t('supply.payout_reported');
   const s = suppliers.get(uid);
   const min = byStaff ? 1 : SHOP.minPayoutUsd * 100;
@@ -991,9 +992,13 @@ async function listCodes(interaction, uid, l) {
   return say(t(r.status === 'review' && r.added ? 'supply.added_review' : 'supply.added', { added: r.added, prices: supplierPricePair(l.cents), skipped: skippedTxt, holdnote }) + failedTxt + heldTxt + alreadyTxt);
 }
 
+/** Buttons and forms that change a supplier's listings, wallets or money. Looking at them stays open while the shop is paused. */
+const CHANGES = /^sup:(pullcape:|pm:|addmodal|list:(?!cancel)|co:go:|p:(add|pull|price|wallets|cashout):)/;
+
 async function handle(interaction) {
   const id = interaction.customId;
   const uid = interaction.user.id;
+  if (shopSwitch.paused() && CHANGES.test(id)) return interaction.reply(note(t('supply.shop_paused')));
 
   if (id === 'sup:apply') {
     const s = suppliers.get(uid);
@@ -1099,7 +1104,7 @@ async function handle(interaction) {
     const req = suppliers.payout(pid);
     if (!req || !['requested', 'approved'].includes(req.status) || req.tx) return interaction.reply(note('Already handled.'));
     if (funds.blocked(req.supplier_id)) {
-      return interaction.reply(note(funds.paused() ? 'Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
+      return interaction.reply(note(funds.paused() ? `Payouts are paused. Run \`${funds.resumeWith()}\` first, or Reject to put the money back in their balance.` : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
     }
     const stop = payoutStopText(req);
     if (stop) return interaction.reply(note(stop));
@@ -1163,7 +1168,7 @@ async function handle(interaction) {
     const paid = id.startsWith('sup:paid:');
     const req = suppliers.payout(pid);
     if (paid && req && funds.blocked(req.supplier_id)) {
-      return interaction.reply(note(funds.paused() ? 'Payouts are paused. Run `/funds resume` first, or Reject to put the money back in their balance.' : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
+      return interaction.reply(note(funds.paused() ? `Payouts are paused. Run \`${funds.resumeWith()}\` first, or Reject to put the money back in their balance.` : `<@${req.supplier_id}>'s money is frozen. Run \`/funds unfreeze\` first, or Reject to put it back in their balance.`));
     }
     // An approved payout may already be sent, so Mark paid still works on it. One that was never approved has to wait.
     const stop = paid && req?.status === 'requested' ? payoutStopText(req) : '';
