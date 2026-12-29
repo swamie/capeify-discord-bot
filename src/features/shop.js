@@ -251,7 +251,7 @@ async function openOrderNow(interaction, pid) {
   await interaction.update(asEdit(note(t('shop.generating'))));
   const coin = coinById(st.coin);
   const provider = payments.providerFor(coin.id);
-  let o = orders.reserve(interaction.user.id, pid, st.qty, coin.id, shopSwitch.holdMinutes());
+  let o = orders.reserve(interaction.user.id, pid, st.qty, coin.id, SHOP.reserveMinutes);
   if (!o && orders.openFor(interaction.user.id)) return interaction.editReply(asEdit(note(t('shop.order_setting_up'))));
   if (!o) return interaction.editReply(asEdit(note(shopSwitch.paused() ? t('shop.paused') : noStockText(pid, interaction.user.id))));
 
@@ -288,7 +288,7 @@ async function openOrderNow(interaction, pid) {
       if (cards.isCard(o.coin)) orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId }); // so its link gets closed
       throw new Error(`order #${o.id} was cancelled while its payment was being set up`);
     }
-    orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, channel_id: channel.id });
+    orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, channel_id: channel.id, expires_at: shopSwitch.holdUntil() });
     const fresh = orders.get(o.id);
     const msg = await channel.send(orderCard(fresh, 'order.status_waiting').payload());
     orders.update(o.id, { message_id: msg.id, last_status: 'waiting' });
@@ -414,6 +414,7 @@ async function handOver(client, o) {
 
 /** Run at start: orders the bot was handing over when it stopped. Same codes, same buyer. */
 async function finishDeliveries(client, list = orders.untold()) {
+  if (shopSwitch.paused()) return; // /shop resume runs this again
   for (const o of list) {
     if (orders.get(o.id)?.told_at) continue;
     const how = await handOver(client, o);
@@ -485,22 +486,26 @@ const NO_STOCK = 'a code failed the check and there is no stock to swap in at th
 const takenBackText = (id) => `The card payment for order #${id} was refunded or charged back, so nothing was sent. If you're sure the money is yours, run \`/funds release order:${id}\` first and try again.`;
 
 const PAUSED_TEXT = 'The shop is paused, so no codes go out. Run `/shop resume` first.';
-/** A paid order while the shop is paused: it keeps its codes and delivers after /shop resume. Tells a Discord buyer once. */
-async function waitForShop(client, o) {
+/**
+ * The whole payment arrived while the shop is paused: the order keeps its codes and delivers after /shop resume.
+ * It stops asking for money, on its page and its card, and a Discord buyer is told once.
+ */
+async function paidWhilePaused(client, o) {
+  if (o.status !== 'pending' || o.last_status === 'check_hold') return;
+  if (o.last_status !== 'confirming') orders.update(o.id, { last_status: 'confirming' });
   const key = `pausenote.${o.id}`;
-  const ch = o.pay_seen_at && !setting.get(key) && o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
-  if (ch) {
-    setting.set(key, '1');
-    await ch.send({ ...new Card().text(t('order.shop_paused', { user: `<@${o.user_id}>` })).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('pause note', e.message));
-  }
-  return 'paused';
+  if (setting.get(key)) return;
+  setting.set(key, '1');
+  await editOrderCard(client, orders.get(o.id), 'order.status_paused');
+  const ch = o.channel_id && (await client.channels.fetch(o.channel_id).catch(() => null));
+  if (ch) await ch.send({ ...new Card().text(t('order.shop_paused', { user: `<@${o.user_id}>` })).payload(), allowedMentions: { users: [o.user_id] } }).catch((e) => console.error('pause note', e.message));
 }
 
 /** still: asked right before the codes go out, because checking them takes a while and a card payment can be taken back meanwhile. */
 async function deliver(client, orderId, { force = false, still = null } = {}) {
   const pre = orders.get(orderId);
   if (!pre || pre.status === 'delivered') return 'done';
-  if (shopSwitch.paused()) return waitForShop(client, pre);
+  if (shopSwitch.paused()) return 'paused';
   if (cardWatch().moneyGone(orderId)) return 'taken_back';
   if (!orders.topUp(orderId)) {
     await holdForStaff(client, orders.get(orderId), NO_STOCK);
@@ -514,7 +519,7 @@ async function deliver(client, orderId, { force = false, still = null } = {}) {
     if (second.unknown.length) { await holdForStaff(client, orders.get(orderId), "the code checker didn't answer"); return 'held'; }
   }
   if (still && !(await still())) return 'changed';
-  if (shopSwitch.paused()) return waitForShop(client, pre); // paused while the codes were being checked
+  if (shopSwitch.paused()) return 'paused'; // paused while the codes were being checked
   if (cardWatch().moneyGone(orderId)) return 'taken_back';
   const res = orders.fulfill(orderId);
   if (!res) return 'done';
@@ -707,7 +712,8 @@ async function pollPayments(client) {
             if (Date.now() - (holdRetry.get(o.id) || 0) < HOLD_RETRY_MS) continue;
             holdRetry.set(o.id, Date.now());
           }
-          await deliver(client, o.id, cards.isCard(o.coin) ? { still: () => payments.providers[o.provider].covered(orders.get(o.id)) } : {});
+          const went = await deliver(client, o.id, cards.isCard(o.coin) ? { still: () => payments.providers[o.provider].covered(orders.get(o.id)) } : {});
+          if (went === 'paused') await paidWhilePaused(client, orders.get(o.id));
           await logTimeline(o.id).catch(() => {});
         } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
           if (cards.isCard(o.coin)) await cardWatch().takenBackBefore(client, o, editOrderCard);
@@ -919,8 +925,10 @@ async function addVouch(client, o, by, comment, shown = comment) {
 }
 
 function autoVouchCard(o) {
+  const good = orderCodes(o.id).filter((c) => c.status === 'sold'); // not the ones that were refunded
+  const items = [...new Set(good.map((c) => c.product_id))].map((productId) => ({ productId, quantity: good.filter((c) => c.product_id === productId).length }));
   return new Card().banner('strip-vouch')
-    .text([t('vouch.auto_header', { brand: t('brand.name') }), t('vouch.card_item', { qty: o.good, product: orders.capeName(o) })].join('\n'))
+    .text([t('vouch.auto_header', { brand: t('brand.name') }), t('vouch.card_item', { qty: o.good, product: orders.capeName(o, 'label', items) })].join('\n'))
     .divider()
     .text(t('vouch.auto_body', { hours: AUTO_VOUCH_HOURS }))
     .text(t('vouch.card_footer', { date: `<t:${Math.floor(o.paid_at / 1000)}:D>` }));

@@ -327,7 +327,7 @@ function createStore(hooks) {
         if (qr) fs.rmSync(qr, { force: true });
         return;
       }
-      orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, last_status: 'waiting' });
+      orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, last_status: 'waiting', expires_at: shopSwitch.holdUntil() });
       refresh();
     } catch (e) {
       console.error(`store prepare #${o.id}:`, e.message);
@@ -389,7 +389,7 @@ function createStore(hooks) {
     const ref = crypto.randomBytes(9).toString('base64url');
     let o;
     try {
-      o = orders.reserveItems(`web:${ref}`, items, coin.id, shopSwitch.holdMinutes(), { source: 'web', webTokenHash: sha(token), webIpHash: ih, maxTotalCents: expected });
+      o = orders.reserveItems(`web:${ref}`, items, coin.id, SHOP.reserveMinutes, { source: 'web', webTokenHash: sha(token), webIpHash: ih, maxTotalCents: expected });
     } catch (e) {
       if (/race|not available|another order/.test(e.message)) o = null;
       else throw e;

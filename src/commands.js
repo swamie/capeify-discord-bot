@@ -446,6 +446,7 @@ async function run(interaction) {
       ].filter(Boolean).join('\n')));
     }
     if (sub === 'deliver') {
+      if (shopSwitch.paused()) return interaction.reply(note(shop.PAUSED_TEXT));
       if (o.status === 'delivered') {
         if (o.source === 'web') return interaction.reply(note("Already delivered. Website orders show their codes on the buyer's order page."));
         // The bot can stop, or Discord can refuse the DM and the ticket note, after the codes are sold: send the same codes again, to the buyer only.
@@ -455,7 +456,6 @@ async function run(interaction) {
         return;
       }
       if (!guild.canHandDeliver(interaction.user, o)) return interaction.reply(note(t('common.mark_paid_only', { user: [...guild.MARK_PAID][0] })));
-      if (shopSwitch.paused()) return interaction.reply(note(shop.PAUSED_TEXT));
       if (o.status !== 'pending' && !orders.rereserve(id)) return interaction.reply(note('Not enough stock to deliver this order at the price they paid.'));
       await interaction.reply(note('Delivering.'));
       const r = await shop.deliver(interaction.client, id, { force: interaction.options.getBoolean('force') ?? false });

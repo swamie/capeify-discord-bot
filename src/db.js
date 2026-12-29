@@ -194,6 +194,8 @@ const shopSwitch = {
   /** Paused: no new orders, no codes going out, no withdrawals, and suppliers can't change their listings. */
   paused: () => setting.get('shop.paused') === '1',
   setPaused: (on) => setting.set('shop.paused', on ? '1' : null),
+  /** When an order that gets its payment details now runs out. The time spent checking its codes before that doesn't count. */
+  holdUntil: () => now() + shopSwitch.holdMinutes() * 60000,
   /** How long an unpaid order holds its codes. */
   holdMinutes: () => Number(setting.get('shop.hold_minutes')) || config.shop.reserveMinutes,
   setHoldMinutes: (minutes) => setting.set('shop.hold_minutes', String(minutes)),
@@ -295,8 +297,7 @@ const orders = {
   /** The capes in an order. A website cart with several capes lists them in the items column; product_id is then only the first one. */
   items: (o) => (o.items ? JSON.parse(o.items) : [{ productId: o.product_id, quantity: o.quantity }]),
   /** What an order is for, to go after its quantity: "Home Cape", or "mixed capes (2x Home Cape, 1x Copper Cape)". field: label (with its emoji) or name. */
-  capeName(o, field = 'label') {
-    const items = orders.items(o);
+  capeName(o, field = 'label', items = orders.items(o)) {
     const name = (i) => products.get(i.productId)?.[field] || 'cape';
     return items.length === 1 ? name(items[0]) : `mixed capes (${items.map((i) => `${i.quantity}x ${name(i)}`).join(', ')})`;
   },

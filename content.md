@@ -248,6 +248,9 @@ A payment for this order is already on the way, so it can't be cancelled here. P
 ## order.payment_seen_msg
 {user} we've seen your **{coin}** payment for order #{id}. Your code is sent once the network confirms it. You don't need to do anything.
 
+## order.status_paused
+Payment received. The shop is paused, so your codes arrive when it opens again.
+
 ## order.shop_paused
 {user} Your payment is in and your codes are held for you. The shop is paused right now, so they arrive as soon as it opens again. You don't need to do anything.
 

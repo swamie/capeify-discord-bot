@@ -120,6 +120,8 @@
       cartChanged();
     },
     clear() { cart = {}; try { localStorage.removeItem(CART); } catch (e) { /* private mode */ } cartChanged(); },
+    /** Takes out capes the shop no longer sells. */
+    keep(products) { C.cart.ids().filter((id) => !products.some((p) => p.id === id)).forEach((id) => C.cart.set(id, 0)); },
     /** Puts one more in, if there is stock for it and room in the order. Returns whether it did. */
     add(p, max) {
       if (C.cart.has(p.id) >= p.stock || C.cart.count() >= max) return false;

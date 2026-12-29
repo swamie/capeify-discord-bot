@@ -24,10 +24,10 @@
   };
 
   // ---------- WebGL ----------
-  const VERTEX = 'attribute vec3 p; attribute vec3 n; attribute vec2 t; uniform mat4 see; uniform mat4 turn; uniform vec2 size; varying vec2 uv; varying vec3 face;'
-    + 'void main() { uv = t / size; face = mat3(turn) * n; gl_Position = see * turn * vec4(p, 1.0); }';
-  const PIXEL = 'precision mediump float; uniform sampler2D skin; uniform float solid; varying vec2 uv; varying vec3 face;'
-    + 'void main() { vec4 c = texture2D(skin, uv); if (solid < 0.5 && c.a < 0.5) discard; vec3 f = normalize(face);'
+  const VERTEX = 'attribute vec3 p; attribute vec3 n; attribute vec2 t; attribute vec4 e; uniform mat4 see; uniform mat4 turn; varying vec2 uv; varying vec4 edge; varying vec3 face;'
+    + 'void main() { uv = t; edge = e; face = mat3(turn) * n; gl_Position = see * turn * vec4(p, 1.0); }';
+  const PIXEL = 'precision mediump float; uniform sampler2D skin; uniform float solid; uniform vec2 size; varying vec2 uv; varying vec4 edge; varying vec3 face;'
+    + 'void main() { vec4 c = texture2D(skin, clamp(uv, edge.xy, edge.zw) / size); if (solid < 0.5 && c.a < 0.5) discard; vec3 f = normalize(face);'
     + 'float light = 0.62 + 0.34 * max(dot(f, normalize(vec3(0.35, 0.5, 1.0))), 0.0) + 0.16 * max(dot(f, normalize(vec3(-0.9, 0.4, 0.3))), 0.0);'
     + 'gl_FragColor = vec4(c.rgb * light, 1.0); }';
   let gl = null;
@@ -47,7 +47,7 @@
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl = null; return; }
     gl.useProgram(prog);
     at = {};
-    for (const a of ['p', 'n', 't']) { at[a] = gl.getAttribLocation(prog, a); gl.enableVertexAttribArray(at[a]); }
+    for (const a of ['p', 'n', 't', 'e']) { at[a] = gl.getAttribLocation(prog, a); gl.enableVertexAttribArray(at[a]); }
     for (const u of ['see', 'turn', 'size', 'solid']) at[u] = gl.getUniformLocation(prog, u);
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(0, 0, 0, 0);
@@ -73,10 +73,11 @@
     ];
     const data = [];
     for (const [n, c, [tu, tv, tw, th]] of faces) {
-      const in_ = 0.02; // a hair inside its own pixels, so an edge never picks up the colour next to it
-      const l = mirror ? tu + tw - in_ : tu + in_, r = mirror ? tu + in_ : tu + tw - in_, top = tv + in_, low = tv + th - in_;
-      const uv = [[l, top], [r, top], [l, low], [r, low]];
-      for (const i of [0, 2, 1, 1, 2, 3]) data.push(...c[i], ...n, ...uv[i]);
+      const l = mirror ? tu + tw : tu, r = mirror ? tu : tu + tw;
+      const uv = [[l, tv], [r, tv], [l, tv + th], [r, tv + th]];
+      // Smoothed edges can sample a hair outside the face, so the shader keeps every pixel inside its own part of the texture.
+      const edge = [tu + 0.05, tv + 0.05, tu + tw - 0.05, tv + th - 0.05];
+      for (const i of [0, 2, 1, 1, 2, 3]) data.push(...c[i], ...n, ...uv[i], ...edge);
     }
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -105,9 +106,10 @@
   function draw(pic, b, turn, solid) {
     use(pic);
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.vertexAttribPointer(at.p, 3, gl.FLOAT, false, 32, 0);
-    gl.vertexAttribPointer(at.n, 3, gl.FLOAT, false, 32, 12);
-    gl.vertexAttribPointer(at.t, 2, gl.FLOAT, false, 32, 24);
+    gl.vertexAttribPointer(at.p, 3, gl.FLOAT, false, 48, 0);
+    gl.vertexAttribPointer(at.n, 3, gl.FLOAT, false, 48, 12);
+    gl.vertexAttribPointer(at.t, 2, gl.FLOAT, false, 48, 24);
+    gl.vertexAttribPointer(at.e, 4, gl.FLOAT, false, 48, 32);
     gl.uniform2f(at.size, pic.width, pic.height);
     gl.uniform1f(at.solid, solid ? 1 : 0);
     gl.uniformMatrix4fv(at.turn, false, turn);
@@ -278,6 +280,7 @@
       dragged = false;
     });
     canvas.addEventListener('pointermove', (e) => {
+      if (from && !e.buttons) return drop(e); // let go outside, where this canvas couldn't see it
       if (!from) return;
       const dx = e.clientX - from.x, dy = e.clientY - from.y;
       if (!v.dragging) {
@@ -325,6 +328,13 @@
     }
 
     const changed = () => { v.dirty = true; wake(); };
+    /** Back to its resting angle: it glides there, or jumps if this person asked for less motion. */
+    const rested = () => {
+      v.held = false;
+      v.spin = 0;
+      if (STILL) [v.yaw, v.pitch] = v.rest;
+      changed();
+    };
     return {
       canvas,
       /** p: a cape from the catalog. */
@@ -340,13 +350,11 @@
         if (v.player) forget(v.player.pic);
         v.player = next;
         v.rest = next ? [Math.PI - 0.5, 0.1] : rest;
-        v.held = false;
-        v.spin = 0;
-        changed();
+        rested();
       },
       /** Someone is turning it, or just did. */
       busy: () => v.dragging || Date.now() - v.touchedAt < BUSY_MS,
-      reset() { v.held = false; v.spin = 0; changed(); },
+      reset: rested,
       remove() { if (seen) seen.disconnect(); views.delete(v); canvas.remove(); },
     };
   };

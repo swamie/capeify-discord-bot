@@ -190,8 +190,8 @@ test('try it on: skins come from Mojang only, and bad names never leave the serv
   skins._test.setFetch(async (url) => {
     asked.push(url);
     const ok = (x) => ({ ok: true, status: 200, json: async () => x, arrayBuffer: async () => png });
-    if (url.includes('/profiles/minecraft/nobody')) return { ok: false, status: 404 };
-    if (url.includes('/profiles/minecraft/')) return ok({ id: 'f00d', name: 'Steve' });
+    if (url.includes('/lookup/name/nobody')) return { ok: false, status: 404 };
+    if (url.includes('/lookup/name/')) return ok({ id: 'f00d', name: 'Steve' });
     if (url.includes('sessionserver')) return ok({ properties: [{ name: 'textures', value: pack({ textures: { SKIN: { url: skinUrl, metadata: { model: 'slim' } } } }) }] });
     return ok();
   });
@@ -199,7 +199,7 @@ test('try it on: skins come from Mojang only, and bad names never leave the serv
   const got = await ask('steve', '10.3.0.1');
   assert.deepEqual([got.status, got.name, got.slim], [200, 'Steve', true]);
   assert.ok(got.skin.startsWith('data:image/png;base64,'));
-  assert.ok(asked.every((u) => /^https:\/\/(api|sessionserver)\.mojang\.com\/|^https:\/\/textures\.minecraft\.net\//.test(u)));
+  assert.ok(asked.every((u) => /^https:\/\/(api\.minecraftservices|sessionserver\.mojang)\.com\/|^https:\/\/textures\.minecraft\.net\//.test(u)));
   const count = asked.length;
   await ask('STEVE', '10.3.0.1');
   for (const bad of ['', '../x', 'a b', 'x'.repeat(17), 'http://x']) assert.equal((await ask(bad, '10.3.0.1')).error, 'bad_name');
@@ -210,6 +210,40 @@ test('try it on: skins come from Mojang only, and bad names never leave the serv
   assert.ok(!asked.some((u) => u.includes('169.254')));
   for (let i = 0; i < 25; i++) await ask('steve', '10.3.0.9');
   assert.equal((await ask('steve', '10.3.0.9')).status, 429);
+});
+
+test('try it on: a busy Mojang is asked again, one lookup serves everyone, and a failure is remembered for a bit', async () => {
+  let calls = 0;
+  let busy = 1;
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(20)]);
+  skins._test.setFetch(async (url) => {
+    calls++;
+    if (busy-- > 0) return { ok: false, status: 429 };
+    if (url.includes('/lookup/name/')) return { ok: true, status: 200, json: async () => ({ id: 'f00d', name: 'Busy' }) };
+    if (url.includes('sessionserver')) return { ok: true, status: 200, json: async () => ({ properties: [{ name: 'textures', value: Buffer.from(JSON.stringify({ textures: { SKIN: { url: 'http://textures.minecraft.net/texture/ab12' } } })).toString('base64') }] }) };
+    return { ok: true, status: 200, arrayBuffer: async () => png };
+  });
+  const all = await Promise.all(Array.from({ length: 20 }, () => skins.skinOf('busy')));
+  assert.ok(all.every((x) => x.name === 'Busy'));
+  assert.equal(calls, 4, 'one refusal, then the three requests, once for all twenty');
+  busy = 1000; calls = 0;
+  for (let i = 0; i < 5; i++) await assert.rejects(skins.skinOf('down'));
+  assert.equal(calls, 3);
+});
+
+test('an automatic vouch only lists the capes the buyer kept', async () => {
+  const { a, b } = shelf();
+  db.prepare(`UPDATE codes SET status = 'removed' WHERE product_id = ? AND price_cents = 1200`).run(b);
+  const o = orders.reserveItems('web:auto', [{ productId: a, quantity: 2 }, { productId: b, quantity: 1 }], 'ltc', 30, { source: 'web' });
+  orders.fulfill(o.id);
+  assert.match(shop.replaceCode(o.id, shop.orderCodes(o.id).findIndex((c) => c.product_id === b) + 1).error, /no other code/);
+  const at = config.shop.autoVouchHours * 3600000;
+  db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(Date.now() - at - 1000, o.id);
+  require('../src/db').setting.set('autovouch.from', 1);
+  posted.length = 0;
+  await shop.autoVouches(client);
+  const card = posted.find((m) => m.to === 'vouches' && m.text.includes(`Alpha${n}`));
+  assert.ok(card && !card.text.includes(`Beta${n}`) && !card.text.includes('mixed'));
 });
 
 test('every cape in the shop has its whole texture, and only those files are served', async () => {

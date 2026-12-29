@@ -61,7 +61,7 @@ before(async () => {
   pid = products.add('Switch Cape', '', '');
   suppliers.setStatus('sup', 'approved');
   setting.set('suprules.sup', '1');
-  codes.add(pid, 'sup', 1000, Array.from({ length: 12 }, (_, i) => `SWITCH-${i}-AAAAA`));
+  codes.add(pid, 'sup', 1000, Array.from({ length: 20 }, (_, i) => `SWITCH-${i}-AAAAA`));
 });
 beforeEach(() => { shopSwitch.setPaused(false); funds.setPaused(false); setting.set('shop.hold_minutes', null); posted.length = 0; });
 after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -131,14 +131,40 @@ test('a pause pressed while the codes are being checked still stops the delivery
   orders.release(o.id, 'cancelled');
 });
 
-test('a Discord buyer who paid is told once in their ticket', async () => {
+test('paid in full during the pause: nobody is asked for money again, and a Discord buyer is told once', async () => {
   const o = orders.reserve('waiter', pid, 1, 'ltc', 30);
-  orders.update(o.id, { channel_id: 'ticket-1', pay_seen_at: Date.now() });
+  orders.update(o.id, { channel_id: 'ticket-1', message_id: 'card-1', provider: 'wallet', payment_id: `ltc:${o.id}:1`, pay_seen_at: Date.now(), last_status: 'partial' });
   shopSwitch.setPaused(true);
-  for (let i = 0; i < 3; i++) await shop.deliver(client, o.id);
-  assert.equal(posted.filter((m) => m.to === 'ticket-1').length, 1);
+  const real = payments.providers.wallet.check;
+  try {
+    payments.providers.wallet.check = async () => 'partial';
+    await shop.pollPayments(client);
+    assert.equal(orders.get(o.id).last_status, 'partial', 'still short: it keeps asking for the rest');
+    payments.providers.wallet.check = async () => 'paid';
+    for (let i = 0; i < 3; i++) await shop.pollPayments(client);
+  } finally { payments.providers.wallet.check = real; }
+  assert.equal(orders.get(o.id).last_status, 'confirming');
+  assert.equal(posted.filter((m) => m.to === 'ticket-1' && /shop is paused/.test(m.text)).length, 1);
   shopSwitch.setPaused(false);
   orders.release(o.id, 'cancelled');
+});
+
+test('codes the bot still had to hand over when it stopped wait for the shop to open', async () => {
+  const o = orders.reserve('late-dm', pid, 1, 'ltc', 30);
+  orders.fulfill(o.id);
+  shopSwitch.setPaused(true);
+  await shop.finishDeliveries(client);
+  assert.equal(orders.get(o.id).told_at, null);
+  await run('resume');
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(orders.get(o.id).told_at);
+});
+
+test('/shop counts part paid and held orders apart from paid ones', async () => {
+  const make = (who, f) => { const o = orders.reserve(who, pid, 1, 'ltc', 30); orders.update(o.id, { pay_seen_at: Date.now(), ...f }); return o.id; };
+  const ids = [make('c1', { last_status: 'partial' }), make('c2', { last_status: 'check_hold' }), make('c3', { last_status: 'confirming' })];
+  assert.match(await run('status'), /\*\*1\*\* paid, \*\*1\*\* part paid, \*\*1\*\* on hold/);
+  ids.forEach((id) => orders.release(id, 'cancelled'));
 });
 
 test('paused: suppliers can look but not change, take out or cash out anything', async () => {
@@ -172,10 +198,12 @@ test('staff can not open the shop with /funds resume, and /shop resume leaves th
 
 test('hold: new orders get the new time, open ones keep theirs', async () => {
   const before_ = await buy();
+  await new Promise((r) => setTimeout(r, 20));
   const minutes = (id) => { const o = orders.get(id); return (o.expires_at - o.created_at) / 60000; };
   await run('hold', { opts: { minutes: 5 } });
   const after_ = await buy();
-  assert.deepEqual([minutes(before_.ref), minutes(after_.ref)], [30, 5]);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual([minutes(before_.ref), minutes(after_.ref)].map(Math.round), [30, 5]);
   assert.equal((await fetch(`${base}/api/catalog`).then((r) => r.json())).reserveMinutes, 5);
   for (const bad of [0, 4, 121, null]) await run('hold', { opts: { minutes: bad } });
   assert.equal(shopSwitch.holdMinutes(), 5);

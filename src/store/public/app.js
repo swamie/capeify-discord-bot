@@ -5,6 +5,7 @@
   let cat = null;
   let heroList = [];
   let heroAt = 0;
+  let heroShown = null; // the one on screen, which trails heroAt while it fades
   let heroTimer = null;
 
   let heroView = null;
@@ -34,6 +35,7 @@
     heroAt = (i + heroList.length) % heroList.length;
     const p = heroList[heroAt];
     const apply = () => {
+      heroShown = p;
       const [main, tail] = splitName(p.name);
       $('heroName').textContent = main;
       $('heroTail').textContent = '';
@@ -177,6 +179,7 @@
     if (!r.ok) return;
     const first = !cat;
     cat = r.data;
+    C.cart.keep(cat.products);
     $('paused').classList.toggle('hidden', !cat.paused);
     renderHero();
     renderGrid();
@@ -187,7 +190,7 @@
     }
   }
 
-  $('heroAdd').addEventListener('click', (e) => addToCart(heroList[heroAt], e.currentTarget));
+  $('heroAdd').addEventListener('click', (e) => heroShown && addToCart(cat.products.find((p) => p.id === heroShown.id) || heroShown, e.currentTarget));
   C.loadCopy().then(() => {
     renderOrders();
     load();

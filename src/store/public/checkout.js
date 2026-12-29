@@ -157,7 +157,8 @@
       b.appendChild(dot);
       b.appendChild(C.el('p', 'text-sm font-bold ' + (c.id === coin ? 'text-white' : 'w60') + ' of', c.label));
       b.appendChild(C.el('p', 'text-[11px] mt-0.5 w25 pj', c.name));
-      b.addEventListener('click', () => { coin = c.id; renderCoins(); render(); });
+      b.dataset.k = 'coin' + c.id;
+      b.addEventListener('click', () => { coin = c.id; renderCoins(); render(); box.querySelector('[data-k="coin' + c.id + '"]').focus({ preventScroll: true }); });
       box.appendChild(b);
     }
   }
@@ -286,6 +287,7 @@
     if (!r.ok) { if (!cat) showErr(C.t('error')); return; }
     const first = !cat;
     cat = r.data;
+    C.cart.keep(cat.products);
     if (first) {
       const q = new URLSearchParams(location.search);
       const byKey = (k) => cat.products.find((p) => p.key === k);

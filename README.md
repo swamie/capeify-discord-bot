@@ -104,7 +104,7 @@ The Discord shop as a website, for capeify.com, built into the bot. Same process
 | Prices | Always the cheapest code on the shelf, listed in the same order as the Discord panel. Live, refreshes every 20s. |
 | Double sales | Impossible. Website and Discord both reserve through one SQLite transaction, and database triggers refuse to reserve or sell a code another order holds. Tested with two processes racing for the same codes (`npm test`). |
 | Buyers | No account. Each order gets a private link (`/order#...`). Codes only ever show on that page. Only a hash of the link is stored. |
-| Payments | Same wallet watcher, QR, 30 min timer that stops once a payment is seen, codes checked before payment and before delivery. |
+| Payments | Same wallet watcher, QR, timer (30 min, or what `/shop hold` says) that stops once a payment is seen, codes checked before payment and before delivery. |
 | Staff | Website orders show in the staff log as "Website order #N". `/order info`, `/order cancel`, `/order deliver`, `/order replace` all work on them. |
 | Look | Same design as the old capeify.com (layout, colours, Outfit + Plus Jakarta Sans fonts, real cape textures). Old links like `/checkout?cape=home` still work. |
 | Email | Optional. With `RESEND_API_KEY` set, checkout asks for an email and the codes are emailed after delivery, like the old site. |

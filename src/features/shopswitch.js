@@ -16,8 +16,10 @@ const def = new SlashCommandBuilder().setName('shop').setDescription('Payout own
     .addIntegerOption((o) => o.setName('minutes').setDescription('Minutes, for new orders (30 is normal)').setMinValue(MIN_HOLD).setMaxValue(MAX_HOLD).setRequired(true)))
   .addSubcommand((s) => s.setName('status').setDescription('Is the shop paused, and how long orders hold codes'));
 
-const paidAndWaiting = () => db.prepare(`SELECT COUNT(*) n FROM orders WHERE status = 'pending' AND pay_seen_at IS NOT NULL`).get().n;
-const unpaid = () => db.prepare(`SELECT COUNT(*) n FROM orders WHERE status = 'pending' AND pay_seen_at IS NULL`).get().n;
+/** Open orders by where their payment is. Part paid ones need more money and held ones need staff, so opening the shop doesn't deliver those. */
+const openOrders = () => db.prepare(`SELECT COALESCE(SUM(pay_seen_at IS NULL AND COALESCE(last_status, '') != 'check_hold'), 0) unpaid,
+  COALESCE(SUM(pay_seen_at IS NOT NULL AND COALESCE(last_status, '') NOT IN ('partial', 'check_hold')), 0) paid,
+  COALESCE(SUM(last_status = 'partial'), 0) part, COALESCE(SUM(last_status = 'check_hold'), 0) held FROM orders WHERE status = 'pending'`).get();
 
 async function command(interaction) {
   if (!guild.canPay(interaction.user)) return interaction.reply(note(t('common.payers_only')));
@@ -28,10 +30,11 @@ async function command(interaction) {
   const refresh = () => require('./shop').refreshShop(client);
 
   if (sub === 'status') {
+    const n = openOrders();
     return interaction.reply(note([
       `### Shop is ${shopSwitch.paused() ? 'paused' : 'open'}`,
       `Unpaid orders hold their codes for **${shopSwitch.holdMinutes()} minutes**.`,
-      `Open orders: **${unpaid()}** unpaid, **${paidAndWaiting()}** with a payment seen.`,
+      `Open orders: **${n.unpaid}** unpaid, **${n.paid}** paid, **${n.part}** part paid, **${n.held}** on hold for staff.`,
     ].join('\n')));
   }
   if (sub === 'hold') {
@@ -47,10 +50,11 @@ async function command(interaction) {
   shopSwitch.setPaused(on);
   refresh();
   const reason = on ? interaction.options.getString('reason') : '';
-  const waiting = paidAndWaiting();
+  const waiting = openOrders().paid;
   await interaction.reply(note(on
     ? `### Shop paused\nNo new orders on Discord or the website, no deliveries, no withdrawals, and suppliers can't add, reprice or take out codes.\nPayments already on their way are still recorded and keep their codes. They deliver when you run \`/shop resume\`.${waiting ? `\n**${waiting}** paid order(s) are waiting now.` : ''}`
     : `### Shop open\nOrders, withdrawals and supplier desks work again.${waiting ? ` **${waiting}** paid order(s) will be delivered once their payment is confirmed.` : ''}${funds.paused() ? '\nSupplier payouts are still paused by `/funds pause`. Run `/funds resume` to open those too.' : ''}`));
+  if (!on) require('./shop').finishDeliveries(client).catch((e) => console.error('finishDeliveries', e));
   await log(`${by} ${on ? 'paused' : 'opened'} the shop${reason ? ` (${reason})` : ''}.`);
 }
 

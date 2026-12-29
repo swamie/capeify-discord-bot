@@ -40,7 +40,7 @@ svg.i { width: 1em; height: 1em; flex-shrink: 0; }
 .hero-grid { background-image: linear-gradient(rgba(51, 191, 255, 0.018) 1px, transparent 1px), linear-gradient(90deg, rgba(51, 191, 255, 0.018) 1px, transparent 1px); background-size: 80px 80px; }
 .hero-glow { width: 500px; height: 500px; left: 12%; top: 50%; transform: translateY(-50%); background: radial-gradient(circle, rgba(51, 191, 255, 0.09) 0%, transparent 65%); filter: blur(60px); }
 .hero-stage { height: 560px; max-width: 460px; flex-direction: column; display: flex; align-items: center; justify-content: center; }
-.hero-stage .halo { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 220px; height: 340px; background: radial-gradient(rgba(51, 191, 255, 0.1) 0%, transparent 70%); filter: blur(30px); }
+.hero-stage .halo { pointer-events: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 220px; height: 340px; background: radial-gradient(rgba(51, 191, 255, 0.1) 0%, transparent 70%); filter: blur(30px); }
 .hero-cape { width: 100%; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
 .hero-cape > canvas:not(.view3d) { width: 200px; height: 320px; image-rendering: pixelated; border-radius: 4px; }
 .view3d { display: block; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; -webkit-user-select: none; user-select: none; border-radius: 12px; outline-offset: -2px; }
