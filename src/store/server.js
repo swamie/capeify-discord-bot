@@ -146,9 +146,16 @@ function textureFor(p) {
   return key ? TEXTURES[key] : null;
 }
 
+/** A picture's address, or null without the file. It changes with the file, because browsers and Cloudflare keep pictures for a day. */
+function picture(folder, name) {
+  const f = path.basename(name || '');
+  const stat = f && fs.statSync(path.join(PUBLIC, folder, f), { throwIfNoEntry: false });
+  return stat ? `/${folder}/${f}?v=${Math.round(stat.mtimeMs).toString(36)}` : null;
+}
+
 /** The cape's whole texture (front, back and edges) for the 3D view. Without one the page builds it from the front. */
 const CAPE_FILES = new Set(fs.readdirSync(path.join(PUBLIC, 'capes')));
-const fullTexture = (p) => (CAPE_FILES.has(`${capeKey(p)}.png`) ? `/capes/${capeKey(p)}.png` : null);
+const fullTexture = (p) => picture('capes', `${capeKey(p)}.png`);
 
 const VOUCHES_PER_PAGE = 30;
 /** One page of vouches. A page past the end shows the last one. */
@@ -465,7 +472,7 @@ function createStore(hooks) {
         return json(res, 200, {
           products: catalog(), coins: coinsPublic(), fee: feePublic(), maxQuantity: maxQty(), reserveMinutes: shopSwitch.holdMinutes(), paused: shopSwitch.paused(),
           emailDelivery: email.enabled(), vouches: { count: vouches.publicCount(), latest: vouches.public({ limit: 3 }) },
-          creators: (S.creators || []).map((c) => ({ ...c, image: c.image && fs.existsSync(path.join(PUBLIC, 'creators', path.basename(c.image))) ? `/creators/${path.basename(c.image)}` : null })),
+          creators: (S.creators || []).map((c) => ({ ...c, image: picture('creators', c.image) })),
         });
       }
       if (p === '/api/vouches') return json(res, 200, vouchPage(url.searchParams.get('page')));

@@ -256,3 +256,14 @@ test('every cape in the shop has its whole texture, and only those files are ser
   }
   assert.equal((await fetch(`${base}/capes/..%2Fapp.js`)).status, 404);
 });
+
+test('a replaced picture gets a new address, so nobody keeps seeing the old one', async () => {
+  const file = path.join(__dirname, '..', 'src', 'store', 'public', 'capes', 'home.png');
+  const { atime, mtime } = fs.statSync(file);
+  const address = async () => (await fetch(`${base}/api/catalog`).then((r) => r.json())).products.find((p) => p.key === 'home').full;
+  const was = await address();
+  try {
+    fs.utimesSync(file, atime, new Date(mtime.getTime() + 5000));
+    assert.notEqual(await address(), was);
+  } finally { fs.utimesSync(file, atime, mtime); }
+});
