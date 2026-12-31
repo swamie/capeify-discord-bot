@@ -15,6 +15,7 @@
     "verify:staff": "node verify/staff/run.js",
     "verify:restart": "node verify/restart/run.js",
     "verify:credit": "node verify/credit/run.js",
+    "verify:split": "node verify/split/run.js",
     "store:preview": "node scripts/store-preview.js"
   },
   "dependencies": {

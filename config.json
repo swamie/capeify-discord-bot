@@ -310,6 +310,7 @@
     "payMinServerAgeDays": 7,
     "giftCardTransferHoldHours": 24,
     "ownerAwardWarnUsd": 100,
-    "ownerAwardDailyCapUsd": 500
+    "ownerAwardDailyCapUsd": 500,
+    "minCryptoRemainderUsd": 1
   }
 }

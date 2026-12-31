@@ -76,8 +76,23 @@ const cardLimits = () => t('shop.card_limits', { min: usd(cards.minCents()), max
 
 const creditConfig = require('../credit/config');
 const creditLedger = require('../credit/ledger');
-const pendingCreditConfirm = new Map(); // userId -> { pid, qty, totalCents, nonce, at }
+const pendingCreditConfirm = new Map(); // userId -> { pid, qty, totalCents, coin?, creditCents?, cryptoCents?, adjusted?, nonce, at }
 let creditConfirmSeq = 0;
+
+/**
+ * Computes credit + crypto split in integer cents.
+ * If the crypto remainder would fall below minCryptoRemainderCents, reduces credit used so the crypto part meets the minimum.
+ */
+function computeSplit(totalCents, availCents) {
+  const minCrypto = creditConfig.minCryptoRemainderCents();
+  if (availCents <= 0 || totalCents <= minCrypto) return null;
+  const maxCredit = totalCents - minCrypto;
+  const creditCents = Math.min(availCents, maxCredit);
+  if (creditCents <= 0) return null;
+  const cryptoCents = totalCents - creditCents;
+  const adjusted = availCents > maxCredit;
+  return { creditCents, cryptoCents, adjusted, minCryptoCents: minCrypto };
+}
 
 function chooser(userId, pid) {
   const p = products.get(pid);
@@ -112,14 +127,24 @@ function chooser(userId, pid) {
   }
   if (cardRefused) card.text(cardLimits());
   const actionBtns = [go];
-  if (creditConfig.canUse(userId, 'buying')) {
+  if (creditConfig.canUse(userId, 'buying') || creditConfig.canUse(userId, 'split')) {
     const wallet = creditLedger.getWallet(userId);
     const total = st.qty ? withFee(subFor(st.qty)) : null;
     if (wallet.available_cents > 0 || creditConfig.canUse(userId, 'giftCards')) {
       card.text(`**Capeify Credit:** ${usdExact(wallet.available_cents)} available${wallet.reserved_cents ? ` (${usdExact(wallet.reserved_cents)} reserved)` : ''}`);
     }
-    if (!wallet.frozen && total != null && wallet.available_cents >= total) {
-      actionBtns.push(button(`shop:credit:${pid}`, 'Pay with Capeify Credit', ButtonStyle.Primary));
+    if (!wallet.frozen && total != null) {
+      if (creditConfig.canUse(userId, 'buying') && wallet.available_cents >= total) {
+        actionBtns.push(button(`shop:credit:${pid}`, 'Pay with Capeify Credit', ButtonStyle.Primary));
+      } else if (wallet.available_cents < total) {
+        const isCryptoCoin = Boolean(st.coin) && !cards.isCard(st.coin);
+        if (creditConfig.canUse(userId, 'split') && wallet.available_cents > 0 && isCryptoCoin && computeSplit(total, wallet.available_cents)) {
+          actionBtns.push(button(`shop:split:${pid}`, 'Use credit + pay rest in crypto', ButtonStyle.Primary));
+        }
+        if (creditConfig.canUse(userId, 'giftCards')) {
+          actionBtns.push(button(`gc:open:${userId}`, 'Top up', ButtonStyle.Secondary));
+        }
+      }
     }
   }
   card.row(...actionBtns);
@@ -130,7 +155,7 @@ function creditConfirmCard(userId, pid, qty, totalCents, wallet, nonce) {
   const p = products.get(pid);
   const left = wallet.available_cents - totalCents;
   return new Card()
-    .text(`### Pay with Capeify Credit`)
+    .text('### Pay with Capeify Credit')
     .text([
       `**Item:** ${qty}x ${p?.label || 'cape'}`,
       `**Price:** ${usdExact(totalCents)}`,
@@ -139,6 +164,29 @@ function creditConfirmCard(userId, pid, qty, totalCents, wallet, nonce) {
     ].join('\n'))
     .row(
       button(`shop:creditgo:${pid}:${nonce}`, 'Confirm & Pay', ButtonStyle.Success),
+      button(`shop:creditback:${pid}`, 'Back', ButtonStyle.Secondary),
+    )
+    .payload({ ephemeral: true });
+}
+
+function splitConfirmCard(userId, pid, qty, totalCents, coin, split, wallet, nonce) {
+  const p = products.get(pid);
+  const left = wallet.available_cents - split.creditCents;
+  const lines = [
+    `**Item:** ${qty}x ${p?.label || 'cape'}`,
+    `**Total price:** ${usdExact(totalCents)}`,
+    `**Capeify Credit to reserve:** ${usdExact(split.creditCents)} (left after: ${usdExact(left)})`,
+    `**Remaining to pay in ${coin.label}:** ${usdExact(split.cryptoCents)}`,
+  ];
+  if (split.adjusted) {
+    lines.push(`-# Credit was reduced to **${usdExact(split.creditCents)}** so the crypto payment meets the **${usdExact(split.minCryptoCents)}** minimum.`);
+  }
+  lines.push('-# Your codes deliver once the crypto payment confirms. If the order expires or is cancelled, your reserved credit is released automatically.');
+  return new Card()
+    .text('### Pay with Capeify Credit + Crypto')
+    .text(lines.join('\n'))
+    .row(
+      button(`shop:splitgo:${pid}:${nonce}`, 'Confirm & Open Order', ButtonStyle.Success),
       button(`shop:creditback:${pid}`, 'Back', ButtonStyle.Secondary),
     )
     .payload({ ephemeral: true });
@@ -162,6 +210,9 @@ function orderCard(o, statusKey) {
   const coin = coinById(o.coin);
   const card = new Card().banner('strip-order').text(t('order.title', { id: o.id }))
     .text(t(o.fee_cents ? 'order.summary_fee' : 'order.summary', { qty: o.quantity, product: orders.capeName(o), price: usdExact(o.total_cents - (o.fee_cents || 0)), fee: usdExact(o.fee_cents || 0), pct: +(feePercent() * (100 - (o.fee_discount || 0)) / 100).toFixed(2), total: usdExact(o.total_cents), coin: coin?.label }));
+  if ((o.credit_cents || 0) > 0 && (o.crypto_cents || 0) > 0) {
+    card.text(`**Split payment:** ${usdExact(o.credit_cents)} Capeify Credit (${o.credit_state || 'reserved'}) + ${usdExact(o.crypto_cents)} in ${coin?.label || o.coin}`);
+  }
   if (o.status === 'pending') {
     if (cards.isCard(o.coin)) { if (!o.pay_seen_at) card.divider().text(t('order.pay_body_card', { amount: usdExact(o.total_cents) })); }
     else card.divider().text(t('order.pay_header')).text(t('order.pay_body', { amount: o.pay_amount, coin: coin?.label, address: o.pay_address, network: t(`order.network_${coin?.kind || 'utxo'}`, { name: coin?.name }) }));
@@ -427,6 +478,91 @@ async function openCreditOrder(interaction, pid, nonce) {
         await editOrderCard(interaction.client, orders.get(o.id), 'order.status_cancelled');
         await channel.send({ ...new Card().text(`Could not complete delivery (${went}). Your **${usdExact(cur.credit_cents)}** Capeify Credit has been returned automatically.`).payload(), allowedMentions: { users: [uid] } }).catch(() => {});
       }
+    }
+    picks.delete(uid);
+    refreshShop(interaction.client);
+    return interaction.editReply(asEdit(note(t('shop.order_opened', { channel: `<#${channel.id}>` }))));
+  } finally {
+    opening.delete(uid);
+  }
+}
+
+async function openSplitOrder(interaction, pid, nonce) {
+  const uid = interaction.user.id;
+  if (opening.has(uid)) return interaction.reply(note(t('shop.order_setting_up')));
+  const pending = pendingCreditConfirm.get(uid);
+  if (!pending || pending.pid !== pid || pending.nonce !== nonce || !pending.coin || Date.now() - pending.at > 10 * 60000) {
+    return interaction.update(asEdit(note('That confirmation expired. Open the shop picker again.')));
+  }
+  pendingCreditConfirm.delete(uid);
+  if (!creditConfig.canUse(uid, 'split')) return interaction.update(asEdit(note('Credit + crypto checkout is currently switched off.')));
+  if (!guild.ready()) return interaction.update(asEdit(note(t('common.not_setup'))));
+  if (shopSwitch.paused()) return interaction.update(asEdit(note(t('shop.paused'))));
+  const open = await liveOpenOrder(interaction.client, uid);
+  if (open?.setup) return interaction.update(asEdit(note(t('shop.order_setting_up'))));
+  if (open?.held) return interaction.update(asEdit(note(t('shop.order_held', { id: open.id }))));
+  if (open) {
+    return interaction.update(asEdit(new Card().text(t('shop.pending_order', { channel: `<#${open.channel_id}>` }))
+      .row(button(`order:cancel:${open.id}`, t('order.cancel_button'), ButtonStyle.Secondary)).payload()));
+  }
+  const coin = coinById(pending.coin);
+  if (!coin || cards.isCard(coin.id)) return interaction.update(asEdit(note('Pick a crypto coin for credit + crypto checkout.')));
+
+  opening.add(uid);
+  try {
+    await interaction.update(asEdit(note('Reserving credit, checking codes, and creating crypto invoice…')));
+    let reserved;
+    try {
+      reserved = orders.reserveSplitOrder(uid, pid, pending.qty, coin.id, pending.creditCents, SHOP.reserveMinutes, { maxTotalCents: pending.totalCents });
+    } catch (e) {
+      if (e.creditError?.error === 'insufficient_balance') return interaction.editReply(asEdit(note('Your Capeify Credit balance is no longer enough for this split.')));
+      if (e.creditError?.error === 'wallet_frozen' || e.creditError?.error === 'global_frozen') return interaction.editReply(asEdit(note('Capeify Credit is currently frozen for your account.')));
+      throw e;
+    }
+    if (reserved.priceChanged) {
+      return interaction.editReply(asEdit(note(`The price changed to **${usdExact(reserved.total_cents)}**. Open the picker again to confirm.`)));
+    }
+    if (reserved.error || !reserved.order) {
+      const msg = reserved.error === 'paused' ? t('shop.paused')
+        : reserved.error === 'self_buy' ? 'You cannot buy your own listings with Capeify Credit.'
+          : noStockText(pid, uid);
+      return interaction.editReply(asEdit(note(msg)));
+    }
+    let o = reserved.order;
+    let first;
+    try {
+      first = await screenOrder(interaction.client, o, true, { maxTotalCents: o.total_cents });
+    } catch (e) {
+      console.error('openSplitOrder check', e);
+      first = { ok: false };
+    }
+    if (!first.ok) {
+      orders.release(o.id, 'cancelled');
+      picks.delete(uid);
+      refreshShop(interaction.client);
+      return interaction.editReply(asEdit(note(first.priceChanged
+        ? `The price changed to **${usdExact(first.total_cents)}**. Your reserved credit was released.`
+        : 'A code failed our check and there is no stock left. Your reserved credit was released.')));
+    }
+    o = orders.get(o.id);
+    const provider = payments.providerFor(coin.id);
+    let channel;
+    try {
+      channel = await guild.openTicket(interaction.guild, `order-${o.id}-${interaction.user.username}`, [uid]);
+      const pay = await provider.create(o, coin);
+      if (orders.get(o.id).status !== 'pending') throw new Error(`split order #${o.id} cancelled during setup`);
+      orders.update(o.id, { provider: provider.name, payment_id: pay.paymentId, pay_address: pay.address, pay_amount: pay.amount, pay_url: pay.url, channel_id: channel.id, expires_at: shopSwitch.holdUntil() });
+      const fresh = orders.get(o.id);
+      const msg = await channel.send(orderCard(fresh, 'order.status_waiting').payload());
+      orders.update(o.id, { message_id: msg.id, last_status: 'waiting' });
+      await channel.send({ content: `<@${uid}>`, allowedMentions: { users: [uid] } });
+    } catch (e) {
+      console.error('openSplitOrder', e);
+      orders.release(o.id, 'cancelled');
+      if (channel) await channel.delete().catch(() => {});
+      picks.delete(uid);
+      refreshShop(interaction.client);
+      return interaction.editReply(asEdit(note('Could not set up the crypto payment. Your reserved credit was released automatically.')));
     }
     picks.delete(uid);
     refreshShop(interaction.client);
@@ -1257,6 +1393,27 @@ async function handle(interaction) {
     const [, , pid, nonce] = id.split(':');
     return openCreditOrder(interaction, Number(pid), nonce);
   }
+  if (id.startsWith('shop:split:')) {
+    const pid = Number(id.split(':')[2]);
+    const st = picks.get(uid);
+    if (!st || st.pid !== pid || !st.qty || !st.coin || cards.isCard(st.coin)) return interaction.update(asEdit(chooser(uid, pid)));
+    if (!creditConfig.canUse(uid, 'split')) return interaction.reply(note('Credit + crypto checkout is currently switched off.'));
+    const avail = products.cheapest(pid, st.qty, uid);
+    if (avail.length < st.qty) return interaction.update(asEdit(note(noStockText(pid, uid))));
+    const total = withFee(avail.reduce((s, c) => s + c.price_cents, 0));
+    const wallet = creditLedger.getWallet(uid);
+    if (wallet.frozen) return interaction.reply(note('Your Capeify Credit wallet is currently frozen.'));
+    const split = computeSplit(total, wallet.available_cents);
+    if (!split) return interaction.reply(note('This order cannot be split with your current Capeify Credit balance.'));
+    const coin = coinById(st.coin);
+    const nonce = String(++creditConfirmSeq);
+    pendingCreditConfirm.set(uid, { pid, qty: st.qty, totalCents: total, coin: coin.id, creditCents: split.creditCents, cryptoCents: split.cryptoCents, adjusted: split.adjusted, nonce, at: Date.now() });
+    return interaction.update(asEdit(splitConfirmCard(uid, pid, st.qty, total, coin, split, wallet, nonce)));
+  }
+  if (id.startsWith('shop:splitgo:')) {
+    const [, , pid, nonce] = id.split(':');
+    return openSplitOrder(interaction, Number(pid), nonce);
+  }
 
   const [scope, action, raw] = id.split(':');
   if (scope === 'order') {
@@ -1343,4 +1500,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { PAUSED_TEXT, takenBackText, autoVouches, redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
+module.exports = { PAUSED_TEXT, takenBackText, autoVouches, redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, computeSplit, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
