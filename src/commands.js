@@ -530,6 +530,7 @@ async function run(interaction) {
   if (name === 'balance') return interaction.reply(require('./features/credit').balanceCard(interaction.user.id));
   if (name === 'topup') return interaction.reply(require('./features/giftcards').topupPickerCard(interaction.user.id));
   if (name === 'pay') return require('./features/credit').handlePayCommand(interaction);
+  if (name === 'allocate') return require('./features/credit').handleAllocateCommand(interaction);
   if (name === 'credit') return require('./features/credit').handleCreditCommand(interaction);
   if (name === 'giveaway') {
     if (sub === 'cancel') return panels.cancelGiveaway(interaction, interaction.options.getInteger('id'));

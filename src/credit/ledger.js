@@ -122,6 +122,20 @@ CREATE TABLE IF NOT EXISTS giveaway_winners (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (giveaway_id, slot, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS credit_allocations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tx_key TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  original_minor INTEGER NOT NULL CHECK (original_minor > 0),
+  currency TEXT NOT NULL,
+  rate_micros INTEGER NOT NULL CHECK (rate_micros > 0),
+  usd_cents INTEGER NOT NULL CHECK (usd_cents > 0),
+  reason TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS credit_allocations_user ON credit_allocations(user_id, created_at);
 `);
 
 // Additive columns on existing orders and giveaways tables.
@@ -848,10 +862,66 @@ async function hourlyReconcile(client) {
   return res;
 }
 
+/**
+ * Owners only: allocates Capeify Credit to a buyer (backed by main profit / manual gift card).
+ * Deducts from Capeify's available profit (/wallet) via credit_allocations and mints giftcard-sourced credit atomically.
+ */
+function allocateFromProfit({ txKey, userId, ownerId, originalMinor, currency, rateMicros, usdCents, reason = 'Manual gift card allocation' }) {
+  assertTxKey(txKey);
+  assertPositiveInt(usdCents, 'usdCents');
+  assertPositiveInt(originalMinor, 'originalMinor');
+  assertPositiveInt(rateMicros, 'rateMicros');
+  if (!creditConfig.isOwner(ownerId)) return { ok: false, error: 'not_owner' };
+  const cur = String(currency || 'USD').toUpperCase();
+  const cleanReason = String(reason || 'Manual gift card allocation').trim().slice(0, 300) || 'Manual gift card allocation';
+
+  return tx(() => {
+    const dup = checkIdempotent(txKey);
+    if (dup) return dup;
+    if (creditConfig.globalFrozen()) return { ok: false, error: 'global_frozen' };
+    const w = ensureWallet(userId);
+    if (w.frozen) return { ok: false, error: 'wallet_frozen' };
+    const cap = creditConfig.maxBalanceCents();
+    if (w.available_cents + w.reserved_cents + usdCents > cap) {
+      return { ok: false, error: 'balance_cap', capCents: cap, currentCents: w.available_cents + w.reserved_cents };
+    }
+    const t = now();
+    const allocationId = db.prepare(`INSERT INTO credit_allocations
+      (tx_key, user_id, owner_id, original_minor, currency, rate_micros, usd_cents, reason, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(txKey, userId, ownerId, originalMinor, cur, rateMicros, usdCents, cleanReason, t).lastInsertRowid;
+
+    const xferAt = t + creditConfig.giftCardTransferHoldMs();
+    const lotId = db.prepare(`INSERT INTO credit_lots
+      (user_id, origin_lot_id, source, origin_source, giftcard_id, original_cents, remaining_cents, reserved_cents, frozen_cents, transferable_at, created_at)
+      VALUES (?, NULL, 'giftcard', 'giftcard', NULL, ?, ?, 0, 0, ?, ?)`).run(userId, usdCents, usdCents, xferAt, t).lastInsertRowid;
+
+    return postEntry({
+      txKey,
+      kind: 'mint_giftcard',
+      source: 'giftcard',
+      refType: 'allocation',
+      refId: String(allocationId),
+      actorId: ownerId,
+      note: cleanReason,
+      legs: [
+        { leg: 'mint', account: 'mint:giftcard', userId: null, amountCents: -usdCents },
+        { leg: 'user', account: `user:${userId}:available`, userId, amountCents: usdCents },
+      ],
+      result: { allocationId, lotId, amountCents: usdCents, balanceCents: w.available_cents + usdCents },
+    });
+  });
+}
+
+function totalAllocatedCents() {
+  return db.prepare('SELECT COALESCE(SUM(usd_cents), 0) s FROM credit_allocations').get().s;
+}
+
 module.exports = {
   getWallet,
   ensureWallet,
   mint,
+  allocateFromProfit,
+  totalAllocatedCents,
   ownerAward,
   ownerRemove,
   ownerAwardedLast24h,

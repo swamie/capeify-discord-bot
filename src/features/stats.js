@@ -77,17 +77,29 @@ function moneyText(at = Date.now()) {
   ]);
 }
 
+const fmtSigned = (cents) => (cents < 0 ? `-${usdExact(-cents)}` : usdExact(cents));
+
 /** What Capeify has made from every sale so far, in plain words. Sales by staff are left out. */
 function walletText() {
   const { orders, codes, staff } = sales.stats(0);
-  return [
-    "### Capeify's wallet",
-    `# ${usdExact(orders.fees + codes.house)}`,
-    'This is everything Capeify has made so far.',
-    '',
-    '**Where it came from**',
+  const creditLedger = require('../credit/ledger');
+  const allocated = creditLedger.totalAllocatedCents();
+  const gross = orders.fees + codes.house;
+  const available = gross - allocated;
+  const where = [
     `Our cut when suppliers sell a cape: **${usdExact(codes.house)}**`,
     `Service fees buyers paid: **${usdExact(orders.fees)}**`,
+  ];
+  if (allocated > 0) {
+    where.push(`Allocated to Capeify Credit (reserved for suppliers): **-${usdExact(allocated)}**`);
+  }
+  return [
+    "### Capeify's wallet",
+    `# ${fmtSigned(available)}`,
+    allocated > 0 ? `Main profit available after **${usdExact(allocated)}** allocated to Capeify Credit.` : 'This is everything Capeify has made so far.',
+    '',
+    '**Where it came from**',
+    ...where,
     '',
     staff.n ? `-# Staff sales aren't counted: ${staff.n} code${staff.n === 1 ? '' : 's'} for ${usdExact(staff.gross)} so far, and the cut and fees on them.` : "-# Staff sales aren't counted.",
     "-# Suppliers' money isn't counted either. The crypto wallet itself will show a different amount, because it holds all of it and coin prices move.",
@@ -152,4 +164,4 @@ async function dailyRecap(client) {
   }
 }
 
-module.exports = { command, walletCommand, syncStaffSellers, dailyRecap, PERIODS, _test: { summaryText, csv, moneyText } };
+module.exports = { command, walletCommand, syncStaffSellers, dailyRecap, PERIODS, _test: { summaryText, csv, moneyText, walletText } };

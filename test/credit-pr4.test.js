@@ -224,3 +224,87 @@ test('interaction security: someone else pressing button, old button, renamed ac
   assert.ok(typeof dash.totalSupplierCryptoOwed === 'number');
   assert.ok(Array.isArray(dash.recentGiftCards));
 });
+
+test('/allocate: universal currency parsing, AED fallback FX, owner-only profit deduction, and /wallet update', async () => {
+  // Parse all kinds of natural currency inputs
+  assert.deepEqual(fx.parseCurrencyAmount('25 GBP'), { minorUnits: 2500, currency: 'GBP', displayAmount: '25' });
+  assert.deepEqual(fx.parseCurrencyAmount('25 Great British pounds'), { minorUnits: 2500, currency: 'GBP', displayAmount: '25' });
+  assert.deepEqual(fx.parseCurrencyAmount('£25.50'), { minorUnits: 2550, currency: 'GBP', displayAmount: '25.50' });
+  assert.deepEqual(fx.parseCurrencyAmount('25 AED'), { minorUnits: 2500, currency: 'AED', displayAmount: '25' });
+  assert.deepEqual(fx.parseCurrencyAmount('100 dirhams'), { minorUnits: 10000, currency: 'AED', displayAmount: '100' });
+  assert.deepEqual(fx.parseCurrencyAmount('25 USD'), { minorUnits: 2500, currency: 'USD', displayAmount: '25' });
+  assert.deepEqual(fx.parseCurrencyAmount('25'), { minorUnits: 2500, currency: 'USD', displayAmount: '25' });
+  assert.deepEqual(fx.parseCurrencyAmount('€19.99'), { minorUnits: 1999, currency: 'EUR', displayAmount: '19.99' });
+  assert.deepEqual(fx.parseCurrencyAmount('AUD 50'), { minorUnits: 5000, currency: 'AUD', displayAmount: '50' });
+  assert.equal(fx.parseCurrencyAmount('-25 GBP'), null);
+  assert.equal(fx.parseCurrencyAmount('0 GBP'), null);
+  assert.equal(fx.parseCurrencyAmount('abc'), null);
+  assert.equal(fx.parseCurrencyAmount('25.123 GBP'), null);
+
+  // Non-ECB currency (AED): Frankfurter 404 -> falls back to open.er-api.com
+  fx._test.setFetch(async (url) => {
+    if (String(url).includes('frankfurter')) return { ok: false, status: 404, body: { cancel: async () => {} } };
+    return { ok: true, json: async () => ({ result: 'success', rates: { AED: 3.6725, GBP: 0.785 } }) };
+  });
+  setting.set('credit.fx.AED.USD', null);
+  const aedRate = await fx.getUsdRate('AED');
+  assert.ok(aedRate);
+  assert.equal(aedRate.rateMicros, Math.floor(1_000_000 / 3.6725));
+  const aedCents = fx.convertDownToCents(2500, aedRate.rateMicros);
+  assert.equal(aedCents, 680); // 25 AED / 3.6725 = $6.807 -> rounded down to $6.80
+
+  // Non-owner admin cannot allocate
+  const buyer = `allocbuyer${++seq}`;
+  assert.equal(creditLedger.allocateFromProfit({
+    txKey: `alloc-test-deny-${seq}`,
+    userId: buyer,
+    ownerId: ADMIN_NON_OWNER,
+    originalMinor: 2500,
+    currency: 'GBP',
+    rateMicros: 1270000,
+    usdCents: 3175,
+    reason: 'Deliveroo gift card',
+  }).error, 'not_owner');
+
+  // Owner allocates 25 GBP ($31.75) -> mints giftcard credit, deducts from /wallet profit, idempotent on replay
+  const beforeAlloc = creditLedger.totalAllocatedCents();
+  const r1 = creditLedger.allocateFromProfit({
+    txKey: `alloc-test-ok-${seq}`,
+    userId: buyer,
+    ownerId: OWNER1,
+    originalMinor: 2500,
+    currency: 'GBP',
+    rateMicros: 1270000,
+    usdCents: 3175,
+    reason: 'Deliveroo gift card',
+  });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.amountCents, 3175);
+  assert.equal(creditLedger.getWallet(buyer).available_cents, 3175);
+  assert.equal(creditLedger.totalAllocatedCents(), beforeAlloc + 3175);
+
+  // Idempotent replay does nothing twice
+  const r2 = creditLedger.allocateFromProfit({
+    txKey: `alloc-test-ok-${seq}`,
+    userId: buyer,
+    ownerId: OWNER1,
+    originalMinor: 2500,
+    currency: 'GBP',
+    rateMicros: 1270000,
+    usdCents: 3175,
+    reason: 'Deliveroo gift card',
+  });
+  assert.equal(r2.idempotent, true);
+  assert.equal(creditLedger.getWallet(buyer).available_cents, 3175);
+  assert.equal(creditLedger.totalAllocatedCents(), beforeAlloc + 3175);
+
+  // Gift-card-backed allocation has 24h /pay transfer hold (spendable immediately, not transferable yet)
+  assert.equal(creditLedger.transferableCents(buyer), 0);
+
+  // /wallet text reflects the allocated deduction
+  const statsFeature = require('../src/features/stats');
+  const wText = statsFeature._test.walletText();
+  assert.match(wText, /Allocated to Capeify Credit \(reserved for suppliers\): \*\*-\$31\.75\*\*/);
+  assert.equal(creditLedger.reconcile().ok, true);
+});
+

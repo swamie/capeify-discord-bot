@@ -2,16 +2,20 @@
 //   /balance, /pay, higher /pay limit applications, /credit (give, remove, freeze, unfreeze, limit, switch, status).
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, MessageFlags } = require('discord.js');
 const { Card, button, note, usd, usdExact, ButtonStyle, asEdit } = require('../ui');
-const { db, customers } = require('../db');
+const { db, customers, sales } = require('../db');
 const guild = require('../guild');
 const creditConfig = require('../credit/config');
 const creditLedger = require('../credit/ledger');
+const fx = require('../credit/fx');
 
 const PENDING_MS = 10 * 60000;
 const pendingPay = new Map(); // `${uid}:${nonce}` -> { from, to, amountCents, at }
 const pendingGive = new Map(); // `${ownerId}:${nonce}` -> { ownerId, userId, amountCents, reason, at }
 const pendingRemove = new Map(); // `${ownerId}:${nonce}` -> { ownerId, userId, amountCents, reason, at }
+const pendingAllocate = new Map(); // `${ownerId}:${nonce}` -> { ownerId, userId, originalMinor, currency, displayAmount, rateMicros, usdCents, reason, at }
 let seq = 0;
+
+const fmtSigned = (cents) => (cents < 0 ? `-${usdExact(-cents)}` : usdExact(cents));
 
 const stamp = (ms) => `<t:${Math.floor(ms / 1000)}:R>`;
 const logCredit = (client, text) => guild.log(client, new Card().text(text).payload(), 'credit');
@@ -418,6 +422,60 @@ async function handle(interaction) {
     return;
   }
 
+  // /allocate confirm or cancel — re-check owner ID on press!
+  if (area === 'alloc') {
+    const ownerId = parts[3];
+    const nonce = parts[4];
+    if (!creditConfig.isOwner(uid) || uid !== ownerId) return interaction.reply(note('Only the two Capeify owners can confirm this allocation.'));
+    const key = `${ownerId}:${nonce}`;
+    const p = pendingAllocate.get(key);
+    if (action === 'no') {
+      pendingAllocate.delete(key);
+      return interaction.update(asEdit(note('Allocation cancelled.')));
+    }
+    if (!p || Date.now() - p.at > PENDING_MS) {
+      pendingAllocate.delete(key);
+      return interaction.update(asEdit(note('That confirmation expired. Run `/allocate` again.')));
+    }
+    pendingAllocate.delete(key);
+    const res = creditLedger.allocateFromProfit({
+      txKey: `alloc:${ownerId}:${nonce}`,
+      userId: p.userId,
+      ownerId: uid,
+      originalMinor: p.originalMinor,
+      currency: p.currency,
+      rateMicros: p.rateMicros,
+      usdCents: p.usdCents,
+      reason: p.reason,
+    });
+    if (!res.ok) {
+      const msg = res.error === 'balance_cap'
+        ? `Allocation blocked: would exceed the **${usdExact(res.capCents)}** balance cap.`
+        : `Allocation blocked: ${res.error}`;
+      return interaction.update(asEdit(note(msg)));
+    }
+    const { orders, codes } = sales.stats(0);
+    const profitNow = (orders.fees + codes.house) - creditLedger.totalAllocatedCents();
+    await interaction.update(asEdit(note([
+      `Allocated **${usdExact(p.usdCents)}** Capeify Credit (${p.displayAmount} ${p.currency}) to <@${p.userId}>.`,
+      `**Their new balance:** ${usdExact(res.balanceCents)}`,
+      `**Capeify main profit left (\`/wallet\`):** ${fmtSigned(profitNow)}`,
+    ].join('\n'))));
+    await logCredit(
+      interaction.client,
+      `<@${uid}> **allocated** **${usdExact(p.usdCents)}** Capeify Credit (${p.displayAmount} ${p.currency} @ ${(p.rateMicros / fx.ONE_MILLION).toFixed(4)}) to <@${p.userId}> from main profit. Reason: ${p.reason} · Profit left: **${fmtSigned(profitNow)}**`,
+    );
+    const u = await interaction.client.users.fetch(p.userId).catch(() => null);
+    if (u) {
+      await u.send(new Card().text([
+        `You received **${usdExact(p.usdCents)}** in Capeify Credit${p.currency !== 'USD' ? ` (converted from ${p.displayAmount} ${p.currency})` : ''}.`,
+        `**Available balance:** ${usdExact(res.balanceCents)}`,
+        `-# You can spend it right away in the shop. Gift-card-backed credit has a ${creditConfig.settings().giftCardTransferHoldHours}-hour wait before it can be sent with \`/pay\`.`,
+      ].join('\n')).payload()).catch(() => {});
+    }
+    return;
+  }
+
   // Higher /pay limit application & owner review
   if (area === 'lim') {
     if (action === 'open') {
@@ -486,9 +544,89 @@ async function handle(interaction) {
   }
 }
 
+// ---------- /allocate (owners only: any currency -> USD credit, deducted from main profit) ----------
+async function handleAllocateCommand(interaction) {
+  const uid = interaction.user.id;
+  if (!creditConfig.isOwner(uid)) {
+    return interaction.reply(note('Only the two Capeify owners can run `/allocate`.'));
+  }
+  const target = interaction.options.getUser('user');
+  if (!target || target.bot) {
+    return interaction.reply(note('Pick a valid Discord user (not a bot).'));
+  }
+  const rawAmt = interaction.options.getString('amount');
+  const reason = (interaction.options.getString('reason') || 'Manual gift card allocation').trim();
+  const parsed = fx.parseCurrencyAmount(rawAmt);
+  if (!parsed) {
+    return interaction.reply(note('Could not read that amount and currency. Try examples like `25 GBP`, `25 Great British pounds`, `25 AED`, `£25`, or `25 USD`.'));
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const rate = await fx.getUsdRate(parsed.currency);
+  if (!rate) {
+    return interaction.editReply(asEdit(note(`Could not fetch a live USD exchange rate for **${parsed.currency}**. Double-check the currency code and try again.`)));
+  }
+
+  const usdCents = fx.convertDownToCents(parsed.minorUnits, rate.rateMicros);
+  if (usdCents <= 0) {
+    return interaction.editReply(asEdit(note(`**${parsed.displayAmount} ${parsed.currency}** converts to less than $0.01 USD.`)));
+  }
+
+  const w = creditLedger.getWallet(target.id);
+  if (w.frozen) {
+    return interaction.editReply(asEdit(note(`<@${target.id}>'s Capeify Credit wallet is currently frozen.`)));
+  }
+  const cap = creditConfig.maxBalanceCents();
+  if (w.available_cents + w.reserved_cents + usdCents > cap) {
+    return interaction.editReply(asEdit(note(`That would push <@${target.id}> over the **${usdExact(cap)}** balance cap (current balance: **${usdExact(w.available_cents + w.reserved_cents)}**).`)));
+  }
+
+  const { orders, codes } = sales.stats(0);
+  const gross = orders.fees + codes.house;
+  const allocatedBefore = creditLedger.totalAllocatedCents();
+  const profitBefore = gross - allocatedBefore;
+  const profitAfter = profitBefore - usdCents;
+
+  const nonce = String(++seq);
+  pendingAllocate.set(`${uid}:${nonce}`, {
+    ownerId: uid,
+    userId: target.id,
+    originalMinor: parsed.minorUnits,
+    currency: parsed.currency,
+    displayAmount: parsed.displayAmount,
+    rateMicros: rate.rateMicros,
+    usdCents,
+    reason,
+    at: Date.now(),
+  });
+
+  const rateStr = `1 ${parsed.currency} = $${(rate.rateMicros / fx.ONE_MILLION).toFixed(4)} USD${rate.stale ? ' (cached)' : ''}`;
+  const lines = [
+    `**Recipient:** <@${target.id}>`,
+    `**Amount:** ${parsed.displayAmount} ${parsed.currency}${parsed.currency !== 'USD' ? ` (${rateStr})` : ''}`,
+    `**Capeify Credit to add:** **${usdExact(usdCents)}**`,
+    `**Main profit (\`/wallet\`):** ${fmtSigned(profitBefore)} → **${fmtSigned(profitAfter)}** *(reserved for supplier payouts)*`,
+    `**Reason:** ${reason}`,
+  ];
+  if (profitAfter < 0) {
+    lines.push('', `⚠️ **Warning:** This exceeds Capeify's current available profit (${fmtSigned(profitBefore)}). Available profit will be **${fmtSigned(profitAfter)}** until more sales come in.`);
+  }
+
+  const card = new Card()
+    .text('### Confirm Capeify Credit allocation')
+    .text(lines.join('\n'))
+    .row(
+      button(`cr:alloc:go:${uid}:${nonce}`, 'Confirm & Allocate', ButtonStyle.Success),
+      button(`cr:alloc:no:${uid}:${nonce}`, 'Cancel', ButtonStyle.Secondary),
+    );
+  return interaction.editReply(asEdit(card.payload()));
+}
+
 module.exports = {
   balanceCard,
   handlePayCommand,
+  handleAllocateCommand,
   handleCreditCommand,
   handle,
   checkPayEligibility,
