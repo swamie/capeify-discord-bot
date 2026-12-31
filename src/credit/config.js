@@ -23,6 +23,8 @@ const DEFAULTS = {
   ownerAwardWarnUsd: 100,
   ownerAwardDailyCapUsd: 500,
   minCryptoRemainderUsd: 1,
+  supplierConversionMinUsd: 5,
+  supplierConversionMaxUsd: 1000,
 };
 
 const SNOWFLAKE_RE = /^\d{15,25}$/;
@@ -129,6 +131,8 @@ const giftCardTransferHoldMs = () => Number(settings().giftCardTransferHoldHours
 const ownerAwardWarnCents = () => toCents(settings().ownerAwardWarnUsd);
 const ownerAwardDailyCapCents = () => toCents(settings().ownerAwardDailyCapUsd);
 const minCryptoRemainderCents = () => toCents(settings().minCryptoRemainderUsd);
+const supplierConversionMinCents = () => toCents(settings().supplierConversionMinUsd);
+const supplierConversionMaxCents = () => toCents(settings().supplierConversionMaxUsd);
 
 /**
  * Parses a positive USD dollar string into exact integer cents without float drift.
@@ -171,5 +175,7 @@ module.exports = {
   ownerAwardWarnCents,
   ownerAwardDailyCapCents,
   minCryptoRemainderCents,
+  supplierConversionMinCents,
+  supplierConversionMaxCents,
   parseStrictCents,
 };

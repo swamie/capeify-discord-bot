@@ -594,6 +594,74 @@ const suppliers = {
       return pid;
     });
   },
+  /**
+   * Takes creditCents + cryptoCents from available supplier earnings in one BEGIN IMMEDIATE transaction.
+   * Mints creditCents straight into the user's Capeify Credit wallet (source: 'supplier_payout')
+   * and creates a normal 'requested' crypto payout row for cryptoCents (if > 0).
+   */
+  requestCreditPayout(id, creditCents, cryptoCents, coin, address, txKey) {
+    return tx(() => {
+      const creditConfig = require('./credit/config');
+      const creditLedger = require('./credit/ledger');
+      // Idempotency check via credit_tx before touching supplier earnings
+      const existing = db.prepare('SELECT result_json FROM credit_tx WHERE tx_key = ?').get(txKey);
+      if (existing) return { ...JSON.parse(existing.result_json || '{}'), ok: true, idempotent: true };
+      if (funds.blocked(id)) return { ok: false, error: 'blocked' };
+      if (funds.payoutStop(id)) return { ok: false, error: funds.payoutStop(id) };
+      const s = suppliers.get(id);
+      if (!s) return { ok: false, error: 'not_supplier' };
+      const minConv = creditConfig.supplierConversionMinCents();
+      const maxConv = creditConfig.supplierConversionMaxCents();
+      if (!Number.isSafeInteger(creditCents) || creditCents < minConv || creditCents > maxConv) {
+        return { ok: false, error: 'bad_credit_amount', minCents: minConv, maxCents: maxConv };
+      }
+      if (!Number.isSafeInteger(cryptoCents) || cryptoCents < 0) return { ok: false, error: 'bad_crypto_amount' };
+      const minCryptoPayout = Math.round((config.shop.minPayoutUsd || 10) * 100);
+      if (cryptoCents > 0 && cryptoCents < minCryptoPayout) {
+        return { ok: false, error: 'crypto_below_min', minCents: minCryptoPayout };
+      }
+      if (cryptoCents > 0 && (!coin || !address)) return { ok: false, error: 'missing_wallet' };
+      const totalCents = creditCents + cryptoCents;
+      if (s.balance_cents < totalCents) {
+        return { ok: false, error: 'insufficient_earnings', availableCents: s.balance_cents };
+      }
+
+      const t = now();
+      db.prepare('UPDATE suppliers SET balance_cents = balance_cents - ? WHERE user_id = ?').run(totalCents, id);
+      const creditPid = db.prepare(`INSERT INTO payouts (supplier_id, amount_cents, coin, address, status, created_at, resolved_at)
+        VALUES (?, ?, 'credit', 'capeify-credit', 'paid', ?, ?)`).run(id, creditCents, t, t).lastInsertRowid;
+      payoutMath.record(creditPid, payoutMath.quote(id, creditCents));
+
+      const minted = creditLedger.mint({
+        txKey,
+        userId: id,
+        amountCents: creditCents,
+        source: 'supplier_payout',
+        refType: 'supplier_conversion',
+        refId: String(creditPid),
+        actorId: id,
+        note: `Supplier earnings conversion (payout #${creditPid})`,
+      });
+      if (!minted.ok) throw Object.assign(new Error(minted.error || 'mint_failed'), { creditError: minted });
+
+      let cryptoPid = null;
+      if (cryptoCents > 0) {
+        cryptoPid = db.prepare(`INSERT INTO payouts (supplier_id, amount_cents, coin, address, created_at)
+          VALUES (?, ?, ?, ?, ?)`).run(id, cryptoCents, coin, address, t).lastInsertRowid;
+        payoutMath.record(cryptoPid, payoutMath.quote(id, cryptoCents));
+      }
+      return {
+        ok: true,
+        idempotent: false,
+        creditPid,
+        cryptoPid,
+        creditCents,
+        cryptoCents,
+        earningsLeftCents: s.balance_cents - totalCents,
+        creditBalanceCents: minted.balanceCents,
+      };
+    });
+  },
   payout: (pid) => db.prepare('SELECT * FROM payouts WHERE id = ?').get(pid),
   addresses: (id) => db.prepare('SELECT coin, address FROM payout_addresses WHERE supplier_id = ? ORDER BY coin').all(id),
   setAddress: (id, coin, address) => (address

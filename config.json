@@ -311,6 +311,8 @@
     "giftCardTransferHoldHours": 24,
     "ownerAwardWarnUsd": 100,
     "ownerAwardDailyCapUsd": 500,
-    "minCryptoRemainderUsd": 1
+    "minCryptoRemainderUsd": 1,
+    "supplierConversionMinUsd": 5,
+    "supplierConversionMaxUsd": 1000
   }
 }
