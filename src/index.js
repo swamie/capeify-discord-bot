@@ -73,6 +73,7 @@ client.once(Events.ClientReady, async (c) => {
   setInterval(safe(() => supplierFeature.watchPayouts(client)), 60 * 1000);
   setInterval(safe(() => supplierFeature.bumpPanels(client)), 60 * 60 * 1000);
   setInterval(safe(() => require('./features/stats').dailyRecap(client)), 10 * 60 * 1000);
+  setInterval(safe(() => require('./credit/ledger').hourlyReconcile(client)), 60 * 60 * 1000);
   setInterval(safe(async () => {
     for (const id of suppliers.releaseMatured()) await supplierFeature.refreshPanel(client, id).catch(() => {});
     for (const id of trust.promote()) {

@@ -346,6 +346,30 @@ const orders = {
       return orders.get(id);
     });
   },
+  /** Reserves codes and credit atomically in one transaction for a full-credit order. */
+  reserveCreditOrder(userId, productId, qty, holdMinutes, extra = {}) {
+    return tx(() => {
+      if (shopSwitch.paused()) return { error: 'paused' };
+      if (db.prepare(`SELECT 1 FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId)) return { error: 'open_order' };
+      const picks = cheapestOf([{ productId, quantity: qty }], userId);
+      if (!picks) return { error: 'no_stock' };
+      if (picks.some((c) => c.supplier_id === userId)) return { error: 'self_buy' };
+      const sub = picks.reduce((s, c) => s + c.price_cents, 0);
+      const fee = buyerFee(sub, extra.feeDiscount || 0);
+      const total = sub + fee;
+      if (extra.maxTotalCents != null && total > extra.maxTotalCents) return { priceChanged: true, total_cents: total };
+      const t = now();
+      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, fee_cents, fee_discount, coin, created_at, expires_at, source, credit_cents, crypto_cents, credit_state, credit_has_giftcard)
+        VALUES (?, ?, ?, ?, ?, ?, 'credit', ?, ?, 'discord', ?, 0, 'reserved', 0)`).run(userId, productId, picks.length, total, fee, extra.feeDiscount || 0, t, t + holdMinutes * 60000, total).lastInsertRowid;
+      const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
+      for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
+      const creditLedger = require('./credit/ledger');
+      const res = creditLedger.reserveForOrder({ txKey: `order-reserve:${id}`, userId, orderId: id, amountCents: total });
+      if (!res.ok) throw Object.assign(new Error(res.error || 'credit_reserve_failed'), { creditError: res });
+      db.prepare('UPDATE orders SET credit_has_giftcard = ? WHERE id = ?').run(res.hasGiftcard ? 1 : 0, id);
+      return { order: orders.get(id), hasGiftcard: res.hasGiftcard };
+    });
+  },
   release(id, status, { unpaid = false } = {}) {
     return tx(() => {
       const ended = db.prepare(`UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'
@@ -357,6 +381,12 @@ const orders = {
           WHEN (SELECT s.status FROM suppliers s WHERE s.user_id = codes.supplier_id) IN ('banned', 'removed') THEN 'removed'
           ELSE 'available' END
         WHERE order_id = ? AND status = 'reserved'`).run(id);
+      const rel = orders.get(id);
+      if (rel && rel.credit_cents > 0 && rel.credit_state === 'reserved') {
+        const creditLedger = require('./credit/ledger');
+        creditLedger.releaseOrder({ txKey: `order-release:${id}`, userId: rel.user_id, orderId: id, note: `Order #${id} ${status}` });
+        db.prepare(`UPDATE orders SET credit_state = 'released' WHERE id = ?`).run(id);
+      }
       return true;
     });
   },
@@ -425,18 +455,30 @@ const orders = {
       if (!o || o.status === 'delivered') return null;
       const rows = db.prepare(`SELECT * FROM codes WHERE order_id = ? AND status = 'reserved' ORDER BY id`).all(id);
       if (orders.items(o).some((i) => rows.filter((c) => c.product_id === i.productId).length < i.quantity)) return { order: o, codes: rows, short: true };
+      let hasGiftcardCredit = Boolean(o.credit_has_giftcard);
+      if ((o.credit_cents || 0) > 0) {
+        if (rows.some((c) => c.supplier_id === o.user_id)) return { order: o, codes: rows, selfBuy: true };
+        if (o.credit_state === 'released') return { order: o, codes: rows, creditReleased: true };
+        if (o.credit_state !== 'captured') {
+          const creditLedger = require('./credit/ledger');
+          const cap = creditLedger.captureOrder({ txKey: `order-capture:${id}`, userId: o.user_id, orderId: id, amountCents: o.credit_cents });
+          if (!cap.ok) return { order: o, codes: rows, creditFailed: true };
+          hasGiftcardCredit = hasGiftcardCredit || Boolean(cap.hasGiftcard);
+          db.prepare(`UPDATE orders SET credit_state = 'captured', credit_has_giftcard = ? WHERE id = ?`).run(hasGiftcardCredit ? 1 : 0, id);
+        }
+      }
       const t = now();
       const shares = [];
       for (const c of rows) {
         db.prepare(`UPDATE codes SET status = 'sold', sold_at = ?, pending_price_cents = NULL WHERE id = ?`).run(t, c.id);
         if (c.supplier_id !== 'house') {
           const share = Math.floor((c.price_cents * (100 - cutPct)) / 100);
-          const hold = trust.saleHoldHours(c.supplier_id, o.coin);
+          const hold = trust.saleHoldHours(c.supplier_id, o.coin, hasGiftcardCredit);
           const immediate = hold <= 0 && !funds.blocked(c.supplier_id);
           db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + hold * 3600000, immediate ? 'released' : cards.isCard(o.coin) && setting.get(`fundshold.${id}`) ? 'frozen' : 'held');
           if (immediate) db.prepare('UPDATE suppliers SET balance_cents = balance_cents + ?, sold_count = sold_count + 1 WHERE user_id = ?').run(share, c.supplier_id);
           else db.prepare('UPDATE suppliers SET sold_count = sold_count + 1 WHERE user_id = ?').run(c.supplier_id);
-          shares.push({ supplierId: c.supplier_id, productId: c.product_id, price: c.price_cents, share, hold, immediate, card: cards.isCard(o.coin) });
+          shares.push({ supplierId: c.supplier_id, productId: c.product_id, price: c.price_cents, share, hold, immediate, card: cards.isCard(o.coin) || hasGiftcardCredit });
           sales.record({ ...c, sold_at: t }, o, share);
         } else sales.record({ ...c, sold_at: t }, o, 0);
       }
@@ -645,8 +687,8 @@ const trust = {
   isTrusted: (id) => id === 'house' || Boolean(suppliers.get(id)?.trusted),
   /** New suppliers' money waits longer, so a buyer has time to find out the cape is wrong. */
   holdHours: (id) => (trust.isTrusted(id) ? config.shop.supplierHoldHours : Math.max(TR.newSupplierHoldHours || 0, config.shop.supplierHoldHours)),
-  /** The hold on one sale. A card sale waits longer, because the buyer's bank can still take the money back. */
-  saleHoldHours: (id, coin) => Math.max(trust.holdHours(id), cards.isCard(coin) ? cards.holdHours() : 0),
+  /** The hold on one sale. Card and gift-card-credit sales wait longer (supplierHoldDays). */
+  saleHoldHours: (id, coin, hasGiftcardCredit = false) => Math.max(trust.holdHours(id), cards.isCard(coin) || hasGiftcardCredit ? cards.holdHours() : 0),
   /** Codes a supplier has on the shelf, waiting for review, or in someone's open order. */
   liveCount: (id) => db.prepare(`SELECT COUNT(*) n FROM codes WHERE supplier_id = ? AND status IN ('available', 'review', 'reserved')`).get(id).n,
   cleanSales: (id) => db.prepare(`SELECT COUNT(*) n FROM ledger l WHERE l.supplier_id = ? AND ${CLEAN}`).get(id, cleanBefore()).n,

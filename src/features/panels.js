@@ -235,22 +235,117 @@ function parseDuration(s) {
 /** The Giveaway Pings role from the ping panel (roles.buttons in content.md). */
 const giveawayPing = () => pingRoles().find((r) => /giveaway/i.test(r.label))?.id;
 
+async function postGiveawayMessage(client, g) {
+  const ch = await client.channels.fetch(g.channel_id).catch(() => null);
+  if (!ch) return null;
+  const ping = giveawayPing();
+  const card = giveawayCard(g).payload({ allowedMentions: { roles: ping ? [ping] : [] } });
+  if (ping) card.components.unshift(new TextDisplayBuilder().setContent(`<@&${ping}>`));
+  const msg = await ch.send(card);
+  giveaways.setMessage(g.id, ch.id, msg.id);
+  return msg;
+}
+
 async function startGiveaway(interaction) {
   if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
   const ms = parseDuration(interaction.options.getString('duration'));
   if (!ms) return interaction.reply(note('Use a duration like 30m, 12h or 3d.'));
-  const id = giveaways.add(interaction.options.getString('prize'), interaction.options.getInteger('winners') || 1, interaction.user.id, Date.now() + ms, interaction.options.getBoolean('tag_only') ?? false);
-  const ping = giveawayPing();
-  const card = giveawayCard(giveaways.get(id)).payload({ allowedMentions: { roles: ping ? [ping] : [] } });
-  if (ping) card.components.unshift(new TextDisplayBuilder().setContent(`<@&${ping}>`)); // goes away once someone enters and the card updates
-  const msg = await interaction.channel.send(card);
-  giveaways.setMessage(id, interaction.channel.id, msg.id);
+  const winners = interaction.options.getInteger('winners') || 1;
+  const tagOnly = interaction.options.getBoolean('tag_only') ?? false;
+  const rawCredit = interaction.options.getString('credit_usd');
+  let creditCents = 0;
+  if (rawCredit) {
+    const creditConfig = require('../credit/config');
+    creditCents = creditConfig.parseStrictCents(rawCredit);
+    if (!creditCents) return interaction.reply(note('Enter a valid positive USD amount for `credit_usd`.'));
+  }
+  const prize = interaction.options.getString('prize');
+  const id = giveaways.add(prize, winners, interaction.user.id, Date.now() + ms, tagOnly);
+  if (creditCents > 0) {
+    const { db } = require('../db');
+    const creditConfig = require('../credit/config');
+    db.prepare(`UPDATE giveaways SET channel_id = ?, credit_cents = ?, credit_status = 'pending_approval' WHERE id = ?`).run(interaction.channel.id, creditCents, id);
+    const total = creditCents * winners;
+    const owners = [...creditConfig.ownerIds()];
+    const card = new Card()
+      .text(`### Credit giveaway approval #${id}`)
+      .text([
+        `**Host:** <@${interaction.user.id}>`,
+        `**Channel:** <#${interaction.channel.id}>`,
+        `**Prize:** ${prize} (**${usd(creditCents)}** credit × ${winners} winner(s) = **${usd(total)}** total)`,
+        'Approving takes the total prize out of the award mint into the giveaway pool and posts the giveaway.',
+      ].join('\n'))
+      .row(
+        button(`gw:cr_ok:${id}`, 'Approve & start', ButtonStyle.Success),
+        button(`gw:cr_no:${id}`, 'Decline', ButtonStyle.Danger),
+      );
+    const payload = card.payload({ allowedMentions: { users: owners } });
+    if (owners.length) payload.components.unshift(new TextDisplayBuilder().setContent(owners.map((o) => `<@${o}>`).join(' ')));
+    await guild.log(interaction.client, payload, 'actions');
+    return interaction.reply(note(`Credit giveaway #${id} (**${usd(total)}** total) sent to the two owners for approval.`));
+  }
+  const { db } = require('../db');
+  db.prepare('UPDATE giveaways SET channel_id = ? WHERE id = ?').run(interaction.channel.id, id);
+  await postGiveawayMessage(interaction.client, giveaways.get(id));
   return interaction.reply(note('Giveaway started.'));
+}
+
+async function cancelGiveaway(interaction, id) {
+  const { db } = require('../db');
+  const creditConfig = require('../credit/config');
+  const creditLedger = require('../credit/ledger');
+  const g = giveaways.get(id);
+  if (!g) return interaction.reply(note('No giveaway with that ID.'));
+  if (g.credit_cents > 0 && !creditConfig.isOwner(interaction.user.id) && !guild.isStaff(interaction.member)) {
+    return interaction.reply(note(t('common.no_permission')));
+  }
+  if (!guild.isStaff(interaction.member) && !creditConfig.isOwner(interaction.user.id)) {
+    return interaction.reply(note(t('common.no_permission')));
+  }
+  if (g.ended) return interaction.reply(note(`Giveaway #${id} has already ended.`));
+  giveaways.end(id);
+  if (g.credit_cents > 0 && g.credit_status === 'funded') {
+    creditLedger.cancelGiveawayPool({ txKey: `giveaway-cancel:${id}`, giveawayId: id, actorId: interaction.user.id, note: `Giveaway #${id} cancelled` });
+    db.prepare(`UPDATE giveaways SET credit_status = 'cancelled' WHERE id = ?`).run(id);
+  } else if (g.credit_cents > 0) {
+    db.prepare(`UPDATE giveaways SET credit_status = 'cancelled' WHERE id = ?`).run(id);
+  }
+  const ch = g.channel_id && (await interaction.client.channels.fetch(g.channel_id).catch(() => null));
+  const msg = ch && g.message_id && (await ch.messages.fetch(g.message_id).catch(() => null));
+  if (msg) await msg.edit({ ...asEdit(new Card().banner('strip-giveaway').text(`### Giveaway cancelled: ${g.prize}`).payload()), attachments: [] }).catch(() => {});
+  return interaction.reply(note(`Giveaway #${id} cancelled.${g.credit_cents > 0 ? ' Any remaining prize pool has been returned.' : ''}`));
+}
+
+async function rerollGiveaway(interaction, id) {
+  const { db } = require('../db');
+  const creditLedger = require('../credit/ledger');
+  if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+  const g = giveaways.get(id);
+  if (!g || !g.ended) return interaction.reply(note('That giveaway has not ended yet.'));
+  const prior = db.prepare('SELECT user_id, slot, paid_tx_key FROM giveaway_winners WHERE giveaway_id = ?').all(id);
+  const alreadyWon = new Set(prior.map((r) => r.user_id));
+  const pool = giveaways.entries(id).filter((u) => !alreadyWon.has(u));
+  if (!pool.length) return interaction.reply(note('No remaining entrants to reroll.'));
+  const [winner] = tag.drawWinners(pool, 1, () => 1);
+  if (!winner) return interaction.reply(note('No remaining entrants to reroll.'));
+  if (g.credit_cents > 0 && g.credit_status === 'funded') {
+    const unpaidSlot = prior.find((r) => !r.paid_tx_key)?.slot || (prior.length < g.winners ? prior.length + 1 : null);
+    if (!unpaidSlot) return interaction.reply(note('All credit prize slots for this giveaway were already paid out.'));
+    const txKey = `giveaway-win:${id}:slot:${unpaidSlot}`;
+    const paid = creditLedger.payGiveawayWinner({ txKey, giveawayId: id, userId: winner, amountCents: g.credit_cents, actorId: interaction.user.id });
+    if (!paid.ok) return interaction.reply(note(`Could not pay rerolled winner <@${winner}>: ${paid.error}`));
+    db.prepare(`INSERT OR REPLACE INTO giveaway_winners (giveaway_id, slot, user_id, paid_tx_key, created_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(id, unpaidSlot, winner, txKey, Date.now());
+  }
+  const ch = g.channel_id && (await interaction.client.channels.fetch(g.channel_id).catch(() => null));
+  if (ch) await ch.send({ ...asEdit(new Card().text(`Rerolled winner for **${g.prize}**: <@${winner}>!`).payload()), allowedMentions: { users: [winner] } }).catch(() => {});
+  return interaction.reply(note(`Rerolled giveaway #${id}: <@${winner}> won${g.credit_cents > 0 ? ` (**${usd(g.credit_cents)}** Capeify Credit credited)` : ''}.`));
 }
 
 /** Takes entries out of tag-only giveaways when the member no longer wears the tag (or left). They can enter again with it on. */
 async function checkTagEntries(client) {
   for (const g of giveaways.openTagOnly()) {
+    if (g.credit_cents > 0 && g.credit_status !== 'funded') continue;
     const before = giveaways.entries(g.id); // read first: someone who enters during the check isn't judged on an older list
     if (!before.length) continue;
     const ch = await client.channels.fetch(g.channel_id).catch(() => null);
@@ -278,11 +373,22 @@ async function endGiveaways(client) {
   try { await endDue(client); } finally { ending = false; }
 }
 async function endDue(client) {
+  const { db } = require('../db');
+  const creditLedger = require('../credit/ledger');
   for (const g of giveaways.due()) {
+    if (g.credit_cents > 0 && g.credit_status !== 'funded') continue; // unapproved credit giveaways never draw
     let pool = giveaways.entries(g.id);
     let gone = false;
     const ch = await client.channels.fetch(g.channel_id).catch((e) => { gone = e.code === 10003; return null; });
-    if (gone) { giveaways.end(g.id); waiting.delete(g.id); continue; } // its channel was deleted: nowhere to draw
+    if (gone) {
+      giveaways.end(g.id);
+      if (g.credit_cents > 0 && g.credit_status === 'funded') {
+        creditLedger.cancelGiveawayPool({ txKey: `giveaway-cancel:${g.id}`, giveawayId: g.id, actorId: 'bot', note: 'Giveaway channel deleted' });
+        db.prepare(`UPDATE giveaways SET credit_status = 'cancelled' WHERE id = ?`).run(g.id);
+      }
+      waiting.delete(g.id);
+      continue;
+    }
     const bonus = g.tag_only ? 0 : tag.bonusEntries(); // everyone left in a tag-only draw wears it, so the odds are equal
     const tagged = (g.tag_only || bonus) && pool.length && ch?.guildId ? await tag.wearers(client, ch.guildId) : null;
     if (g.tag_only && pool.length) {
@@ -292,6 +398,26 @@ async function endDue(client) {
     giveaways.end(g.id);
     waiting.delete(g.id);
     const winners = tag.drawWinners(pool, g.winners, (u) => 1 + (tagged?.has(u) ? bonus : 0));
+    if (g.credit_cents > 0 && g.credit_status === 'funded') {
+      for (let i = 0; i < winners.length; i++) {
+        const wUid = winners[i];
+        const slot = i + 1;
+        const txKey = `giveaway-win:${g.id}:slot:${slot}`;
+        const paid = creditLedger.payGiveawayWinner({ txKey, giveawayId: g.id, userId: wUid, amountCents: g.credit_cents, actorId: 'bot' });
+        db.prepare(`INSERT OR IGNORE INTO giveaway_winners (giveaway_id, slot, user_id, paid_tx_key, created_at) VALUES (?, ?, ?, ?, ?)`)
+          .run(g.id, slot, wUid, paid.ok ? txKey : null, Date.now());
+        if (paid.ok) {
+          const u = await client.users.fetch(wUid).catch(() => null);
+          if (u) await u.send(new Card().text(`You won **${usd(g.credit_cents)}** Capeify Credit in the giveaway for **${g.prize}**!`).payload()).catch(() => {});
+        }
+      }
+      if (!winners.length) {
+        creditLedger.cancelGiveawayPool({ txKey: `giveaway-cancel:${g.id}`, giveawayId: g.id, actorId: 'bot', note: 'No entries' });
+        db.prepare(`UPDATE giveaways SET credit_status = 'completed' WHERE id = ?`).run(g.id);
+      } else {
+        db.prepare(`UPDATE giveaways SET credit_status = 'completed' WHERE id = ?`).run(g.id);
+      }
+    }
     const msg = ch && (await ch.messages.fetch(g.message_id).catch(() => null));
     if (msg) await msg.edit({ ...asEdit(giveawayCard(g, winners).payload()), attachments: [] }).catch(() => {});
     if (ch && winners.length) {
@@ -388,6 +514,28 @@ async function handle(interaction) {
     }
   }
 
+  if (id.startsWith('gw:cr_ok:') || id.startsWith('gw:cr_no:')) {
+    const creditConfig = require('../credit/config');
+    const creditLedger = require('../credit/ledger');
+    const { db } = require('../db');
+    if (!creditConfig.isOwner(uid)) return interaction.reply(note('Only the two Capeify owners can approve or decline credit giveaways.'));
+    const gid = Number(id.split(':')[2]);
+    const approve = id.startsWith('gw:cr_ok:');
+    const g = giveaways.get(gid);
+    if (!g || g.credit_status !== 'pending_approval') return interaction.reply(note('That giveaway was already decided.'));
+    if (!approve) {
+      db.prepare(`UPDATE giveaways SET ended = 1, credit_status = 'declined', credit_approved_by = ?, credit_approved_at = ? WHERE id = ?`).run(uid, Date.now(), gid);
+      return interaction.update(asEdit(new Card().text(`Credit giveaway #${gid} (**${g.prize}**) **declined** by <@${uid}>.`).payload()));
+    }
+    const total = g.credit_cents * g.winners;
+    const funded = creditLedger.fundGiveaway({ txKey: `giveaway-fund:${gid}`, giveawayId: gid, ownerId: uid, totalCents: total, note: `Giveaway #${gid}: ${g.prize}` });
+    if (!funded.ok) return interaction.reply(note(`Could not fund giveaway: ${funded.error}`));
+    db.prepare(`UPDATE giveaways SET credit_status = 'funded', credit_approved_by = ?, credit_approved_at = ? WHERE id = ?`).run(uid, Date.now(), gid);
+    await postGiveawayMessage(interaction.client, giveaways.get(gid));
+    await guild.log(interaction.client, new Card().text(`<@${uid}> approved & funded credit giveaway #${gid} (**${usd(total)}** total).`).payload(), 'credit');
+    return interaction.update(asEdit(new Card().text(`Credit giveaway #${gid} (**${g.prize}**, ${usd(total)} total) **approved & started** by <@${uid}>.`).payload()));
+  }
+
   if (id.startsWith('gw:enter:')) {
     const g = giveaways.get(Number(id.split(':')[2]));
     if (!g || g.ended) return interaction.reply(note(t('common.error')));
@@ -405,5 +553,5 @@ async function handle(interaction) {
 
 module.exports = { ensureCapeRoles,
   welcomePanel, rolesPanel, capeRole, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel, golemheroPanel, showdownPanel, rememberService, refreshServices,
-  middlemanFee, startGiveaway, endGiveaways, checkTagEntries, handle, giveawayCard, ticketButtons,
+  middlemanFee, startGiveaway, cancelGiveaway, rerollGiveaway, endGiveaways, checkTagEntries, handle, giveawayCard, ticketButtons,
 };

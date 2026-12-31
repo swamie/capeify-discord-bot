@@ -74,6 +74,11 @@ const maxCustom = () => Math.max(SHOP.maxCustomQuantity || 25, SHOP.maxQuantity)
 const cardFits = (coinId, totalCents) => !cards.isCard(coinId) || cards.allowed(totalCents);
 const cardLimits = () => t('shop.card_limits', { min: usd(cards.minCents()), max: usd(cards.maxCents()) });
 
+const creditConfig = require('../credit/config');
+const creditLedger = require('../credit/ledger');
+const pendingCreditConfirm = new Map(); // userId -> { pid, qty, totalCents, nonce, at }
+let creditConfirmSeq = 0;
+
 function chooser(userId, pid) {
   const p = products.get(pid);
   const st = picks.get(userId) || {};
@@ -106,8 +111,37 @@ function chooser(userId, pid) {
     card.text(t(cards.isCard(st.coin) ? 'shop.summary_card' : 'shop.summary', { qty: st.qty, name: p.label, sub: usdExact(sub), fee: usdExact(buyerFee(sub)), pct: feePercent(), feemin, total: usdExact(withFee(sub)), coin: coinById(st.coin)?.label || st.coin }));
   }
   if (cardRefused) card.text(cardLimits());
-  card.row(go);
+  const actionBtns = [go];
+  if (creditConfig.canUse(userId, 'buying')) {
+    const wallet = creditLedger.getWallet(userId);
+    const total = st.qty ? withFee(subFor(st.qty)) : null;
+    if (wallet.available_cents > 0 || creditConfig.canUse(userId, 'giftCards')) {
+      card.text(`**Capeify Credit:** ${usdExact(wallet.available_cents)} available${wallet.reserved_cents ? ` (${usdExact(wallet.reserved_cents)} reserved)` : ''}`);
+    }
+    if (!wallet.frozen && total != null && wallet.available_cents >= total) {
+      actionBtns.push(button(`shop:credit:${pid}`, 'Pay with Capeify Credit', ButtonStyle.Primary));
+    }
+  }
+  card.row(...actionBtns);
   return card.payload({ ephemeral: true });
+}
+
+function creditConfirmCard(userId, pid, qty, totalCents, wallet, nonce) {
+  const p = products.get(pid);
+  const left = wallet.available_cents - totalCents;
+  return new Card()
+    .text(`### Pay with Capeify Credit`)
+    .text([
+      `**Item:** ${qty}x ${p?.label || 'cape'}`,
+      `**Price:** ${usdExact(totalCents)}`,
+      `**Your balance:** ${usdExact(wallet.available_cents)}`,
+      `**Left after:** ${usdExact(left)}`,
+    ].join('\n'))
+    .row(
+      button(`shop:creditgo:${pid}:${nonce}`, 'Confirm & Pay', ButtonStyle.Success),
+      button(`shop:creditback:${pid}`, 'Back', ButtonStyle.Secondary),
+    )
+    .payload({ ephemeral: true });
 }
 
 function qtyModal(pid, max) {
@@ -310,6 +344,96 @@ async function openOrderNow(interaction, pid) {
   picks.delete(interaction.user.id);
   refreshShop(interaction.client);
   return interaction.editReply(asEdit(note(t('shop.order_opened', { channel: `<#${channel.id}>` }))));
+}
+
+async function openCreditOrder(interaction, pid, nonce) {
+  const uid = interaction.user.id;
+  if (opening.has(uid)) return interaction.reply(note(t('shop.order_setting_up')));
+  const pending = pendingCreditConfirm.get(uid);
+  if (!pending || pending.pid !== pid || pending.nonce !== nonce || Date.now() - pending.at > 10 * 60000) {
+    return interaction.update(asEdit(note('That confirmation expired. Open the shop picker again.')));
+  }
+  pendingCreditConfirm.delete(uid);
+  if (!creditConfig.canUse(uid, 'buying')) return interaction.update(asEdit(note('Capeify Credit buying is currently switched off.')));
+  if (!guild.ready()) return interaction.update(asEdit(note(t('common.not_setup'))));
+  if (shopSwitch.paused()) return interaction.update(asEdit(note(t('shop.paused'))));
+  const open = await liveOpenOrder(interaction.client, uid);
+  if (open?.setup) return interaction.update(asEdit(note(t('shop.order_setting_up'))));
+  if (open?.held) return interaction.update(asEdit(note(t('shop.order_held', { id: open.id }))));
+  if (open) {
+    return interaction.update(asEdit(new Card().text(t('shop.pending_order', { channel: `<#${open.channel_id}>` }))
+      .row(button(`order:cancel:${open.id}`, t('order.cancel_button'), ButtonStyle.Secondary)).payload()));
+  }
+
+  opening.add(uid);
+  try {
+    await interaction.update(asEdit(note('Checking codes and completing your Capeify Credit order…')));
+    let reserved;
+    try {
+      reserved = orders.reserveCreditOrder(uid, pid, pending.qty, SHOP.reserveMinutes, { maxTotalCents: pending.totalCents });
+    } catch (e) {
+      if (e.creditError?.error === 'insufficient_balance') return interaction.editReply(asEdit(note('Your Capeify Credit balance is no longer enough for this order.')));
+      if (e.creditError?.error === 'wallet_frozen' || e.creditError?.error === 'global_frozen') return interaction.editReply(asEdit(note('Capeify Credit is currently frozen for your account.')));
+      throw e;
+    }
+    if (reserved.priceChanged) {
+      return interaction.editReply(asEdit(note(`The price changed to **${usdExact(reserved.total_cents)}**. Open the picker again to confirm the new total.`)));
+    }
+    if (reserved.error || !reserved.order) {
+      const msg = reserved.error === 'paused' ? t('shop.paused')
+        : reserved.error === 'open_order' ? t('shop.order_setting_up')
+          : reserved.error === 'self_buy' ? 'You cannot buy your own listings with Capeify Credit.'
+            : noStockText(pid, uid);
+      return interaction.editReply(asEdit(note(msg)));
+    }
+    const o = reserved.order;
+    // Check 1 of 2: verify codes before opening ticket/capturing credit.
+    let first;
+    try {
+      first = await screenOrder(interaction.client, o, true, { maxTotalCents: o.total_cents });
+    } catch (e) {
+      console.error('openCreditOrder check', e);
+      first = { ok: false };
+    }
+    if (!first.ok) {
+      orders.release(o.id, 'cancelled');
+      picks.delete(uid);
+      refreshShop(interaction.client);
+      const msg = first.priceChanged
+        ? `The cheapest code failed our check and the next one brings the total to **${usdExact(first.total_cents)}**. Your Capeify Credit was returned automatically.`
+        : `A code failed our check and there is no stock left. Your **${usdExact(o.credit_cents)}** Capeify Credit was returned automatically.`;
+      return interaction.editReply(asEdit(note(msg)));
+    }
+    let channel;
+    try {
+      channel = await guild.openTicket(interaction.guild, `order-${o.id}-${interaction.user.username}`, [uid]);
+      orders.update(o.id, { provider: 'credit', channel_id: channel.id, pay_seen_at: Date.now() });
+      const msg = await channel.send(orderCard(orders.get(o.id), 'order.status_confirming').payload());
+      orders.update(o.id, { message_id: msg.id, last_status: 'confirming' });
+    } catch (e) {
+      console.error('openCreditOrder ticket', e);
+      orders.release(o.id, 'cancelled');
+      if (channel) await channel.delete().catch(() => {});
+      picks.delete(uid);
+      refreshShop(interaction.client);
+      return interaction.editReply(asEdit(note('Could not open your order ticket. Your Capeify Credit was returned automatically.')));
+    }
+    const went = await deliver(interaction.client, o.id);
+    if (went !== 'delivered') {
+      // On a full-credit order, if code check 2 fails / no stock, return exact credit automatically.
+      const cur = orders.get(o.id);
+      if (cur && cur.status === 'pending' && cur.crypto_cents === 0) {
+        orders.release(o.id, 'cancelled');
+        await editOrderCard(interaction.client, orders.get(o.id), 'order.status_cancelled');
+        await channel.send({ ...new Card().text(`Could not complete delivery (${went}). Your **${usdExact(cur.credit_cents)}** Capeify Credit has been returned automatically.`).payload(), allowedMentions: { users: [uid] } }).catch(() => {});
+      }
+    }
+    picks.delete(uid);
+    refreshShop(interaction.client);
+    return interaction.editReply(asEdit(note(t('shop.order_opened', { channel: `<#${channel.id}>` }))));
+  } finally {
+    opening.delete(uid);
+  }
 }
 
 // ---------- delivery ----------
@@ -524,6 +648,10 @@ async function deliver(client, orderId, { force = false, still = null } = {}) {
   const res = orders.fulfill(orderId);
   if (!res) return 'done';
   const o = res.order;
+  if (res.selfBuy || res.creditReleased || res.creditFailed) {
+    await holdForStaff(client, o, res.selfBuy ? 'supplier attempted to buy own listing with credit' : 'credit reservation could not be captured');
+    return 'held';
+  }
   if (res.short) {
     await holdForStaff(client, o, NO_STOCK);
     return 'short';
@@ -1106,6 +1234,29 @@ async function handle(interaction) {
     return interaction.reply(chooser(uid, pid));
   }
   if (id.startsWith('shop:go:')) return openOrder(interaction, Number(id.split(':')[2]));
+  if (id.startsWith('shop:credit:')) {
+    const pid = Number(id.split(':')[2]);
+    const st = picks.get(uid);
+    if (!st || st.pid !== pid || !st.qty) return interaction.update(asEdit(chooser(uid, pid)));
+    if (!creditConfig.canUse(uid, 'buying')) return interaction.reply(note('Capeify Credit buying is currently switched off.'));
+    const avail = products.cheapest(pid, st.qty, uid);
+    if (avail.length < st.qty) return interaction.update(asEdit(note(noStockText(pid, uid))));
+    const total = withFee(avail.reduce((s, c) => s + c.price_cents, 0));
+    const wallet = creditLedger.getWallet(uid);
+    if (wallet.frozen) return interaction.reply(note('Your Capeify Credit wallet is currently frozen.'));
+    if (wallet.available_cents < total) return interaction.reply(note(`Not enough Capeify Credit (${usdExact(wallet.available_cents)} available, need ${usdExact(total)}).`));
+    const nonce = String(++creditConfirmSeq);
+    pendingCreditConfirm.set(uid, { pid, qty: st.qty, totalCents: total, nonce, at: Date.now() });
+    return interaction.update(asEdit(creditConfirmCard(uid, pid, st.qty, total, wallet, nonce)));
+  }
+  if (id.startsWith('shop:creditback:')) {
+    pendingCreditConfirm.delete(uid);
+    return interaction.update(asEdit(chooser(uid, Number(id.split(':')[2]))));
+  }
+  if (id.startsWith('shop:creditgo:')) {
+    const [, , pid, nonce] = id.split(':');
+    return openCreditOrder(interaction, Number(pid), nonce);
+  }
 
   const [scope, action, raw] = id.split(':');
   if (scope === 'order') {

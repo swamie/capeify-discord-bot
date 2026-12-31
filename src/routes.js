@@ -6,6 +6,7 @@ const funds = require('./features/funds');
 const trust = require('./features/trust');
 const tokens = require('./features/tokens');
 const verify = require('./features/verify');
+const credit = require('./features/credit');
 
 const ROUTES = [
   ['shop:', shop.handle],
@@ -24,6 +25,7 @@ const ROUTES = [
   ['vet:', trust.handle],
   ['tokens:', tokens.handle],
   ['verify:', verify.handle],
+  ['cr:', credit.handle],
 ];
 
 const routeFor = (customId) => ROUTES.find(([p]) => customId.startsWith(p))?.[1] || null;
