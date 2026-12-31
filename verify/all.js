@@ -4,7 +4,7 @@
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
-const CHECKS = ['orders', 'stock', 'payments', 'staff', 'restart', 'credit'];
+const CHECKS = ['orders', 'stock', 'payments', 'staff', 'restart', 'credit', 'split'];
 const results = CHECKS.map((c) => {
   const t0 = Date.now();
   console.log(`\n=== verify:${c} ===`);

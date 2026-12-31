@@ -370,6 +370,32 @@ const orders = {
       return { order: orders.get(id), hasGiftcard: res.hasGiftcard };
     });
   },
+  /** Reserves codes and partial credit atomically for a credit + crypto split order. */
+  reserveSplitOrder(userId, productId, qty, coinId, creditCents, holdMinutes, extra = {}) {
+    return tx(() => {
+      if (shopSwitch.paused()) return { error: 'paused' };
+      if (db.prepare(`SELECT 1 FROM orders WHERE user_id = ? AND status = 'pending'`).get(userId)) return { error: 'open_order' };
+      const picks = cheapestOf([{ productId, quantity: qty }], userId);
+      if (!picks) return { error: 'no_stock' };
+      if (picks.some((c) => c.supplier_id === userId)) return { error: 'self_buy' };
+      const sub = picks.reduce((s, c) => s + c.price_cents, 0);
+      const fee = buyerFee(sub, extra.feeDiscount || 0);
+      const total = sub + fee;
+      if (extra.maxTotalCents != null && total > extra.maxTotalCents) return { priceChanged: true, total_cents: total };
+      if (!Number.isSafeInteger(creditCents) || creditCents <= 0 || creditCents >= total) return { error: 'bad_split' };
+      const cryptoCents = total - creditCents;
+      const t = now();
+      const id = db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, fee_cents, fee_discount, coin, created_at, expires_at, source, credit_cents, crypto_cents, credit_state, credit_has_giftcard)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'discord', ?, ?, 'reserved', 0)`).run(userId, productId, picks.length, total, fee, extra.feeDiscount || 0, coinId, t, t + holdMinutes * 60000, creditCents, cryptoCents).lastInsertRowid;
+      const upd = db.prepare(`UPDATE codes SET status = 'reserved', order_id = ? WHERE id = ? AND status = 'available'`);
+      for (const p of picks) if (!upd.run(id, p.id).changes) throw new Error('race');
+      const creditLedger = require('./credit/ledger');
+      const res = creditLedger.reserveForOrder({ txKey: `order-reserve:${id}`, userId, orderId: id, amountCents: creditCents });
+      if (!res.ok) throw Object.assign(new Error(res.error || 'credit_reserve_failed'), { creditError: res });
+      db.prepare('UPDATE orders SET credit_has_giftcard = ? WHERE id = ?').run(res.hasGiftcard ? 1 : 0, id);
+      return { order: orders.get(id), hasGiftcard: res.hasGiftcard };
+    });
+  },
   release(id, status, { unpaid = false } = {}) {
     return tx(() => {
       const ended = db.prepare(`UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'
@@ -395,6 +421,7 @@ const orders = {
     return tx(() => {
       const o = orders.get(id);
       if (!o || !['expired', 'cancelled', 'paid_no_stock'].includes(o.status) || reservedOf(id).length) return false;
+      if ((o.credit_cents || 0) > 0) return false; // never reuse credit that was already released
       const picks = orders.cheapestFor(o);
       if (!picks) return false;
       if (wouldOverpay(picks, o)) return false;

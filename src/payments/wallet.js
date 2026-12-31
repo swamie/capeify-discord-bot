@@ -436,13 +436,14 @@ const wallet = {
   name: 'wallet',
   qrFile,
   async create(order, coin) {
+    const dueCents = (order.crypto_cents || 0) > 0 ? order.crypto_cents : order.total_cents;
     let address;
     let units;
     let paymentId;
     if (coin.kind === 'utxo') {
       const xpub = env(CHAINS[coin.chain].env);
       if (!xpub) throw new Error(`${CHAINS[coin.chain].env} is missing from .env`);
-      units = toUnits(order.total_cents, await usdPrice(coin), coin.decimals);
+      units = toUnits(dueCents, await usdPrice(coin), coin.decimals);
       const index = nextIndex(coin.chain);
       address = deriveAddress(coin.chain, xpub, index);
       paymentId = `${coin.id}:${index}:${units}`;
@@ -450,7 +451,7 @@ const wallet = {
       const envKey = coin.kind === 'sol' ? 'SOL_ADDRESS' : 'ETH_ADDRESS';
       address = env(envKey);
       if (!address) throw new Error(`${envKey} is missing from .env`);
-      const base = toUnits(order.total_cents, await usdPrice(coin), coin.decimals);
+      const base = toUnits(dueCents, await usdPrice(coin), coin.decimals);
       ({ units, paymentId } = claimAmount(order, coin, base));
     }
     const uri = payUri(coin, address, units);

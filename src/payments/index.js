@@ -25,8 +25,9 @@ const nowpayments = {
     return data;
   },
   async create(order, coin) {
+    const dueCents = (order.crypto_cents || 0) > 0 ? order.crypto_cents : order.total_cents;
     const p = await this.call('POST', '/payment', {
-      price_amount: order.total_cents / 100,
+      price_amount: dueCents / 100,
       price_currency: 'usd',
       pay_currency: coin.nowpayments,
       order_id: `order-${order.id}`,
@@ -68,9 +69,10 @@ const nowpayments = {
 const manual = {
   name: 'manual',
   async create(order, coin) {
+    const dueCents = (order.crypto_cents || 0) > 0 ? order.crypto_cents : order.total_cents;
     const address = config.manualWallets[coin.id];
     if (!address) throw new Error(`No wallet set for ${coin.label} in config.json manualWallets`);
-    return { paymentId: null, address, amount: `${(order.total_cents / 100).toFixed(2)} USD worth of`, url: null };
+    return { paymentId: null, address, amount: `${(dueCents / 100).toFixed(2)} USD worth of`, url: null };
   },
   async check() {
     return 'waiting';
