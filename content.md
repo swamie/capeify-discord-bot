@@ -2845,3 +2845,30 @@ Need help? Message us on Discord ({discord}) or reply to support@capeify.com wit
 
 ## web.order_summary_qty
 Quantity: {qty}
+
+
+# Capeify Credit (draft text — review before enabling)
+
+## credit.tos
+**Capeify Credit**
+- 1 Capeify Credit = $1.00 USD, stored in whole cents.
+- Capeify Credit can only be spent on Capeify. It cannot be withdrawn, exchanged, or converted into cryptocurrency, cash, or supplier earnings under any circumstances.
+- Gift card top-ups are irreversible once redeemed. Only submit gift cards you purchased yourself; cards bought at someone else's request are likely a scam.
+- If a gift card is later cancelled or reported stolen, any remaining credit from it (including credit gifted to others) and unpaid supplier shares linked to it will be frozen.
+- Refunds on orders paid with Capeify Credit return as Capeify Credit. Split credit + crypto orders return the credit portion as credit and follow normal crypto refund rules for the crypto portion (never exceeding the crypto sent).
+
+## credit.faq
+**What is Capeify Credit?**
+A store balance (1 credit = $1 USD) you can top up with supported gift cards, receive from friends with `/pay`, win in giveaways, or convert from supplier earnings.
+
+**Can I cash out Capeify Credit to crypto or cash?**
+No. Capeify Credit can only be spent at Capeify.
+
+**How do gift card top-ups work?**
+Use `/topup` or the Top up button in `/balance` to get a private 15-minute link on capeify.com. Never paste a gift card code in Discord. An owner checks and redeems the card, then your USD balance is added at the locked rate (rounded down to the cent).
+
+**How do refunds and help work?**
+If a code on a credit order fails or has no stock, your exact credit is returned automatically. If a gift card is rejected as already used or invalid, use the **Get help** button in your DM to open a support ticket with your reference number (never paste the code).
+
+## credit.payment_note
+You can pay with **Capeify Credit** (full balance or credit + crypto) or directly with **crypto** for instant checkout.

@@ -17,6 +17,7 @@
     "verify:credit": "node verify/credit/run.js",
     "verify:split": "node verify/split/run.js",
     "verify:conversion": "node verify/conversion/run.js",
+    "verify:giftcards": "node verify/giftcards/run.js",
     "store:preview": "node scripts/store-preview.js"
   },
   "dependencies": {

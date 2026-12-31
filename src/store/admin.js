@@ -179,6 +179,25 @@ function createAdmin(hooks, { send, json, readJson, sameOrigin }) {
     const p = url.pathname;
     if (req.method === 'POST') {
       if (!req.headers.origin || !sameOrigin(req)) return bad(res, 'forbidden', 'This can only be sent from the dashboard.', 403);
+      if (p === '/api/admin/credit/balance-used') {
+        const gc = require('../credit/giftcards');
+        const creditConfig = require('../credit/config');
+        const ownerId = [...creditConfig.ownerIds()][0];
+        if (!ownerId) return bad(res, 'no_owners', 'CREDIT_OWNER_IDS is not configured.', 403);
+        const r = gc.markBalanceUsed(ownerId);
+        return json(res, r.ok ? 200 : 400, r);
+      }
+      if (p === '/api/admin/credit/stolen') {
+        const gc = require('../credit/giftcards');
+        const creditConfig = require('../credit/config');
+        const ownerId = [...creditConfig.ownerIds()][0];
+        if (!ownerId) return bad(res, 'no_owners', 'CREDIT_OWNER_IDS is not configured.', 403);
+        const body = await readJson(req, 4096);
+        const topupId = Number(body?.topupId);
+        if (!Number.isInteger(topupId) || topupId <= 0) return bad(res, 'bad_topup', 'Invalid gift card ID.');
+        const r = gc.markStolen(topupId, ownerId, String(body?.reason || 'Marked stolen on owner dashboard').slice(0, 300));
+        return json(res, r.ok ? 200 : 400, r);
+      }
       if (!Object.hasOwn(POSTS, p)) return json(res, 404, { error: 'not_found' });
       const body = await readJson(req, MAX_CODES_BYTES * 2); // line breaks take two bytes in JSON
       const cape = Number.isInteger(body?.productId) && products.get(body.productId);
@@ -189,6 +208,12 @@ function createAdmin(hooks, { send, json, readJson, sameOrigin }) {
     if (p === '/api/admin/report') return getReport(res, url.searchParams);
     if (p === '/api/admin/stock') return getStock(res);
     if (p === '/api/admin/orders') return getOrders(res, url.searchParams);
+    if (p === '/api/admin/credit') {
+      const gc = require('../credit/giftcards');
+      const data = gc.dashboardStats();
+      const recent = await Promise.all(data.recentGiftCards.map(async ({ user_id, ...rest }) => ({ ...rest, buyer: await nameOf(user_id) })));
+      return json(res, 200, { ...data, recentGiftCards: recent });
+    }
     const job = p.startsWith('/api/admin/jobs/') && jobs.get(p.slice('/api/admin/jobs/'.length));
     if (job) return json(res, 200, { state: job.state, done: job.done, total: job.total, result: job.result });
     return json(res, 404, { error: 'not_found' });

@@ -575,7 +575,61 @@
   $('newer').addEventListener('click', () => loadOrders(page - 1));
   $('older').addEventListener('click', () => loadOrders(page + 1));
 
+  // ---------- Capeify Credit & Gift Cards ----------
+  async function loadCredit() {
+    try {
+      const { data } = await api('credit');
+      const circ = (data.circulation?.available || 0) + (data.circulation?.reserved || 0);
+      fill('credit-tiles',
+        tile('Credit in circulation', money(circ), null, { extra: `${money(data.circulation?.available || 0)} avail · ${money(data.circulation?.reserved || 0)} reserved` }),
+        tile('Total credit spent', money(data.spentTotalCents || 0), null),
+        tile('Awarded credit spent (cost)', money(data.awardedSpentCents || 0), null, { extra: 'Real money cost from awards & giveaways' }),
+        tile('Gift cards waiting', `${num(data.gcWaiting?.n || 0)} (${money(data.gcWaiting?.cents || 0)})`, null),
+        tile('Gift card intake vs cap', `${money(data.intakeUsedCents || 0)} / ${money(data.intakeCapCents || 0)}`, null, { extra: (data.gcSinceReset || []).map((r) => `${r.card_type}: ${money(r.usd_cents)}`).join(', ') || 'None since reset' }),
+        tile('Crypto owed to suppliers', money(data.totalSupplierCryptoOwed || 0), null, { extra: `Credit exposure: ${money(data.creditExposureCents || 0)}` }),
+      );
+      const warnEl = $('credit-warn');
+      if (data.switches?.globalFrozen) {
+        warnEl.textContent = `Capeify Credit is FROZEN: ${data.switches.globalFrozenReason || 'manual freeze'}`;
+        warnEl.hidden = false;
+      } else if (data.cryptoCoverWarning) {
+        warnEl.textContent = `Reminder: ${money(data.intakeUsedCents)} sits in gift cards while suppliers are owed ${money(data.totalSupplierCryptoOwed)} in crypto. Ensure crypto reserves cover payouts.`;
+        warnEl.hidden = false;
+      } else {
+        warnEl.hidden = true;
+      }
+      fill('credit-sources', data.bySource?.length
+        ? table(['Credit source', { text: 'Total minted', right: true }], data.bySource.map((s) => [s.source, money(s.cents)]))
+        : el('p', 'none', 'No credit minted yet.'));
+      fill('credit-gc-list', data.recentGiftCards?.length
+        ? table(['Ref', 'Buyer', 'Card', 'Ends', { text: 'Credit', right: true }, 'Status', 'Action'], data.recentGiftCards.map((g) => {
+          const btn = g.status === 'credited' && !g.stolen_at
+            ? (() => {
+              const b = el('button', '', 'Mark stolen');
+              b.type = 'button';
+              b.addEventListener('click', async () => {
+                if (!confirm(`Mark ${g.ref} as stolen/cancelled and freeze remaining credit + unpaid supplier shares?`)) return;
+                await api('credit/stolen', { topupId: g.id, reason: 'Marked stolen from owner dashboard' });
+                loadCredit();
+              });
+              return b;
+            })()
+            : { text: g.stolen_at ? 'Stolen' : '-', soft: true };
+          return [g.ref, g.buyer, g.card_type, `…${g.code_last4}`, money(g.credit_cents), g.stolen_at ? 'stolen' : g.status, btn];
+        }))
+        : el('p', 'none', 'No gift card top-ups yet.'));
+    } catch (e) {
+      banner('credit', e.message);
+    }
+  }
+  $('gc-balance-used')?.addEventListener('click', async () => {
+    if (!confirm('Reset the $200 gift card intake counter (Balance used)?')) return;
+    await api('credit/balance-used', {});
+    loadCredit();
+  });
+
   loadReport();
   loadStock().catch((e) => banner('stock', e.message));
   loadOrders(1);
+  loadCredit();
 })();

@@ -313,6 +313,74 @@
     "ownerAwardDailyCapUsd": 500,
     "minCryptoRemainderUsd": 1,
     "supplierConversionMinUsd": 5,
-    "supplierConversionMaxUsd": 1000
+    "supplierConversionMaxUsd": 1000,
+    "giftCards": {
+      "minCardUsd": 5,
+      "maxCardUsd": 100,
+      "dailyUserLimitUsd": 100,
+      "monthlyUserLimitUsd": 300,
+      "maxPendingPerUser": 2,
+      "badCodeStrikeLimit": 3,
+      "badCodeLockHours": 24,
+      "totalIntakeCapUsd": 200,
+      "sessionExpiryMinutes": 15,
+      "escalateOwner2Minutes": 30,
+      "claimRemindMinutes": 60,
+      "fxFallbackMaxHours": 24,
+      "quietHours": {
+        "enabled": false,
+        "startHourUtc": 23,
+        "endHourUtc": 7
+      },
+      "scamWarning": "Only send a gift card you bought yourself. If someone told you to buy one to pay them, it's a scam. Staff will never ask for a code in a DM.",
+      "types": [
+        {
+          "id": "amazon_uk",
+          "name": "Amazon UK",
+          "logo": "amazon",
+          "country": "GB",
+          "currency": "GBP",
+          "mode": "assisted",
+          "enabled": true,
+          "codeRegex": "^[A-Z0-9]{14,15}$",
+          "allowedValues": [5, 10, 15, 20, 25, 50, 75],
+          "minUsd": 5,
+          "maxUsd": 100,
+          "guideText": "Enter your Amazon UK (GBP) claim code. An owner will redeem it and add the USD value to your Capeify Credit.",
+          "whereToBuy": "Buy directly from Amazon UK (amazon.co.uk) or an Amazon-approved UK retailer. Amazon's terms require this and Amazon can cancel cards bought elsewhere."
+        },
+        {
+          "id": "deliveroo_uk",
+          "name": "Deliveroo UK",
+          "logo": "deliveroo",
+          "country": "GB",
+          "currency": "GBP",
+          "mode": "assisted",
+          "enabled": true,
+          "codeRegex": "^[A-Z0-9]{12,20}$",
+          "allowedValues": [5, 10, 15, 20, 25, 50, 75],
+          "minUsd": 5,
+          "maxUsd": 100,
+          "guideText": "Enter your Deliveroo UK (GBP) gift card code. An owner will redeem it and add the USD value to your Capeify Credit.",
+          "whereToBuy": "You can buy Deliveroo UK gift cards from https://www.g2a.com/deliveroo-gift-card-15-gbp-deliveroo-key-united-kingdom-i10000336862020 (note: sellers there set their own prices, so a card can cost more than the credit it gives)."
+        },
+        {
+          "id": "rewarble",
+          "name": "Rewarble",
+          "logo": "rewarble",
+          "country": "GLOBAL",
+          "currency": "USD",
+          "mode": "auto",
+          "adapter": "rewarble",
+          "enabled": false,
+          "codeRegex": "^[A-Z0-9]{16,32}$",
+          "allowedValues": [5, 10, 15, 20, 25, 50, 100],
+          "minUsd": 5,
+          "maxUsd": 100,
+          "guideText": "Example automated gift card adapter (switched off). See docs.rewarble.com/client/overview.",
+          "whereToBuy": "Buy from an authorised Rewarble reseller."
+        }
+      ]
+    }
   }
 }
