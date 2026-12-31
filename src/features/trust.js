@@ -313,11 +313,37 @@ async function sendToBuyer(client, o, card) {
   if (u) await u.send(card.payload()).catch(() => {});
 }
 
-/** Tells the buyer a refund is coming and puts it in staff-actions. A website buyer reads it on their order page. */
-async function refundOwed(client, o, cents) {
+/** Tells the buyer a refund is coming and puts it in staff-actions. Credit portions return automatically as credit. */
+async function refundOwed(client, o, cents, { codeId = null, actorId = null } = {}) {
+  const creditTotal = o.credit_cents || 0;
+  if (creditTotal > 0) {
+    const creditLedger = require('../credit/ledger');
+    const orderCreditLeft = db.prepare(`SELECT COALESCE(SUM(amount_cents), 0) s FROM credit_ledger WHERE account = ?`).get(`order:${o.id}`).s;
+    const creditBack = Math.min(cents, orderCreditLeft);
+    const cryptoBack = Math.min(Math.max(0, cents - creditBack), o.crypto_cents || 0);
+    if (creditBack > 0) {
+      creditLedger.refundOrder({
+        txKey: `order-refund:${o.id}:code:${codeId || 'manual'}`,
+        userId: o.user_id,
+        orderId: o.id,
+        amountCents: creditBack,
+        actorId,
+        note: `Refund for order #${o.id}${codeId ? ` code #${codeId}` : ''}`,
+      });
+      await guild.log(client, new Card().text(`Refunded **${usd(creditBack)}** Capeify Credit to ${buyerTag(o.user_id)} for order #${o.id}.`).payload(), 'credit');
+    }
+    if (cryptoBack > 0) {
+      await sendToBuyer(client, o, new Card().text(`We returned **${usd(creditBack)}** to your Capeify Credit balance. Staff will refund the remaining **${usd(cryptoBack)}** in **${o.coin.toUpperCase()}**.`));
+      await guild.log(client, new Card().text(`Order #${o.id}: returned **${usd(creditBack)}** Capeify Credit automatically. Send ${buyerTag(o.user_id)} the remaining crypto refund of **${usd(cryptoBack)}** in ${o.coin.toUpperCase()} (max crypto paid on this order: ${usd(o.crypto_cents)}).`).payload(), 'actions');
+    } else {
+      await sendToBuyer(client, o, new Card().text(`We returned **${usd(creditBack)}** to your Capeify Credit balance for order #${o.id}.`));
+    }
+    return { creditBack, cryptoBack };
+  }
   await sendToBuyer(client, o, new Card().text(t(cards.isCard(o.coin) ? 'report.refund_buyer_card' : 'report.refund_buyer', { amount: usd(cents) })));
   const reach = o.source === 'web' ? `\nThe bot can't message them. Their order page says they are owed a refund and to join the Discord with order number #${o.id}. Ask for a screenshot of that page before you pay, so you know it's them.` : '';
   await guild.log(client, new Card().text(`Send ${buyerTag(o.user_id)} a refund of **${usd(cents)}** for order #${o.id} ${cards.isCard(o.coin) ? "in the card company's dashboard, back to the card they paid with. Don't send crypto for it" : `from the wallet, in the coin they paid with (${o.coin.toUpperCase()})`}.${reach}`).payload(), 'actions');
+  return { creditBack: 0, cryptoBack: cents };
 }
 
 /** A report whose button press never finished. Opens it again, or closes it if the code was already taken back. */
@@ -406,8 +432,10 @@ async function settleReport(interaction, action, id, r) {
       codes.oweRefund(code.id);
       back = trust.clawBack(code.id);
     }
-    await refundOwed(interaction.client, o, code.price_cents);
-    line = `Refund owed: ${usd(code.price_cents)}${back.cents ? ` (${usd(back.cents)} taken back from the supplier's ${back.from})` : ''}`;
+    const refunded = await refundOwed(interaction.client, o, code.price_cents, { codeId: code.id, actorId: by });
+    line = refunded.creditBack > 0
+      ? `Refunded ${usd(refunded.creditBack)} Capeify Credit${refunded.cryptoBack ? ` + ${usd(refunded.cryptoBack)} crypto owed` : ''}${back.cents ? ` (${usd(back.cents)} taken back from the supplier's ${back.from})` : ''}`
+      : `Refund owed: ${usd(code.price_cents)}${back.cents ? ` (${usd(back.cents)} taken back from the supplier's ${back.from})` : ''}`;
     badBack = back;
   }
   trust.finishReport(id, action === 'replace' ? 'replaced' : 'refunded');

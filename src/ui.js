@@ -148,7 +148,8 @@ const asEdit = (p) => ({ ...p, flags: V2 });
 /** How a buyer is written in anything staff read. A website buyer has no Discord account, so there is nobody to mention. */
 const buyerTag = (userId) => (String(userId).startsWith('web:') ? 'a website buyer' : `<@${userId}>`);
 
-// Card is known here even while it is switched off, so old card orders keep their name.
-const coinById = (id) => config.coins.find((c) => c.id === id) || (cards.isCard(id) ? cards.CARD : undefined);
+// Card and Capeify Credit are known here even while switched off, so old orders keep their name.
+const CREDIT_METHOD = { id: 'credit', label: 'Capeify Credit', name: 'Store Balance', color: '#6A2BFF', kind: 'credit' };
+const coinById = (id) => config.coins.find((c) => c.id === id) || (cards.isCard(id) ? cards.CARD : id === 'credit' ? CREDIT_METHOD : undefined);
 
 module.exports = { TEXT_LIMIT, capLines, asEdit, Card, button, linkButton, note, banner, usd, parseUsd, usdExact, ACCENT, V2, ButtonStyle, buyerTag, coinById, t };

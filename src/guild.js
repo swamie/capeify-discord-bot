@@ -2,7 +2,7 @@
 const { ChannelType, PermissionFlagsBits, TextDisplayBuilder } = require('discord.js');
 const { setting } = require('./db');
 
-const KEYS = ['vouches', 'tickets', 'supplierTickets', 'staffRole', 'supplierRole', 'staffLog', 'logActions', 'logOrders', 'logSuppliers', 'logSupplierChanges', 'actionsPingRole', 'transcripts', 'tagRole', 'verifiedRole'];
+const KEYS = ['vouches', 'tickets', 'supplierTickets', 'staffRole', 'supplierRole', 'staffLog', 'logActions', 'logOrders', 'logSuppliers', 'logSupplierChanges', 'logCredit', 'actionsPingRole', 'transcripts', 'tagRole', 'verifiedRole'];
 const get = (k) => setting.get(`guild.${k}`);
 const set = (k, v) => setting.set(`guild.${k}`, v);
 const ready = () => get('tickets') && get('staffRole');
@@ -46,7 +46,7 @@ async function openTicket(guild, name, userIds, parent) {
 const CATEGORY_LIMIT = 50; // Discord's limit
 const categoryCount = (guild, id) => (id ? guild.channels.cache?.filter((c) => c.parentId === id).size ?? 0 : 0);
 
-const LOG_KEYS = { actions: 'logActions', orders: 'logOrders', suppliers: 'logSuppliers', changes: 'logSupplierChanges' };
+const LOG_KEYS = { actions: 'logActions', orders: 'logOrders', suppliers: 'logSuppliers', changes: 'logSupplierChanges', credit: 'logCredit' };
 
 function withActionsPing(payload) {
   const role = get('actionsPingRole');

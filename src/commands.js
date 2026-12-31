@@ -59,6 +59,7 @@ const defs = [
       .addChannelOption((o) => o.setName('order_logs').setDescription('Order logs: deliveries and cancels').addChannelTypes(ChannelType.GuildText))
       .addChannelOption((o) => o.setName('supplier_logs').setDescription('Supplier logs: accepted, declined, strikes, bans, money freezes').addChannelTypes(ChannelType.GuildText))
       .addChannelOption((o) => o.setName('supplier_changes').setDescription('Staff view of price changes: who changed what, linked to their desk').addChannelTypes(ChannelType.GuildText))
+      .addChannelOption((o) => o.setName('credit_logs').setDescription('Private staff channel for Capeify Credit logs (awards, /pay, limits, freezes, top-ups)').addChannelTypes(ChannelType.GuildText))
       .addRoleOption((o) => o.setName('staff_actions_ping').setDescription('Role pinged on every new staff-actions post')))
     .addSubcommand((s) => s.setName('show').setDescription('Show current setup'))
     .addSubcommand((s) => s.setName('tagrole').setDescription('Role the bot gives to members wearing the server tag')
@@ -159,7 +160,46 @@ const defs = [
       .addStringOption((o) => o.setName('prize').setDescription('Prize').setRequired(true))
       .addStringOption((o) => o.setName('duration').setDescription('eg 30m, 12h, 3d').setRequired(true))
       .addIntegerOption((o) => o.setName('winners').setDescription('Number of winners').setMinValue(1).setMaxValue(20))
-      .addBooleanOption((o) => o.setName('tag_only').setDescription('Only members wearing the server tag can enter and win'))),
+      .addBooleanOption((o) => o.setName('tag_only').setDescription('Only members wearing the server tag can enter and win'))
+      .addStringOption((o) => o.setName('credit_usd').setDescription('Optional Capeify Credit prize per winner in USD (requires owner approval)')))
+    .addSubcommand((s) => s.setName('cancel').setDescription('Cancel a running giveaway')
+      .addIntegerOption((o) => o.setName('id').setDescription('Giveaway ID').setRequired(true)))
+    .addSubcommand((s) => s.setName('reroll').setDescription('Reroll an ended giveaway')
+      .addIntegerOption((o) => o.setName('id').setDescription('Giveaway ID').setRequired(true))),
+  new SlashCommandBuilder().setName('balance').setDescription('View your Capeify Credit balance, reserved credit, and recent history'),
+  new SlashCommandBuilder().setName('pay').setDescription('Send Capeify Credit to another user as a gift')
+    .addUserOption((o) => o.setName('user').setDescription('Who to send credit to').setRequired(true))
+    .addStringOption((o) => o.setName('amount').setDescription('Amount in USD (e.g. 5 or 12.50)').setRequired(true)),
+  new SlashCommandBuilder().setName('credit').setDescription('Staff & owners: manage Capeify Credit')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addSubcommand((s) => s.setName('give').setDescription('Owners only: manually award Capeify Credit')
+      .addUserOption((o) => o.setName('user').setDescription('Recipient').setRequired(true))
+      .addStringOption((o) => o.setName('amount').setDescription('Amount in USD').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Reason').setRequired(true).setMaxLength(300)))
+    .addSubcommand((s) => s.setName('remove').setDescription('Owners only: remove Capeify Credit to fix a mistake')
+      .addUserOption((o) => o.setName('user').setDescription('User').setRequired(true))
+      .addStringOption((o) => o.setName('amount').setDescription('Amount in USD').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Reason').setRequired(true).setMaxLength(300)))
+    .addSubcommand((s) => s.setName('freeze').setDescription('Staff: freeze a user\'s Capeify Credit wallet')
+      .addUserOption((o) => o.setName('user').setDescription('User').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Reason').setMaxLength(300)))
+    .addSubcommand((s) => s.setName('unfreeze').setDescription('Owners only: unfreeze a user\'s Capeify Credit wallet')
+      .addUserOption((o) => o.setName('user').setDescription('User').setRequired(true)))
+    .addSubcommand((s) => s.setName('limit').setDescription('Owners only: set or reset a user\'s daily /pay limit')
+      .addUserOption((o) => o.setName('user').setDescription('User').setRequired(true))
+      .addStringOption((o) => o.setName('amount').setDescription('Daily limit in USD, or 0 to reset to default').setRequired(true)))
+    .addSubcommand((s) => s.setName('switch').setDescription('Owners only: toggle Capeify Credit feature switches')
+      .addStringOption((o) => o.setName('feature').setDescription('Which switch').setRequired(true).addChoices(
+        { name: 'All of Credit (master)', value: 'master' },
+        { name: 'Buying with credit', value: 'buying' },
+        { name: 'Credit + crypto', value: 'split' },
+        { name: '/pay transfers', value: 'pay' },
+        { name: 'Supplier conversions', value: 'conversion' },
+        { name: 'Gift card top-ups', value: 'giftCards' },
+        { name: 'Global emergency freeze', value: 'global_freeze' },
+      ))
+      .addBooleanOption((o) => o.setName('enabled').setDescription('True = ON, False = OFF').setRequired(true)))
+    .addSubcommand((s) => s.setName('status').setDescription('Owners only: view Capeify Credit switches and ledger check')),
   new SlashCommandBuilder().setName('codes').setDescription('Staff: look up or clear a cape code')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('lookup').setDescription('Where a code is: on sale, sold, flagged, who listed it')
@@ -272,7 +312,7 @@ async function run(interaction) {
     if (gen) setting.set('panelch.general', gen.id);
     const tr = interaction.options.getChannel('transcripts');
     if (tr) guild.set('transcripts', tr.id);
-    for (const [opt, key] of [['staff_actions', 'logActions'], ['order_logs', 'logOrders'], ['supplier_logs', 'logSuppliers'], ['supplier_changes', 'logSupplierChanges']]) {
+    for (const [opt, key] of [['staff_actions', 'logActions'], ['order_logs', 'logOrders'], ['supplier_logs', 'logSuppliers'], ['supplier_changes', 'logSupplierChanges'], ['credit_logs', 'logCredit']]) {
       const c = interaction.options.getChannel(opt);
       if (c) guild.set(key, c.id);
     }
@@ -472,7 +512,7 @@ async function run(interaction) {
       if (r.supplier !== 'house') await suppliers.warnOpenPayouts(interaction.client, r.supplier);
       if (r.error) {
         // Nothing to swap in: the code is flagged and the supplier's share is back, so the buyer is owed a refund.
-        await vet.refundOwed(interaction.client, o, r.bad.price_cents);
+        await vet.refundOwed(interaction.client, o, r.bad.price_cents, { codeId: r.bad.id, actorId: interaction.user.id });
         return interaction.reply(note(`There's no other code at that price or less, so the buyer is owed a refund of ${usd(r.bad.price_cents)}. ${o.source === 'web' ? `They haven't been messaged, because it's a website order. Reach them through the Discord by order number: their order page says they are owed a refund and to give #${o.id}. It's in staff-actions too.` : "They've been told, and it's in staff-actions."}${r.clawed ? " The supplier's share was taken back." : ''}`));
       }
       // The new code goes to the buyer only (DM + Reveal button, or their order page). Staff never see it.
@@ -486,7 +526,14 @@ async function run(interaction) {
     }
   }
 
-  if (name === 'giveaway') return panels.startGiveaway(interaction);
+  if (name === 'balance') return interaction.reply(require('./features/credit').balanceCard(interaction.user.id));
+  if (name === 'pay') return require('./features/credit').handlePayCommand(interaction);
+  if (name === 'credit') return require('./features/credit').handleCreditCommand(interaction);
+  if (name === 'giveaway') {
+    if (sub === 'cancel') return panels.cancelGiveaway(interaction, interaction.options.getInteger('id'));
+    if (sub === 'reroll') return panels.rerollGiveaway(interaction, interaction.options.getInteger('id'));
+    return panels.startGiveaway(interaction);
+  }
 }
 
 async function autocomplete(interaction) {

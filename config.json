@@ -292,5 +292,24 @@
   "giveaways": {
     "tagBonusEntries": 1,
     "tagRoleSyncMinutes": 30
+  },
+  "credit": {
+    "enabled": false,
+    "testers": [],
+    "buyingEnabled": true,
+    "splitEnabled": false,
+    "payEnabled": true,
+    "conversionEnabled": false,
+    "giftCardsEnabled": false,
+    "maxBalanceUsd": 1000,
+    "payMinUsd": 0.1,
+    "payDailyLimitUsd": 25,
+    "payTierLimitsUsd": [50, 100, 250],
+    "payLimitDeclineCooldownDays": 7,
+    "payMinAccountAgeDays": 30,
+    "payMinServerAgeDays": 7,
+    "giftCardTransferHoldHours": 24,
+    "ownerAwardWarnUsd": 100,
+    "ownerAwardDailyCapUsd": 500
   }
 }
