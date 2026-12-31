@@ -167,6 +167,7 @@ const defs = [
     .addSubcommand((s) => s.setName('reroll').setDescription('Reroll an ended giveaway')
       .addIntegerOption((o) => o.setName('id').setDescription('Giveaway ID').setRequired(true))),
   new SlashCommandBuilder().setName('balance').setDescription('View your Capeify Credit balance, reserved credit, and recent history'),
+  new SlashCommandBuilder().setName('topup').setDescription('Top up your Capeify Credit with a gift card'),
   new SlashCommandBuilder().setName('pay').setDescription('Send Capeify Credit to another user as a gift')
     .addUserOption((o) => o.setName('user').setDescription('Who to send credit to').setRequired(true))
     .addStringOption((o) => o.setName('amount').setDescription('Amount in USD (e.g. 5 or 12.50)').setRequired(true)),
@@ -527,6 +528,7 @@ async function run(interaction) {
   }
 
   if (name === 'balance') return interaction.reply(require('./features/credit').balanceCard(interaction.user.id));
+  if (name === 'topup') return interaction.reply(require('./features/giftcards').topupPickerCard(interaction.user.id));
   if (name === 'pay') return require('./features/credit').handlePayCommand(interaction);
   if (name === 'credit') return require('./features/credit').handleCreditCommand(interaction);
   if (name === 'giveaway') {

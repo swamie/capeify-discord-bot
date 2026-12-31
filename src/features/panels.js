@@ -235,8 +235,8 @@ function parseDuration(s) {
 /** The Giveaway Pings role from the ping panel (roles.buttons in content.md). */
 const giveawayPing = () => pingRoles().find((r) => /giveaway/i.test(r.label))?.id;
 
-async function postGiveawayMessage(client, g) {
-  const ch = await client.channels.fetch(g.channel_id).catch(() => null);
+async function postGiveawayMessage(client, g, channel = null) {
+  const ch = channel || (client && (await client.channels.fetch(g.channel_id).catch(() => null)));
   if (!ch) return null;
   const ping = giveawayPing();
   const card = giveawayCard(g).payload({ allowedMentions: { roles: ping ? [ping] : [] } });
@@ -286,7 +286,7 @@ async function startGiveaway(interaction) {
   }
   const { db } = require('../db');
   db.prepare('UPDATE giveaways SET channel_id = ? WHERE id = ?').run(interaction.channel.id, id);
-  await postGiveawayMessage(interaction.client, giveaways.get(id));
+  await postGiveawayMessage(interaction.client, giveaways.get(id), interaction.channel);
   return interaction.reply(note('Giveaway started.'));
 }
 

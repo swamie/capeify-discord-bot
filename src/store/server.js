@@ -268,7 +268,7 @@ const versionOf = (f) => (STATIC[f] ? `?v=${sha(fs.readFileSync(path.join(PUBLIC
 function page(name) {
   return fs.readFileSync(path.join(PUBLIC, name), 'utf8').replace(/(src|href)="(\/[\w.]+\.(?:js|css))"/g, (_, a, f) => `${a}="${f}${versionOf(f)}"`).replace(/\{\{([a-z0-9_.]+)\}\}/g, (_, k) => esc(content.t(k)));
 }
-const STATIC = { '/app.js': 'application/javascript', '/cape3d.js': 'application/javascript', '/checkout.js': 'application/javascript', '/order.js': 'application/javascript', '/vouches.js': 'application/javascript', '/common.js': 'application/javascript', '/style.css': 'text/css', '/base.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
+const STATIC = { '/app.js': 'application/javascript', '/cape3d.js': 'application/javascript', '/checkout.js': 'application/javascript', '/order.js': 'application/javascript', '/vouches.js': 'application/javascript', '/common.js': 'application/javascript', '/topup.js': 'application/javascript', '/style.css': 'text/css', '/base.css': 'text/css', '/favicon.svg': 'image/svg+xml' };
 
 // ---------- maintenance (config.store.maintenance) ----------
 // Separate from the Discord /maintenance command. Read on every request so it can be flipped without a new server.
@@ -462,11 +462,45 @@ function createStore(hooks) {
         return send(res, 200, fs.readFileSync(path.join(PUBLIC, 'capes', f)), 'image/png', { 'cache-control': 'public, max-age=86400' });
       }
       if (p === '/order') return send(res, 200, page('order.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-store' });
+      if (p === '/topup') return send(res, 200, page('topup.html'), 'text/html; charset=utf-8', { 'cache-control': 'no-store' });
       if (STATIC[p]) return send(res, 200, fs.readFileSync(path.join(PUBLIC, p.slice(1))), STATIC[p], { 'cache-control': 'public, max-age=300' });
       if (p.startsWith('/fonts/')) {
         const f = path.basename(p);
         if (!/^[\w.-]+\.(woff2|otf|ttf)$/.test(f) || !fs.existsSync(path.join(FONTS, f))) return json(res, 404, { error: 'not_found' });
         return send(res, 200, fs.readFileSync(path.join(FONTS, f)), `font/${path.extname(f).slice(1)}`, { 'cache-control': 'public, max-age=86400' });
+      }
+      if (p === '/api/topup/session') {
+        if (limited(ip, 'topup', 30, 60000)) return json(res, 429, { error: 'slow_down' });
+        const gc = require('../credit/giftcards');
+        const fx = require('../credit/fx');
+        const tok = String(req.headers['x-topup-token'] || '');
+        const sess = gc.getSessionByToken(tok);
+        if (!sess) return json(res, 404, { error: 'invalid_session', message: 'This top-up link is invalid.' });
+        if (!sess.used_at && sess.expires_at < Date.now()) return json(res, 410, { error: 'session_expired', message: 'This top-up link expired (15 minutes). Request a new one in Discord.' });
+        const card = gc.cardTypeById(sess.card_type);
+        if (!card) return json(res, 404, { error: 'card_disabled' });
+        const rate = await fx.getUsdRate(card.currency);
+        if (!rate) return json(res, 503, { error: 'fx_unavailable', message: 'Live exchange rate is unavailable right now. Top-ups are temporarily paused.' });
+        const existing = sess.used_at
+          ? db.prepare('SELECT ref, status, COALESCE(actual_credit_cents, credit_cents) creditCents, code_last4 last4, reject_reason rejectReason FROM giftcard_topups WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(sess.user_id)
+          : null;
+        return json(res, 200, {
+          card: { id: card.id, name: card.name, currency: card.currency, allowedValues: card.allowedValues, guideText: card.guideText, whereToBuy: card.whereToBuy },
+          rateMicros: rate.rateMicros,
+          scamWarning: gc.gcConfig().scamWarning,
+          existingTopup: existing,
+        });
+      }
+      if (p === '/api/topup/status') {
+        if (limited(ip, 'topup', 60, 60000)) return json(res, 429, { error: 'slow_down' });
+        const gc = require('../credit/giftcards');
+        const tok = String(req.headers['x-topup-token'] || '');
+        const sess = gc.getSessionByToken(tok);
+        if (!sess) return json(res, 404, { error: 'invalid_session' });
+        const ref = String(url.searchParams.get('ref') || '').trim();
+        const row = gc.getTopupByRef(ref);
+        if (!row || row.user_id !== sess.user_id) return json(res, 404, { error: 'not_found' });
+        return json(res, 200, { ref: row.ref, status: row.status, creditCents: row.actual_credit_cents || row.credit_cents, last4: row.code_last4, rejectReason: row.reject_reason });
       }
       if (p === '/api/catalog') {
         return json(res, 200, {
@@ -501,6 +535,31 @@ function createStore(hooks) {
 
     if (req.method === 'POST') {
       if (!sameOrigin(req)) return json(res, 403, { error: 'forbidden' });
+      if (p === '/api/topup/submit') {
+        if (limited(ip, 'topup_submit', 10, 60000)) return json(res, 429, { error: 'slow_down' });
+        const gc = require('../credit/giftcards');
+        const tok = String(req.headers['x-topup-token'] || '');
+        const body = await readJson(req);
+        const resObj = await gc.submitTopup({ token: tok, claimedMajor: body?.claimedMajor, rawCode: body?.rawCode, accepted: body?.accepted });
+        if (!resObj.ok) return json(res, 400, { error: resObj.error, message: `Could not submit gift card (${resObj.error}).` });
+        if (!resObj.autoCredited && hooks.onTopupSubmitted) await hooks.onTopupSubmitted(resObj.topup).catch(() => {});
+        const row = resObj.topup;
+        return json(res, 201, { ref: row.ref, status: row.status, creditCents: row.actual_credit_cents || row.credit_cents, last4: row.code_last4 });
+      }
+      if (p === '/api/topup/cancel') {
+        if (limited(ip, 'topup_cancel', 10, 60000)) return json(res, 429, { error: 'slow_down' });
+        const gc = require('../credit/giftcards');
+        const tok = String(req.headers['x-topup-token'] || '');
+        const sess = gc.getSessionByToken(tok);
+        if (!sess) return json(res, 404, { error: 'invalid_session' });
+        const body = await readJson(req);
+        const row = gc.getTopupByRef(String(body?.ref || ''));
+        if (!row || row.user_id !== sess.user_id) return json(res, 404, { error: 'not_found' });
+        const canc = gc.cancelByBuyer(row.id, sess.user_id);
+        if (!canc.ok) return json(res, 409, { error: canc.error, message: 'Cannot cancel once an owner has started checking this card.' });
+        if (hooks.onTopupUpdated) await hooks.onTopupUpdated(canc.topup).catch(() => {});
+        return json(res, 200, { ref: canc.topup.ref, status: canc.topup.status, creditCents: canc.topup.credit_cents, last4: canc.topup.code_last4 });
+      }
       if (p === '/api/checkout') return checkout(req, res, ip);
       if (p === '/api/order/cancel') {
         if (limited(ip, 'cancel', 10, 60000)) return json(res, 429, { error: 'slow_down' });

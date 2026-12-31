@@ -91,6 +91,7 @@ client.once(Events.ClientReady, async (c) => {
   supplierFeature.refreshRulesCards(client).catch((e) => console.warn('Supplier rules:', e.message));
 
   try {
+    const giftcards = require('./features/giftcards');
     require('./store/server').start({
       client,
       screen: (o) => shop.screenOrder(client, o, true, { maxTotalCents: o.total_cents }),
@@ -100,7 +101,10 @@ client.once(Events.ClientReady, async (c) => {
       alert: (text) => guild.log(client, new Card().text(text).payload(), 'actions').catch(() => {}),
       vouch: (o, comment) => shop.webVouch(client, o, comment),
       problem: (o, message) => shop.webProblem(client, o, message),
+      onTopupSubmitted: (topup) => giftcards.postToOwnerQueue(client, topup),
+      onTopupUpdated: (topup) => giftcards.updateOwnerCard(client, topup),
     });
+    setInterval(safe(() => giftcards.checkQueueTimers(client)), 5 * 60 * 1000);
   } catch (e) {
     console.error('Website store failed to start:', e);
   }
