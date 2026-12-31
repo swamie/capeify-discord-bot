@@ -16,6 +16,7 @@
     "verify:restart": "node verify/restart/run.js",
     "verify:credit": "node verify/credit/run.js",
     "verify:split": "node verify/split/run.js",
+    "verify:conversion": "node verify/conversion/run.js",
     "store:preview": "node scripts/store-preview.js"
   },
   "dependencies": {

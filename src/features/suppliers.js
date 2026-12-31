@@ -167,7 +167,10 @@ async function command(interaction) {
   }
   if (sub === 'payout') {
     const coin = coinById(interaction.options.getString('coin'));
-    return interaction.reply(cashoutCard(uid, coin, interaction.options.getString('address').trim()));
+    const address = interaction.options.getString('address').trim();
+    const creditConfig = require('../credit/config');
+    if (creditConfig.canUse(uid, 'conversion')) return interaction.reply(payoutModeCard(uid, { coin, address }));
+    return interaction.reply(cashoutCard(uid, coin, address));
   }
 }
 
@@ -276,6 +279,155 @@ async function payout(client, uid, coin, address, { byStaff = false } = {}) {
   suppliers.setPayoutMsg(pid, `${msg.channelId}:${msg.id}`);
   refreshPanel(client, uid);
   return t('supply.payout_sent', { amount: usd(amount), coin: coin.label, breakdown: breakdownLine(savedQuote(suppliers.payout(pid))) }).trim();
+}
+
+const CREDIT_PRESETS_CENTS = [500, 1000, 1500, 2000, 5000, 10000];
+const pendingConversions = new Map(); // `${uid}:${nonce}` -> { uid, creditCents, cryptoCents, coinId, address, at }
+let convSeq = 0;
+
+/** 3-choice payout menu when supplier conversions are enabled: All crypto, All Capeify Credit, or Some of each. */
+function payoutModeCard(uid, { coin = null, address = null } = {}) {
+  const creditConfig = require('../credit/config');
+  const s = suppliers.get(uid);
+  const avail = s?.balance_cents || 0;
+  const minCrypto = SHOP.minPayoutUsd * 100;
+  const minConv = creditConfig.supplierConversionMinCents();
+  const maxConv = creditConfig.supplierConversionMaxCents();
+  const wallets = suppliers.addresses(uid);
+  const hasCryptoWallet = Boolean((coin && address) || wallets.length);
+
+  if (funds.blocked(uid)) return note(t('supply.payout_paused'));
+  if (funds.payoutStop(uid) === 'report') return note(t('supply.payout_reported'));
+  if (avail < Math.min(minCrypto, minConv)) {
+    return note(`Available earnings (**${usdExact(avail)}**) are below the minimum payout.`);
+  }
+
+  const canAllCrypto = hasCryptoWallet && avail >= minCrypto;
+  const canAllCredit = avail >= minConv && avail <= maxConv;
+  const canSplit = hasCryptoWallet && avail >= minConv + minCrypto;
+
+  const lines = [
+    '### Choose how to take your payout',
+    `**Available earnings:** ${usdExact(avail)}${suppliers.pendingCents(uid) ? ` (${usdExact(suppliers.pendingCents(uid))} held — not eligible)` : ''}`,
+    '-# Only available earnings can be used. Credit can only be spent at Capeify and can never be turned back into crypto.',
+  ];
+  if (coin && address) pendingCashouts.set(uid, { coin: coin.id, address, at: Date.now() });
+  const btns = [
+    button(`sup:pmode:crypto:${uid}`, 'All crypto', ButtonStyle.Primary).setDisabled(!canAllCrypto),
+    button(`sup:pmode:credit:${uid}`, 'All Capeify Credit', ButtonStyle.Success).setDisabled(!canAllCredit),
+    button(`sup:pmode:split:${uid}`, 'Some of each', ButtonStyle.Secondary).setDisabled(!canSplit),
+  ];
+  return new Card().text(lines.join('\n')).row(...btns).payload({ ephemeral: true });
+}
+
+/** Credit preset buttons ($5, $10, $15, $20, $50, $100, Custom) hiding amounts the supplier can't afford. */
+function creditAmountPickerCard(uid, mode, coin, address) {
+  const s = suppliers.get(uid);
+  const avail = s?.balance_cents || 0;
+  const minCrypto = SHOP.minPayoutUsd * 100;
+  const maxForMode = mode === 'split' ? avail - minCrypto : avail;
+  const affordable = CREDIT_PRESETS_CENTS.filter((c) => c <= maxForMode);
+  const card = new Card()
+    .text(`### ${mode === 'split' ? 'Split payout: pick Capeify Credit amount' : 'All Capeify Credit'}`)
+    .text([
+      `**Available earnings:** ${usdExact(avail)}`,
+      mode === 'split'
+        ? `Pick how much to take as Capeify Credit. The rest goes to **${coin.label}** (minimum crypto payout: **${usdExact(minCrypto)}**).`
+        : 'Pick an amount from $5 to $1,000, or press Custom.',
+    ].join('\n'));
+  const btns = affordable.map((c) => button(`sup:pcr:amt:${uid}:${mode}:${c}`, usd(c), ButtonStyle.Primary));
+  btns.push(button(`sup:pcr:custom:${uid}:${mode}`, 'Custom', ButtonStyle.Secondary));
+  for (let i = 0; i < btns.length; i += 5) card.row(...btns.slice(i, i + 5));
+  if (coin && address) pendingCashouts.set(uid, { coin: coin.id, address, at: Date.now() });
+  return card.payload({ ephemeral: true });
+}
+
+/** Pre-confirm summary for All Capeify Credit or Split payout. */
+function conversionConfirmCard(uid, creditCents, cryptoCents, coin, address) {
+  const creditConfig = require('../credit/config');
+  const creditLedger = require('../credit/ledger');
+  const s = suppliers.get(uid);
+  const avail = s?.balance_cents || 0;
+  const minConv = creditConfig.supplierConversionMinCents();
+  const maxConv = creditConfig.supplierConversionMaxCents();
+  const minCrypto = SHOP.minPayoutUsd * 100;
+
+  if (funds.blocked(uid)) return note(t('supply.payout_paused'));
+  if (funds.payoutStop(uid) === 'report') return note(t('supply.payout_reported'));
+  if (creditCents < minConv || creditCents > maxConv) {
+    return note(`Capeify Credit amount must be between **${usdExact(minConv)}** and **${usdExact(maxConv)}**.`);
+  }
+  if (creditCents + cryptoCents > avail) {
+    return note(`Total (**${usdExact(creditCents + cryptoCents)}**) exceeds your available earnings (**${usdExact(avail)}**).`);
+  }
+  if (cryptoCents > 0 && cryptoCents < minCrypto) {
+    return note(`The crypto remainder (**${usdExact(cryptoCents)}**) is below the **${usdExact(minCrypto)}** payout minimum. Lower the credit amount or take it all as Capeify Credit.`);
+  }
+  const w = creditLedger.getWallet(uid);
+  const cap = creditConfig.maxBalanceCents();
+  if (w.frozen) return note('Your Capeify Credit wallet is frozen.');
+  if (w.available_cents + w.reserved_cents + creditCents > cap) {
+    return note(`Adding **${usdExact(creditCents)}** would push your Capeify Credit wallet over the **${usdExact(cap)}** balance cap.`);
+  }
+
+  const nonce = String(++convSeq);
+  pendingConversions.set(`${uid}:${nonce}`, {
+    uid,
+    creditCents,
+    cryptoCents,
+    coinId: coin?.id || null,
+    address: address || null,
+    at: Date.now(),
+  });
+  const left = avail - creditCents - cryptoCents;
+  const lines = [
+    `**Capeify Credit (instant):** ${usdExact(creditCents)}`,
+    cryptoCents > 0 ? `**Crypto payout (${coin.label}):** ${usdExact(cryptoCents)} to \`${address}\` (standard network fee applies; goes through normal approval)` : '**Crypto payout:** $0.00',
+    `**Earnings left after:** ${usdExact(left)}`,
+    '',
+    '**Important:** Capeify Credit can only be spent at Capeify and **cannot be turned back into crypto or supplier earnings**.',
+  ];
+  return new Card()
+    .text('### Confirm supplier payout')
+    .text(lines.join('\n'))
+    .row(
+      button(`sup:pcr:go:${uid}:${nonce}`, 'Confirm payout', ButtonStyle.Success),
+      button(`sup:pcr:no:${uid}:${nonce}`, 'Cancel', ButtonStyle.Secondary),
+    )
+    .payload({ ephemeral: true });
+}
+
+async function executeConversionPayout(client, uid, p, nonce) {
+  const txKey = `sup-conv:${uid}:${nonce}`;
+  let res;
+  try {
+    res = suppliers.requestCreditPayout(uid, p.creditCents, p.cryptoCents, p.coinId, p.address, txKey);
+  } catch (e) {
+    if (e.creditError?.error === 'balance_cap') return `Cannot convert: would exceed the ${usdExact(e.creditError.capCents)} Capeify Credit cap.`;
+    if (e.creditError?.error === 'wallet_frozen' || e.creditError?.error === 'global_frozen') return 'Capeify Credit is currently frozen.';
+    throw e;
+  }
+  if (!res.ok) return `Payout could not be completed (${res.error}).`;
+  if (res.idempotent) return 'Already processed.';
+
+  await guild.log(client, new Card().text(`<@${uid}> converted **${usdExact(res.creditCents)}** of supplier earnings to Capeify Credit (payout #${res.creditPid})${res.cryptoCents ? ` + requested **${usdExact(res.cryptoCents)}** in ${p.coinId.toUpperCase()} (payout #${res.cryptoPid})` : ''}.`).payload(), 'credit');
+
+  let cryptoNote = '';
+  if (res.cryptoPid) {
+    const coin = coinById(p.coinId);
+    const msg = await guild.log(client, guild.pingPayers(payoutCard(suppliers.payout(res.cryptoPid)).payload()), 'actions');
+    if (!msg) {
+      // Only undo the crypto part; leave the instant credit untouched.
+      suppliers.resolvePayout(res.cryptoPid, false);
+      db.prepare(`UPDATE payouts SET status = 'failed' WHERE id = ?`).run(res.cryptoPid);
+      cryptoNote = `\nCould not post the crypto payout card, so **${usdExact(res.cryptoCents)}** was returned to your supplier earnings. Your **${usdExact(res.creditCents)}** Capeify Credit was kept.`;
+    } else {
+      suppliers.setPayoutMsg(res.cryptoPid, `${msg.channelId}:${msg.id}`);
+      cryptoNote = `\nYour **${usdExact(res.cryptoCents)}** **${coin?.label || p.coinId}** payout (#${res.cryptoPid}) was sent for normal approval.`;
+    }
+  }
+  refreshPanel(client, uid);
+  return `Added **${usdExact(res.creditCents)}** to your Capeify Credit balance (new balance: **${usdExact(res.creditBalanceCents)}**).${cryptoNote}`;
 }
 
 const appKey = (uid) => `supapp.${uid}`;
@@ -414,8 +566,10 @@ function panelCard(uid) {
     .text(wallets.length ? wallets.map((w) => `${coinById(w.coin)?.label || w.coin}: \`${w.address}\``).join('\n') : t('desk.wallets_empty'));
   const b = (action, key, style = ButtonStyle.Secondary, disabled = false) => button(`sup:p:${action}:${uid}`, t(key), style).setDisabled(disabled);
   const on = pingsOn(uid);
+  const creditConfig = require('../credit/config');
+  const canCashoutCredit = creditConfig.canUse(uid, 'conversion') && s.balance_cents >= creditConfig.supplierConversionMinCents();
   c.row(b('add', 'desk.btn_add', ButtonStyle.Success), b('price', 'desk.btn_price', ButtonStyle.Secondary, !listings.length), b('pull', 'desk.btn_pull', ButtonStyle.Secondary, !listings.length && !live.reserved))
-    .row(b('wallets', 'desk.btn_wallets', ButtonStyle.Primary), b('cashout', 'desk.btn_cashout', ButtonStyle.Secondary, !wallets.length || s.balance_cents < min), b('sales', 'desk.btn_sales'))
+    .row(b('wallets', 'desk.btn_wallets', ButtonStyle.Primary), b('cashout', 'desk.btn_cashout', ButtonStyle.Secondary, (!wallets.length || s.balance_cents < min) && !canCashoutCredit), b('sales', 'desk.btn_sales'))
     .row(b('market', 'desk.btn_market'), b('guide', 'desk.btn_guide'), b('pings', on ? 'desk.btn_pings_on' : 'desk.btn_pings_off', on ? ButtonStyle.Success : ButtonStyle.Secondary))
     .row(closeButton(uid))
     .text(t('desk.footer', { ...vars(), updated: `<t:${Math.floor(Date.now() / 1000)}:R>` }));
@@ -785,6 +939,8 @@ async function handleDesk(interaction) {
     ));
   }
   if (action === 'cashout') {
+    const creditConfig = require('../credit/config');
+    if (creditConfig.canUse(uid, 'conversion')) return interaction.reply(payoutModeCard(uid));
     const saved = suppliers.addresses(uid).map((w) => coinById(w.coin)).filter(Boolean);
     if (!saved.length) return interaction.reply(note(t('desk.no_wallets')));
     return interaction.showModal(new ModalBuilder().setCustomId('sup:pm:cashout').setTitle(t('desk.cashout_modal_title').slice(0, 45))
@@ -993,12 +1149,93 @@ async function listCodes(interaction, uid, l) {
 }
 
 /** Buttons and forms that change a supplier's listings, wallets or money. Looking at them stays open while the shop is paused. */
-const CHANGES = /^sup:(pullcape:|pm:|addmodal|list:(?!cancel)|co:go:|p:(add|pull|price|wallets|cashout):)/;
+const CHANGES = /^sup:(pullcape:|pm:|pmode:|pcr:|addmodal|list:(?!cancel)|co:go:|p:(add|pull|price|wallets|cashout):)/;
 
 async function handle(interaction) {
   const id = interaction.customId;
   const uid = interaction.user.id;
   if (shopSwitch.paused() && CHANGES.test(id)) return interaction.reply(note(t('supply.shop_paused')));
+
+  if (id.startsWith('sup:pmode:')) {
+    const [, , mode, owner] = id.split(':');
+    if (owner !== uid) return interaction.reply(note(t('desk.not_yours')));
+    if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+    const creditConfig = require('../credit/config');
+    if (!creditConfig.canUse(uid, 'conversion')) return interaction.reply(note('Supplier credit conversions are currently switched off.'));
+    const saved = pendingCashouts.get(uid);
+    const wallets = suppliers.addresses(uid);
+    const defaultCoin = saved ? coinById(saved.coin) : wallets[0] ? coinById(wallets[0].coin) : null;
+    const defaultAddr = saved ? saved.address : wallets[0]?.address || null;
+    if (mode === 'crypto') {
+      if (saved && defaultCoin && defaultAddr) return interaction.update(asEdit(cashoutCard(uid, defaultCoin, defaultAddr)));
+      const list = wallets.map((w) => coinById(w.coin)).filter(Boolean);
+      if (!list.length) return interaction.reply(note(t('desk.no_wallets')));
+      return interaction.showModal(new ModalBuilder().setCustomId('sup:pm:cashout').setTitle(t('desk.cashout_modal_title').slice(0, 45))
+        .addLabelComponents(selectLabel('desk.cashout_coin_label', coinSelect(list))));
+    }
+    if (mode === 'credit') {
+      const avail = suppliers.get(uid)?.balance_cents || 0;
+      return interaction.update(asEdit(conversionConfirmCard(uid, avail, 0, null, null)));
+    }
+    if (mode === 'split') {
+      if (!defaultCoin || !defaultAddr) return interaction.reply(note(t('desk.no_wallets')));
+      return interaction.update(asEdit(creditAmountPickerCard(uid, 'split', defaultCoin, defaultAddr)));
+    }
+    return;
+  }
+
+  if (id.startsWith('sup:pcr:')) {
+    const parts = id.split(':');
+    const [, , action, owner] = parts;
+    if (owner !== uid) return interaction.reply(note(t('desk.not_yours')));
+    if (!isApproved(uid)) return interaction.reply(note(t('supplier.not_supplier')));
+    const creditConfig = require('../credit/config');
+    if (!creditConfig.canUse(uid, 'conversion')) return interaction.reply(note('Supplier credit conversions are currently switched off.'));
+
+    if (action === 'amt') {
+      const mode = parts[4];
+      const creditCents = Number(parts[5]);
+      const avail = suppliers.get(uid)?.balance_cents || 0;
+      const saved = pendingCashouts.get(uid);
+      const wallets = suppliers.addresses(uid);
+      const coin = saved ? coinById(saved.coin) : wallets[0] ? coinById(wallets[0].coin) : null;
+      const address = saved ? saved.address : wallets[0]?.address || null;
+      const cryptoCents = mode === 'split' ? avail - creditCents : 0;
+      return interaction.update(asEdit(conversionConfirmCard(uid, creditCents, cryptoCents, coin, address)));
+    }
+    if (action === 'custom') {
+      const mode = parts[4];
+      return interaction.showModal(new ModalBuilder().setCustomId(`sup:pcr:modal:${uid}:${mode}`).setTitle('Custom Capeify Credit amount')
+        .addLabelComponents(input('amount', 'Credit amount in USD ($5 to $1,000)', TextInputStyle.Short, true, 12)));
+    }
+    if (action === 'modal') {
+      const mode = parts[4];
+      const creditCents = creditConfig.parseStrictCents(interaction.fields.getTextInputValue('amount'));
+      if (!creditCents) return interaction.reply(note('Enter a valid dollar amount between $5 and $1,000.'));
+      const avail = suppliers.get(uid)?.balance_cents || 0;
+      const saved = pendingCashouts.get(uid);
+      const wallets = suppliers.addresses(uid);
+      const coin = saved ? coinById(saved.coin) : wallets[0] ? coinById(wallets[0].coin) : null;
+      const address = saved ? saved.address : wallets[0]?.address || null;
+      const cryptoCents = mode === 'split' ? avail - creditCents : 0;
+      return interaction.reply(conversionConfirmCard(uid, creditCents, cryptoCents, coin, address));
+    }
+    if (action === 'no') {
+      const nonce = parts[4];
+      pendingConversions.delete(`${uid}:${nonce}`);
+      return interaction.update(asEdit(note('Payout cancelled.')));
+    }
+    if (action === 'go') {
+      const nonce = parts[4];
+      const key = `${uid}:${nonce}`;
+      const pending = pendingConversions.get(key);
+      pendingConversions.delete(key);
+      if (!pending || Date.now() - pending.at > PENDING_MS) return interaction.update(asEdit(note(t('supply.cashout_expired'))));
+      await interaction.deferUpdate();
+      return interaction.editReply(asEdit(note(await executeConversionPayout(interaction.client, uid, pending, nonce))));
+    }
+    return;
+  }
 
   if (id === 'sup:apply') {
     const s = suppliers.get(uid);
