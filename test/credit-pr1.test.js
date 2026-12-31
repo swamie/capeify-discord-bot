@@ -300,3 +300,22 @@ test('credit giveaway: owner approval funds pool, winner paid once, cancel retur
   assert.equal(canc.returnedCents, 1000);
   assert.equal(creditLedger.reconcile().ok, true);
 });
+
+test('shop chooser includes Capeify Credit in payment dropdown and hides Card (Apple Pay / Google Pay)', () => {
+  const shop = require('../src/features/shop');
+  const payments = require('../src/payments');
+  const pid = products.all()[0].id;
+  const buyer = `chooser${++seq}`;
+  codes.add(pid, `CHOOSE-${seq}-1`, 1000, 'house');
+  creditLedger.mint({ txKey: `chooser-m-${++seq}`, userId: buyer, amountCents: 2500, source: 'award', actorId: OWNER1 });
+
+  // Card (Apple Pay / Google Pay) is disabled in config.json
+  assert.equal(payments.methods(buyer).some((m) => m.id === 'card'), false);
+
+  // Capeify Credit appears in the shop:coin dropdown when buying is enabled
+  const payload = shop.chooser(buyer, pid);
+  const raw = JSON.stringify(payload);
+  assert.ok(raw.includes('Capeify Credit (Store Balance)'), 'expected Capeify Credit in coin dropdown');
+  assert.ok(!raw.includes('Apple Pay'), 'expected Apple Pay / Card to be absent');
+});
+
