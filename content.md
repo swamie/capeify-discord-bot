@@ -1413,11 +1413,16 @@ Snowball Showdown Cape Service
 
 ## showdown.title
 ### Snowball Showdown Cape Service
-We'll log in to your account and complete all the challenges for whatever day you're up to. **$20 total.**
+**All 4 capes are guaranteed from now on.** We'll log in to your account and complete all 56 challenges. **$20 total.**
+
+<:pounce:1587103408245055588>  Pounce
+<:winter_wings:1587103410006663238>  Winter Wings
+<:cold_shoulder:1587103411285922055>  Cold Shoulder
+<:avalanche:1587103412976230451>  Avalanche, the rare winner's cape
 
 ## showdown.body
 - Missed some days? Challenges from earlier days stay open, so we'll go back and do those too. It's still $20
-- Starting late is fine too. All 56 challenges can still be finished, as long as it's before the event ends
+- Starting late is fine too. The last challenges open on January 1, and we'll finish all 56 before the event ends
 - The time depends on the day, because some challenges take longer than others. We'll give you a time estimate in your ticket
 - Event ends **January 2 at 11:59 PM PT**, so don't leave it to the last day
 
