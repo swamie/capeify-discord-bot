@@ -14,7 +14,7 @@ const config = require('../config.json');
 config.store.maintenance = false;
 
 const { products, codes, orders, suppliers, vouches, db } = require('../src/db');
-const { withFee, buyerFee } = require('../src/fees');
+const { withFee, buyerFee, supplierShare } = require('../src/fees');
 const codecheck = require('../src/codecheck');
 const guild = require('../src/guild');
 const shop = require('../src/features/shop');
@@ -150,8 +150,7 @@ test('delivery: each code says its cape, and each supplier is paid and told for 
   assert.equal(await shop.deliver(client, r.ref), 'delivered');
   const v = await page(r.token);
   assert.deepEqual(v.codes.map((c) => [c.cape, c.code.split('-')[0].toUpperCase()]).sort(), [[`Alpha${n} Cape`, `ALPHA${n}`], [`Alpha${n} Cape`, `ALPHA${n}`], [`Beta${n} Cape`, `BETA${n}`]].sort());
-  const share = (cents) => Math.floor((cents * (100 - config.shop.houseCutPercent)) / 100);
-  assert.deepEqual([was('supA') - beforeA, was('supB') - beforeB], [2 * share(100), share(1000)]);
+  assert.deepEqual([was('supA') - beforeA, was('supB') - beforeB], [2 * supplierShare(100), supplierShare(1000)]);
   const toA = posted.filter((m) => m.to === 'supA').map((m) => m.text).join();
   const toB = posted.filter((m) => m.to === 'supB').map((m) => m.text).join();
   assert.ok(toA.includes(`Alpha${n}`) && !toA.includes(`Beta${n}`));
@@ -165,7 +164,7 @@ test('delivery: each code says its cape, and each supplier is paid and told for 
 
   // The service fee is split over the capes and none of it goes missing.
   const kept = (id) => report(7).capes.find((c) => c.productId === id).keptCents;
-  assert.equal(kept(a) + kept(b), o.total_cents - 2 * share(100) - share(1000));
+  assert.equal(kept(a) + kept(b), o.total_cents - 2 * supplierShare(100) - supplierShare(1000));
   assert.ok(kept(b) > kept(a));
 });
 

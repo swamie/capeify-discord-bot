@@ -1,7 +1,7 @@
 const { ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder, MessageFlags } = require('discord.js');
 const config = require('../../config.json');
 const { Card, button, note, usd, parseUsd, usdExact, ButtonStyle, t, asEdit, coinById, capLines, TEXT_LIMIT } = require('../ui');
-const { buyerFee, withFee, feePercent } = require('../fees');
+const { buyerFee, withFee, feePercent, supplierShare } = require('../fees');
 const { db, products, codes, suppliers, setting, funds, tickets, trust, payoutMath, shopSwitch } = require('../db');
 const guild = require('../guild');
 const { refreshShop } = require('./shop');
@@ -76,7 +76,7 @@ function listingPages(blocks) {
 }
 
 function addListings(c, uid, page, navId, emptyKey) {
-  const pages = listingPages(codes.listingsFor(uid).map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, count: r.count, prices: supplierPricePair(r.price_cents) })));
+  const pages = listingPages(codes.listingsFor(uid).map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, count: r.count, unit: r.count === 1 ? 'code' : 'codes', prices: supplierPricePair(r.price_cents) })));
   if (!pages.length) return c.text(t(emptyKey));
   const at = Math.min(Math.max(0, page), pages.length - 1);
   c.text(pages[at].join('\n')).text(t('supply.list_fee', feeVars()));
@@ -99,7 +99,7 @@ function priceBreakdown(uid, pid, cents) {
         : t('supply.check_rank_behind', { market: usdExact(withFee(others)), listed: usdExact(others) });
   return t('supply.check_lines', {
     ...feeVars(), price: usdExact(cents), fee: usdExact(buyerFee(cents)), market: usdExact(withFee(cents)),
-    yours: usdExact(Math.floor((cents * (100 - SHOP.houseCutPercent)) / 100)), cut: SHOP.houseCutPercent, rank,
+    yours: usdExact(supplierShare(cents)), cut: SHOP.houseCutPercent, rank,
   });
 }
 

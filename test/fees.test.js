@@ -9,8 +9,8 @@ process.env.DB_PATH = path.join(dir, 'test.db');
 process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
 
 const config = require('../config.json');
-const { products, orders, setting, db } = require('../src/db');
-const { buyerFee, withFee } = require('../src/fees');
+const { products, codes, orders, suppliers, payoutMath, setting, db } = require('../src/db');
+const { buyerFee, withFee, supplierShare } = require('../src/fees');
 const shop = require('../src/features/shop');
 const guild = require('../src/guild');
 
@@ -39,8 +39,67 @@ test('orders charge the fee on top, suppliers are paid from the cape price', () 
   assert.equal(o.fee_cents, 150);
   assert.equal(o.total_cents, 2150);
   const done = orders.fulfill(o.id);
-  const share = Math.floor((1000 * (100 - config.shop.houseCutPercent)) / 100);
+  const share = supplierShare(1000);
   assert.deepEqual(done.shares.map((s) => s.share), [share, share], 'fee is not part of the supplier share');
+});
+
+test('a 1 cent sale pays the supplier a rounded cent, not zero', () => {
+  clearShelf();
+  list('sA', 1);
+  const o = orders.reserve('buyer-cent', pid, 1, 'ltc', 30);
+  const done = orders.fulfill(o.id);
+  assert.equal(done.shares[0].price, 1);
+  assert.equal(done.shares[0].share, 1, '90% of 1 cent rounds to 1 cent');
+});
+
+test('supplier share rounds to nearest cent across sales, payouts, replacements and listing preview', async () => {
+  assert.equal(supplierShare(0), 0);
+  assert.equal(supplierShare(1), 1);
+  assert.equal(supplierShare(5), 5);
+  assert.equal(supplierShare(6), 5);
+  assert.equal(supplierShare(999), 899);
+  assert.equal(supplierShare(1000), 900);
+
+  clearShelf();
+  suppliers.setStatus('sCent', 'approved');
+  setting.set('suprules.sCent', Date.now());
+  for (let i = 0; i < 7; i++) codes.add(pid, 'sCent', 1, [`CENT-${i}-AAAAA-AAAAA`]);
+  for (let i = 0; i < 7; i++) {
+    const o = orders.reserve(`buyer-cent-${i}`, pid, 1, 'ltc', 30);
+    const done = orders.fulfill(o.id);
+    assert.equal(done.shares[0].share, 1);
+  }
+  const totals = suppliers.soldTotals('sCent');
+  assert.deepEqual({ ...totals }, { n: 7, gross: 7, earned: 7 });
+  assert.equal(suppliers.get('sCent').balance_cents, 7);
+  const q = payoutMath.quote('sCent', 7);
+  assert.deepEqual({ n: q.n, sold: q.sold, kept: q.kept, receive: q.receive, other: q.other, unknown: q.unknown }, { n: 7, sold: 7, kept: 0, receive: 7, other: 0, unknown: [] });
+
+  let preview;
+  await require('../src/features/suppliers').handle({
+    customId: 'sup:addmodal:me',
+    user: { id: 'sCent' },
+    fields: {
+      getStringSelectValues: () => [String(pid)],
+      getTextInputValue: (k) => (k === 'price' ? '0.01' : 'PREVIEW-1-AAAAA-AAAAA'),
+    },
+    reply: async (p) => { preview = p; },
+  });
+  assert.match(JSON.stringify(preview.components.map((c) => (c.toJSON ? c.toJSON() : c))), /You get per sale: \*\*\$0\.01\*\*/);
+
+  clearShelf();
+  suppliers.setStatus('sRep1', 'approved');
+  suppliers.setStatus('sRep2', 'approved');
+  codes.add(pid, 'sRep1', 1, ['REP1-AAAAA-AAAAA']);
+  codes.add(pid, 'sRep2', 1, ['REP2-AAAAA-AAAAA']);
+  const o = orders.reserve('buyer-rep', pid, 1, 'ltc', 30);
+  const done = orders.fulfill(o.id);
+  const rep = shop.replaceById(o.id, done.codes[0].id);
+  assert.equal(rep.soldTo.share, 1);
+  const sale = db.prepare('SELECT price_cents, supplier_cents, house_cents FROM sales WHERE order_id = ? AND replacement = 1').get(o.id);
+  assert.equal(sale.supplier_cents, 1);
+  assert.equal(sale.house_cents, 0);
+  assert.equal(sale.supplier_cents + sale.house_cents, sale.price_cents);
 });
 
 test('payment screen shows price, service fee and total', () => {

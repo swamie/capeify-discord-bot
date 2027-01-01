@@ -316,14 +316,14 @@ test('a desk redraws when a buyer\'s order takes or returns its codes, and Pull 
   const o = orders.reserve('buyerQ', pid, 1, 'ltc', 30);
   await sup.refreshChangedPanels(deskClient);
   assert.equal(edits.length, before + 1);
-  assert.match(edits.at(-1), /On the shelf\*\* 0 codes.*In a buyer's open order\*\* 1/s);
+  assert.match(edits.at(-1), /Listed\*\* 0.*In checkout\*\* 1/s);
   assert.doesNotMatch(edits.at(-1), /"custom_id":"sup:p:pull:802","disabled":true/, 'Pull stays usable to explain');
   const pull = press('sup:p:pull:802', '802');
   await sup.handle(pull.i);
   assert.match(text(pull.out.replies[0]), /in a buyer's open order right now/);
   orders.release(o.id, 'expired');
   await sup.refreshChangedPanels(deskClient);
-  assert.match(edits.at(-1), /On the shelf\*\* 1 codes/, 'back on the shelf: the desk says so');
+  assert.match(edits.at(-1), /Listed\*\* 1/, 'back on the shelf: the desk says so');
 });
 
 test('the hourly bump moves a desk to the bottom only when something was sent after it', async () => {

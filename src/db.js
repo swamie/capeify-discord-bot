@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('../config.json');
-const { buyerFee } = require('./fees');
+const { buyerFee, supplierShare } = require('./fees');
 const cards = require('./payments/cards');
 const { forWebsite } = require('./buyertext');
 
@@ -287,7 +287,7 @@ const codes = {
 // ---------- orders ----------
 const STALE = Object.freeze({ stale: true });
 // House stock counts like a supplier's: its sale value is money Capeify gives up.
-const sharesOf = (rows) => rows.reduce((s, c) => s + Math.floor((c.price_cents * (100 - config.shop.houseCutPercent)) / 100), 0);
+const sharesOf = (rows) => rows.reduce((s, c) => s + supplierShare(c.price_cents), 0);
 const wouldOverpay = (rows, order) => sharesOf(rows) > order.total_cents;
 const reservedOf = (orderId) => db.prepare(`SELECT id, product_id, price_cents, supplier_id FROM codes WHERE order_id = ? AND status = 'reserved'`).all(orderId);
 /** The cheapest codes for a list of { productId, quantity }, or null if any cape is short. */
@@ -483,7 +483,6 @@ const orders = {
   },
   /** Marks paid, sells codes, books supplier shares. Returns { order, codes, shares } or null if already done. */
   fulfill(id) {
-    const cutPct = config.shop.houseCutPercent;
     return tx(() => {
       const o = orders.get(id);
       if (!o || o.status === 'delivered') return null;
@@ -506,7 +505,7 @@ const orders = {
       for (const c of rows) {
         db.prepare(`UPDATE codes SET status = 'sold', sold_at = ?, pending_price_cents = NULL WHERE id = ?`).run(t, c.id);
         if (c.supplier_id !== 'house') {
-          const share = Math.floor((c.price_cents * (100 - cutPct)) / 100);
+          const share = supplierShare(c.price_cents);
           const hold = trust.saleHoldHours(c.supplier_id, o.coin, hasGiftcardCredit);
           const immediate = hold <= 0 && !funds.blocked(c.supplier_id);
           db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(c.supplier_id, id, c.id, share, t + hold * 3600000, immediate ? 'released' : cards.isCard(o.coin) && setting.get(`fundshold.${id}`) ? 'frozen' : 'held');

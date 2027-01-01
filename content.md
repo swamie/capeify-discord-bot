@@ -691,17 +691,16 @@ Added **{added}** codes. {skipped}
 Price has to be a number between {min} and {max}, like 3.99.
 
 ## supply.list_title
-### Your listings
+### Listings
 
 ## supply.prices
 Your price: **{price}** · Buyer pays: **{market}**
 
 ## supply.list_line
-{product} · {count} available
+**{product}** · {count} {unit}
 {prices}
 
 ## supply.list_fee
--# Buyer pays is the total for one cape, with the {pct}% service fee (at least {feemin} per order) included. Several capes in one order can cost less each.
 
 ## supply.list_page
 -# Page {page} of {pages}
@@ -1101,34 +1100,33 @@ You're all set, {mention}. This is your supplier desk. Use the buttons below. It
 Your supplier desk is in {channel}.
 
 ## desk.title
-### Supplier desk
-{mention}
+### Supplier desk · {mention}
 
 ## desk.money
 ## {ready} ready to cash out
--# {held} still on hold from recent sales
-**Sold** {sold} codes · {gross} in sales · {earned} yours after our {cut}% fee
+-# {held} on hold
+**Sold** {sold} · {gross} total · {earned} yours after {cut}% fee
 
 ## desk.live
-**On the shelf** {listed} codes · **Waiting for a staff check** {review}
+**Listed** {listed} · **In review** {review}
 
 ## desk.live_reserved
-**In a buyer's open order** {count}, back on the shelf if not paid in time
+**In checkout** {count}
 
 ## desk.listings_title
-**Your listings**
+### Listings
 
 ## desk.listings_empty
-Nothing listed yet. Press **Add codes** to get started.
+No listings yet.
 
 ## desk.wallets_title
-**Payout wallets**
+### Wallets
 
 ## desk.wallets_empty
-No wallet saved. Press **Wallets** to add one, you need it to cash out.
+No wallet saved.
 
 ## desk.footer
--# Minimum payout {minpayout}, updated {updated}
+-# Minimum payout {minpayout} · Updated {updated}
 
 ## desk.btn_add
 Add codes
@@ -1137,7 +1135,7 @@ Add codes
 Set price
 
 ## desk.btn_pull
-Pull codes
+Remove codes
 
 ## desk.btn_wallets
 Wallets
@@ -1155,10 +1153,10 @@ Market
 Pricing guide
 
 ## desk.btn_pings_on
-Undercut alerts: on
+Price alerts: on
 
 ## desk.btn_pings_off
-Undercut alerts: off
+Price alerts: off
 
 ## desk.btn_close
 Close ticket (staff)
@@ -1207,7 +1205,7 @@ Set a new price
 New price per code (USD)
 
 ## desk.pull_modal_title
-Pull codes off sale
+Remove codes from sale
 
 ## desk.pull_pick_cape
 Which cape do you want to pull codes from?
@@ -1222,7 +1220,7 @@ Delete the line of each code you want off sale. Leave the rest. Clear the box to
 Your oldest {shown} of {total} codes. Delete a line to pull that code. Clearing it pulls these {shown}.
 
 ## desk.pull_expired
-That list is out of date. Press **Pull codes** again.
+That list is out of date. Press **Remove codes** again.
 
 ## desk.wallet_modal_title
 Payout wallet
@@ -1302,7 +1300,7 @@ We keep **{cut}%** and you get the rest. {holdline}
 
 **Tips**
 - **Market** shows the cheapest price for each cape.
-- **Undercut alerts** tell you when someone lists under you.
+- **Price alerts** tell you when someone lists under you.
 - Cash out once you have **{minpayout}**.
 
 ## desk.undercut
