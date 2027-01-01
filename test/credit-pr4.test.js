@@ -308,3 +308,15 @@ test('/allocate: universal currency parsing, AED fallback FX, owner-only profit 
   assert.equal(creditLedger.reconcile().ok, true);
 });
 
+test('/allocate is in the command list Discord registers', () => {
+  const def = require('../src/commands').defs.map((d) => d.toJSON()).find((d) => d.name === 'allocate');
+  assert.ok(def, 'defs must include allocate or Discord never shows it');
+  const opts = Object.fromEntries((def.options || []).map((o) => [o.name, o]));
+  assert.equal(opts.user?.type, 6);
+  assert.equal(opts.user?.required, true);
+  assert.equal(opts.amount?.type, 3);
+  assert.equal(opts.amount?.required, true);
+  assert.equal(opts.reason?.type, 3);
+  assert.notEqual(opts.reason?.required, true);
+});
+
