@@ -13,4 +13,9 @@ const withFee = (subtotalCents, discountPercent = 0) => subtotalCents + buyerFee
 
 const feePercent = () => Number(config.shop.buyerFeePercent) || 0;
 
-module.exports = { buyerFee, withFee, feePercent };
+function supplierShare(priceCents) {
+  const cutPercent = Number(config.shop.houseCutPercent) || 0;
+  return Math.round((priceCents * (100 - cutPercent)) / 100);
+}
+
+module.exports = { buyerFee, withFee, feePercent, supplierShare };

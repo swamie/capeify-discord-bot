@@ -121,7 +121,7 @@ test('a partial amount uses the oldest sales first and splits the last one, to t
   sell('E', 999);
   sell('E', 1000);
   sell('E', 2500);
-  assert.equal(balance('E'), 899 + 900 + 2250, 'shares round down, the odd cent stays with the cut');
+  assert.equal(balance('E'), 899 + 900 + 2250, 'shares round to the nearest cent');
   const q = payoutMath.quote('E', 1500);
   assert.deepEqual(q.rows.map((x) => [x.price, x.part]), [[999, 899], [1000, 601]]);
   assert.equal(q.rows.reduce((s, x) => s + x.part, 0), 1500);

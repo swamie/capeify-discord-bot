@@ -3,7 +3,7 @@ const { StringSelectMenuBuilder, ModalBuilder, TextInputBuilder, TextInputStyle,
 const config = require('../../config.json');
 const capes = require('../capes');
 const { Card, button, linkButton, note, usd, usdExact, ButtonStyle, buyerTag, coinById, t, V2, asEdit } = require('../ui');
-const { withFee, buyerFee, feePercent } = require('../fees');
+const { withFee, buyerFee, feePercent, supplierShare } = require('../fees');
 const { products, orders, codes, customers, vouches, setting, db, tx, trust, sales, shopSwitch, tickets, serviceVouches } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
@@ -1505,7 +1505,7 @@ function replaceById(orderId, codeId) {
     const row = db.prepare('SELECT * FROM codes WHERE id = ?').get(next.id);
     let soldTo = null;
     if (row.supplier_id !== 'house') {
-      const share = Math.floor((row.price_cents * (100 - SHOP.houseCutPercent)) / 100);
+      const share = supplierShare(row.price_cents);
       const hold = trust.saleHoldHours(row.supplier_id, o.coin);
       const immediate = hold <= 0 && !require('../db').funds.blocked(row.supplier_id);
       db.prepare(`INSERT INTO ledger (supplier_id, order_id, code_id, amount_cents, release_at, state) VALUES (?, ?, ?, ?, ?, ?)`).run(row.supplier_id, orderId, row.id, share, Date.now() + hold * 3600000, immediate ? 'released' : 'held');
