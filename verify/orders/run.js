@@ -43,7 +43,7 @@ const FN = {
   rereserve: ['src/db.js', /^\s+rereserve\(id\) \{/],
   topUp: ['src/db.js', /^\s+topUp\(id\) \{/],
   fulfill: ['src/db.js', /^\s+fulfill\(id\) \{/],
-  pollPayments: ['src/features/shop.js', /^async function pollPayments\(/],
+  actOnCheck: ['src/features/shop.js', /^async function actOnCheck\(/],
   expire: ['src/features/shop.js', /^async function expire\(/],
   shopHandle: ['src/features/shop.js', /^async function handle\(/],
 };
@@ -58,10 +58,10 @@ const GUARDS = {
   G_REFILL_ENDED: [['rereserve', "!['expired', 'cancelled', 'paid_no_stock'].includes(o.status) || reservedOf(id).length) return false"]],
   G_FULFILL_ONCE: [['fulfill', "if (!o || o.status === 'delivered') return null;"]],
   G_POLL_REREAD: [
-    ['pollPayments', 'let o = orders.get(snap.id);'],
-    ['pollPayments', "if (!o || !['pending', 'expired', 'cancelled'].includes(o.status)) continue;"],
+    ['actOnCheck', 'let o = orders.get(id);'],
+    ['actOnCheck', "if (!o || !['pending', 'expired', 'cancelled'].includes(o.status)) return 'changed';"],
   ],
-  G_NOSTOCK_GUARD: [['pollPayments', "status = 'paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')"]],
+  G_NOSTOCK_GUARD: [['actOnCheck', "status = 'paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')"]],
   G_TAKE_AVAILABLE: [
     ['rereserve', "WHERE id = ? AND status = 'available'"],
     ['topUp', "WHERE id = ? AND status = 'available'"],

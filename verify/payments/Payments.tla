@@ -37,7 +37,7 @@ CONSTANTS Orders, TxIds, MaxDay,
   G_TAG_KEEPS_ENDED,  \* wallet.js pickTag(): amounts of orders that expired or were cancelled in the last 24h stay taken, not only pending ones
   G_TAG_KEEPS_DELIVERED, \* ...and so do amounts of orders delivered in the last 24h
   G_WATCH_ENDED,      \* db.js orders.watchable(): expired, and cancelled-with-no-payment, orders of the last 24h are still watched
-  G_LATE_ALERT,       \* shop.js pollPayments: a payment seen after the order ended, with no stock to hold, is logged for staff
+  G_LATE_ALERT,       \* shop.js actOnCheck: a payment seen after the order ended, with no stock to hold, is logged for staff
   G_STRAY_ANY         \* shop.js reportStrays / wallet.js strays(): looks for unmatched payments even when no recent order is open
 
 CONSTANT None   \* "no order": a model value

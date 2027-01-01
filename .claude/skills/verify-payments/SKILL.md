@@ -50,7 +50,7 @@ Options (environment): `VERIFY_DROP=G_X,G_Y`, `VERIFY_RULES=A,B`, `VERIFY_FIRST=
 | `G_TAG_KEEPS_ENDED` | `pickTag` | expired/cancelled orders of the last day keep their tag | `RightOrder` |
 | `G_TAG_KEEPS_DELIVERED` | `pickTag` | delivered orders of the last day keep their tag | `RightOrder` |
 | `G_WATCH_ENDED` | `orders.watchable` | expired and unpaid-cancelled orders of the last day are still watched | nothing alone (strays then reports the payment); with `G_STRAY_ANY` too: `LateNeverDropped` |
-| `G_LATE_ALERT` | `pollPayments` | `latepay.<id>` staff alert when a late payment has no stock | `LateNeverDropped` |
+| `G_LATE_ALERT` | `actOnCheck` | `latepay.<id>` staff alert when a late payment has no stock | `LateNeverDropped` |
 | `G_STRAY_ANY` | `strays` | still looks when there is no order of the coin from the last month | `LateNeverDropped` |
 
 `G_TAG_KEEPS_DELIVERED` and `G_STRAY_ANY` are the fixes for the two bugs this check found on 2026-12-20; the code without them failed `RightOrder` and `LateNeverDropped`, and the tests in `test/e2e.test.js` marked "Found by verify/payments" replay both.
@@ -74,6 +74,6 @@ Last confirmed that the model describes the code at commit `eb58207` (branch `ve
 
 - `src/payments/wallet.js`: `pickTag`, `taggedUnits`, `matches`, `claim`, `checkEvm`, `checkSol`, `strays`, `wallet.create` (where it calls `claimAmount`)
 - `src/db.js`: `orders.watchable`
-- `src/features/shop.js`: `toCheck`, `pollPayments` (what it does with the answer), `reportStrays`
+- `src/features/shop.js`: `toCheck`, `pollPayments`, `actOnCheck` (what it does with the answer), `reportStrays`
 
 To see what changed in covered code since the last sync: `git diff eb58207 -- src/payments/wallet.js src/db.js src/features/shop.js`.

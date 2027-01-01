@@ -170,7 +170,7 @@ test('messages used up without a payment: the page keeps the text and points to 
 
 /** One pass of the real wallet check over an LTC address that got `units`, then what pollPayments saves. */
 async function partPaid(id, units) {
-  wallet._test.setFetch(async () => new Response(JSON.stringify({ chain_stats: { funded_txo_sum: units }, mempool_stats: { funded_txo_sum: 0 } })));
+  wallet._test.setFetch(async (url) => new Response(JSON.stringify(url.endsWith('/blocks') ? [{ timestamp: Date.now() / 1000 }] : { chain_stats: { funded_txo_sum: units }, mempool_stats: { funded_txo_sum: 0 } })));
   const status = await wallet.check(orders.get(id));
   orders.update(id, { last_status: status, pay_seen_at: Date.now() });
   return status;

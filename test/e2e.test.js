@@ -289,7 +289,7 @@ test('staff Force during a slow check: the check result is ignored once the orde
 });
 
 test('dust does not count as part paid', async () => {
-  const fetchLtc = (funded) => wallet._test.setFetch(async () => json({ chain_stats: { funded_txo_sum: funded }, mempool_stats: { funded_txo_sum: 0 } }));
+  const fetchLtc = (funded) => wallet._test.setFetch(async (url) => json(url.endsWith('/blocks') ? [{ timestamp: Date.now() / 1000 }] : { chain_stats: { funded_txo_sum: funded }, mempool_stats: { funded_txo_sum: 0 } }));
   const order = { payment_id: 'ltc:0:1000000', pay_address: 'ltc1qtest' };
   fetchLtc(500);
   assert.equal(await wallet.check({ ...order, coin: 'ltc' }), 'waiting');

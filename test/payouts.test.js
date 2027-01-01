@@ -26,7 +26,7 @@ const chain = { sol: [], ltc: [], usdt: [] };
 function stub() {
   wallet._test.setFetch(async (url, opts = {}) => {
     if (url.includes('coingecko')) return json({ solana: { usd: 100 }, litecoin: { usd: 80 }, bitcoin: { usd: 100000 }, ethereum: { usd: 3000 } });
-    if (url.includes('litecoinspace')) return json(chain.ltc);
+    if (url.includes('litecoinspace')) return json(url.endsWith('/blocks') ? [{ timestamp: Date.now() / 1000 }] : chain.ltc);
     if (url.includes('etherscan')) return json({ status: chain.usdt.length ? '1' : '0', result: chain.usdt });
     const body = JSON.parse(opts.body || '{}');
     if (body.method === 'getSignaturesForAddress') return json({ result: chain.sol.map((t) => t.sig) });

@@ -42,6 +42,7 @@ wallet._test.setFetch(async (url) => {
   if (url.includes('coingecko')) return json({ litecoin: { usd: 80 }, bitcoin: { usd: 100000 }, ethereum: { usd: 3000 }, solana: { usd: 100 } });
   if (url.includes('etherscan')) return json({ status: '0', message: 'No transactions found', result: [] });
   if (url.includes('/txs')) return json([]);
+  if (url.endsWith('/blocks')) return json([{ timestamp: Date.now() / 1000 }]);
   if (url.includes('/address/')) return json({ chain_stats: { funded_txo_sum: 0 }, mempool_stats: { funded_txo_sum: 0 } });
   return json({ result: [] });
 });

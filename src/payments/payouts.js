@@ -12,7 +12,7 @@ const MAX_OVERPAY_PERCENT = 10n;
 const CLOCK_SLACK_SECONDS = 120;
 const enough = (got, want) => got * 10000n >= want * (10000n - tolBp()) && got * 100n <= want * (100n + MAX_OVERPAY_PERCENT);
 
-const EXPLORER = { btc: 'https://mempool.space/tx/', ltc: 'https://litecoinspace.org/tx/', eth: 'https://etherscan.io/tx/', sol: 'https://solscan.io/tx/' };
+const EXPLORER = { btc: 'https://mempool.space/tx/', ltc: 'https://blockchair.com/litecoin/transaction/', eth: 'https://etherscan.io/tx/', sol: 'https://solscan.io/tx/' };
 const explorerKey = (coin) => (coin.kind === 'utxo' ? coin.chain : coin.kind === 'sol' ? 'sol' : 'eth');
 const txLink = (coin, tx) => `${EXPLORER[explorerKey(coin)]}${tx}`;
 
@@ -34,15 +34,16 @@ const taken = (tx, pid) => Boolean(db.prepare('SELECT 1 FROM payouts WHERE tx = 
 const sameAddr = (a, b, caseSensitive = false) => Boolean(a) && (a === b || (!caseSensitive && a.toLowerCase() === b.toLowerCase()));
 
 async function checkUtxo(p, coin, want, since) {
-  const txs = await lib.getJson(`${lib.CHAINS[coin.chain].api}/address/${p.address}/txs`);
-  for (const tx of txs) {
+  // Two services, because "not sent" is what lets staff pay it again or give the balance back.
+  const txs = await lib.utxoTxs(coin.chain, p.address, 2);
+  for (const x of [...txs.filter((t) => t.confirmedAt), ...txs.filter((t) => !t.confirmedAt)]) {
     // Sent from that address (the supplier moving their own coins, the change comes back): not a payout.
-    if ((tx.vin || []).some((i) => sameAddr(i.prevout?.scriptpubkey_address, p.address))) continue;
-    const got = tx.vout.filter((o) => sameAddr(o.scriptpubkey_address, p.address)).reduce((a, o) => a + BigInt(o.value), 0n);
+    if (x.from.some((a) => sameAddr(a, p.address))) continue;
+    const got = x.to.filter((o) => sameAddr(o.address, p.address)).reduce((a, o) => a + o.units, 0n);
     if (!got || !enough(got, want)) continue;
-    if (tx.status?.confirmed && tx.status.block_time < since) continue;
-    if (taken(tx.txid, p.id)) continue;
-    return { state: tx.status?.confirmed ? 'paid' : 'confirming', tx: tx.txid };
+    if (x.confirmedAt && x.confirmedAt / 1000 < since) continue;
+    if (taken(x.tx, p.id)) continue;
+    return { state: x.confirmedAt ? 'paid' : 'confirming', tx: x.tx };
   }
   return { state: 'waiting' };
 }

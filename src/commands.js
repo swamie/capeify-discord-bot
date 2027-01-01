@@ -106,6 +106,8 @@ const defs = [
     .addSubcommand((s) => s.setName('info').setDescription('Look up an order').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
     .addSubcommand((s) => s.setName('deliver').setDescription('Mark paid and deliver now').addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true))
       .addBooleanOption((o) => o.setName('force').setDescription('Skip the code check (like the Force button), for orders stuck on hold')))
+    .addSubcommand((s) => s.setName('recheck').setDescription('Look for the payment again. If it is there, the order is reopened and delivered')
+      .addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true)))
     .addSubcommand((s) => s.setName('replace').setDescription('Swap a bad code for a fresh one')
       .addIntegerOption((o) => o.setName('id').setDescription('Order number').setRequired(true))
       .addIntegerOption((o) => o.setName('code').setDescription('Which code on the order (1, 2, ...)').setRequired(true)))
@@ -485,6 +487,39 @@ async function run(interaction) {
         o.channel_id ? `Ticket: <#${o.channel_id}>` : '',
         cs.map((c) => `${sold.includes(c.id) ? `${sold.indexOf(c.id) + 1}.` : 'Never sent:'} ${c.status} · ${capeOf(c)}${usd(c.price_cents)} · ${c.supplier_id === 'house' ? 'House' : `<@${c.supplier_id}>`}`).join('\n'),
       ].filter(Boolean).join('\n')));
+    }
+    if (sub === 'recheck') {
+      if (shopSwitch.paused()) return interaction.reply(note(shop.PAUSED_TEXT));
+      await interaction.reply(note(`Checking the payment for order #${id}.`));
+      const r = await shop.recheck(interaction.client, id, { canMarkPaid: guild.canMarkPaid(interaction.user) });
+      const owner = `<@${[...guild.MARK_PAID][0]}>`;
+      const coin = o.coin.toUpperCase();
+      const reached = o.source === 'web' || Boolean(orders.get(id).told_at);
+      const watched = o.created_at > Date.now() - 24 * 3600000; // the bot looks at ended orders by itself for a day
+      const text = {
+        delivered: reached ? `The payment is there. Order #${id} is delivered and ${buyerTag(o.user_id)} has their codes.`
+          : `The payment is there and order #${id} is marked delivered, but the bot couldn't reach ${buyerTag(o.user_id)}. Ask them to turn on DMs, then run \`/order deliver id:${id}\` to send the codes.`,
+        delivered_before: `Order #${id} was already delivered. To send ${buyerTag(o.user_id)} the same codes again, run \`/order deliver id:${id}\`.`,
+        waiting: `No ${coin} payment found for order #${id}. It expected **${o.pay_amount} ${coin}** to \`${o.pay_address}\`. If the buyer has a transaction, compare the address and amount with these. A payment sent in the last few minutes may not show yet.`,
+        confirming: `The payment is there but not confirmed yet. Order #${id} is open, its codes are held, and it delivers by itself once the payment confirms.`,
+        partial: `Only part of the payment arrived. Order #${id} is open and its codes are held. ${buyerTag(o.user_id)} can send the rest to the same address.`,
+        no_stock: `The payment is there, but there's no stock left at the price they paid. Refund ${buyerTag(o.user_id)}, or ask ${owner} to run this again once there's stock.`,
+        no_stock_yet: `The payment is there but not confirmed yet, and there's no stock to hold at the price they paid. ${watched ? 'If stock comes back the bot delivers it once it confirms.' : `Once it's confirmed and there's stock, ask ${owner} to run this again.`} If not, refund ${buyerTag(o.user_id)}.`,
+        no_stock_partial: `Only part of the payment arrived, and there's no stock to hold at the price they paid. Refund the part that came in to ${buyerTag(o.user_id)}.`,
+        short: t('order.force_short', { id }),
+        held: `The payment is there, but the order is on hold for its code check. Run \`/order deliver id:${id} force:true\` to send it anyway once you've checked the code.`,
+        maybe_refunded: `There is a payment for order #${id}, but staff were already told about it, so it may have been refunded. Only ${owner} can deliver it now.`,
+        not_crypto: `Order #${id} has no crypto payment to check.`,
+        credit_returned: `Order #${id} was part paid with credit, and that credit went back to ${buyerTag(o.user_id)} when it ended. It can't be reopened. Check the wallet for the ${coin} part and refund it if it came in.`,
+        too_old: `Order #${id} is over a day old, and ${coin} payments can't be matched to an order that old. Check the wallet, then ask ${owner} to deliver it.`,
+        unreachable: `The ${coin} payment services aren't answering right now. Try again in a few minutes.`,
+        paused: shop.PAUSED_TEXT,
+        busy: `The bot is already working on order #${id}. Check \`/order info id:${id}\` in a minute.`,
+      }[r] || `Order #${id} changed while this ran. Check \`/order info id:${id}\`.`;
+      if (!['waiting', 'delivered_before', 'not_crypto', 'unreachable', 'busy'].includes(r)) {
+        await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> rechecked the payment for order #${id}. ${text}`).payload(), 'orders');
+      }
+      return interaction.editReply(asEdit(note(text)));
     }
     if (sub === 'deliver') {
       if (shopSwitch.paused()) return interaction.reply(note(shop.PAUSED_TEXT));

@@ -20,7 +20,7 @@ run({
     pickTag: ['src/payments/wallet.js', /^function pickTag\(/],
     strays: ['src/payments/wallet.js', /^async function strays\(/],
     watchable: ['src/db.js', /^\s+watchable: \(\) =>/, 4],
-    pollPayments: ['src/features/shop.js', /^async function pollPayments\(/],
+    actOnCheck: ['src/features/shop.js', /^async function actOnCheck\(/],
   },
   GUARDS: {
     G_CLAIM_ONCE: [['claim', 'if (seen) return seen.order_id === orderId;']],
@@ -29,7 +29,7 @@ run({
     G_TAG_KEEPS_ENDED: [['pickTag', "OR (status IN ('expired', 'cancelled', 'paid_no_stock'"]],
     G_TAG_KEEPS_DELIVERED: [['pickTag', "'paid_no_stock', 'delivered') AND created_at > ?))"]],
     G_WATCH_ENDED: [['watchable', "OR (status = 'expired' AND created_at > ?)"], ['watchable', "OR (status = 'cancelled' AND pay_seen_at IS NULL AND created_at > ?))"]],
-    G_LATE_ALERT: [['pollPayments', 'const k = `latepay.${o.id}`;'], ['pollPayments', 'got a payment after it']],
+    G_LATE_ALERT: [['actOnCheck', 'const k = `latepay.${o.id}`;'], ['actOnCheck', "there's no stock to hold for it at the price they paid"]],
     G_STRAY_ANY: [['strays', 'const ref = mine.length ? mine :']],
   },
   RULES: {

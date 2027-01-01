@@ -9,8 +9,8 @@
 //
 // It watches the chains through free public APIs:
 //   BTC  mempool.space        LTC  litecoinspace.org        prices  CoinGecko (stablecoins count as $1)
-//   When one of those two doesn't answer, the same address is read from a second, separate service:
-//   BTC  blockstream.info     LTC  blockcypher.com
+//   When one of those two doesn't answer, or has stopped following the chain, the same address is read from the next
+//   service in SOURCES. An unpaid order only expires after two of them answered, or half an hour later if only one does.
 //   ETH and tokens  Etherscan (free key: ETHERSCAN_API_KEY)  SOL  Solana RPC (SOLANA_RPC, public one by default)
 const fs = require('node:fs');
 const path = require('node:path');
@@ -109,48 +109,119 @@ function nextIndex(chain) {
   return i;
 }
 
-async function esploraTotals(api, address) {
-  const a = await getJson(`${api}/address/${address}`);
-  return { confirmed: BigInt(a.chain_stats.funded_txo_sum), pending: BigInt(a.mempool_stats.funded_txo_sum) };
-}
-// A second, independent place to read an order's address from, used only when the first one fails.
-const BACKUP = {
-  btc: { name: 'blockstream.info', totals: (address) => esploraTotals('https://blockstream.info/api', address) },
-  ltc: {
-    name: 'blockcypher.com',
-    async totals(address) {
-      const b = await getJson(`https://api.blockcypher.com/v1/ltc/main/addrs/${address}/balance`);
-      const pending = BigInt(b.unconfirmed_balance);
-      return { confirmed: BigInt(b.total_received), pending: pending > 0n ? pending : 0n };
+/** An Esplora or mempool service. tip: when its newest block was made. */
+const esplora = (api) => ({
+  name: new URL(api).host,
+  api,
+  restMs: 10 * 60000,
+  tip: async () => (await getJson(`${api}/blocks`, {}, 60000))[0].timestamp * 1000,
+  async totals(address) {
+    const a = await getJson(`${api}/address/${address}`);
+    return { confirmed: BigInt(a.chain_stats.funded_txo_sum), pending: BigInt(a.mempool_stats.funded_txo_sum) };
+  },
+  async txs(address) {
+    return (await getJson(`${api}/address/${address}/txs`)).map((x) => ({
+      tx: x.txid,
+      confirmedAt: x.status?.confirmed ? x.status.block_time * 1000 : null,
+      feeRate: x.weight ? x.fee / (x.weight / 4) : null,
+      from: (x.vin || []).map((v) => v.prevout?.scriptpubkey_address).filter(Boolean),
+      to: (x.vout || []).map((v) => ({ address: v.scriptpubkey_address, units: BigInt(v.value || 0) })),
+    }));
+  },
+});
+const BLOCKS_BEHIND_OK = 3;
+/** A Blockbook service. Its totalReceived leaves out what is still unconfirmed. */
+function blockbook(api) {
+  const txs = async (address) => ((await getJson(`${api}/v2/address/${address}?details=txs&pageSize=50`)).transactions || []).map((x) => ({
+    tx: x.txid,
+    confirmedAt: x.confirmations > 0 ? x.blockTime * 1000 : null,
+    feeRate: x.vsize || x.size ? Number(x.fees) / (x.vsize || x.size) : null,
+    from: (x.vin || []).flatMap((v) => v.addresses || []),
+    to: (x.vout || []).map((v) => ({ address: v.addresses?.[0], units: BigInt(v.value || 0) })),
+  }));
+  return {
+    name: new URL(api).host,
+    restMs: 2 * 60000,
+    async tip() {
+      // lastBlockTime is when it read its newest block, so one that is still catching up needs the second test.
+      const { blockbook: b, backend } = await getJson(`${api}/v2`, {}, 60000);
+      return b.inSync && backend.headers - b.bestHeight <= BLOCKS_BEHIND_OK ? Date.parse(b.lastBlockTime) : 0;
     },
+    async totals(address) {
+      const a = await getJson(`${api}/v2/address/${address}?details=basic`);
+      let pending = BigInt(a.unconfirmedBalance || 0);
+      // Some of them only count the unconfirmed payments, without saying how much they are.
+      if (a.unconfirmedBalance === undefined && a.unconfirmedTxs > 0) {
+        pending = (await txs(address)).filter((x) => !x.confirmedAt).flatMap((x) => x.to).filter((v) => v.address === address).reduce((n, v) => n + v.units, 0n);
+      }
+      return { confirmed: BigInt(a.totalReceived), pending: pending > 0n ? pending : 0n };
+    },
+    txs,
+  };
+}
+// Allows few requests an hour, so it is asked last and its newest block is looked up less often.
+const blockcypher = {
+  name: 'blockcypher.com',
+  restMs: 10 * 60000,
+  tip: async () => Date.parse((await getJson('https://api.blockcypher.com/v1/ltc/main', {}, 5 * 60000)).time),
+  async totals(address) {
+    const b = await getJson(`https://api.blockcypher.com/v1/ltc/main/addrs/${address}/balance`);
+    const pending = BigInt(b.unconfirmed_balance);
+    return { confirmed: BigInt(b.total_received), pending: pending > 0n ? pending : 0n };
   },
 };
-const BACKUP_REST_MS = 10 * 60000;
-const backupRest = new Map(); // chain -> when the backup may be asked again after it said "too many requests"
-const backupTold = new Map();
-/**
- * What an order's own address has received: { confirmed, pending } in base units.
- * Totals come from one service per check, never added across the two, so a payment both of them report counts once.
- */
-async function utxoTotals(chain, address) {
-  try {
-    return await esploraTotals(CHAINS[chain].api, address);
-  } catch (first) {
-    const b = BACKUP[chain];
-    if (!b || Date.now() < (backupRest.get(chain) || 0)) throw first;
+// Separate services that can read an address, in the order they are asked.
+const SOURCES = {
+  btc: [esplora(CHAINS.btc.api), blockbook('https://blockbook.btc.zelcore.io/api'), blockbook('https://bitcoin.atomicwallet.io/api'), esplora('https://blockstream.info/api')],
+  ltc: [esplora(CHAINS.ltc.api), blockbook('https://blockbook.ltc.zelcore.io/api'), blockbook('https://litecoin.atomicwallet.io/api'), blockcypher],
+};
+// A service can stop following the chain and still answer "nothing came in" (litecoinspace.org, 2026-12-30). If its newest
+// block is older than about twelve normal block times, its answers don't count.
+const MAX_BLOCK_AGE_MS = { btc: 2 * 3600000, ltc: 30 * 60000 };
+const UNREACHABLE_REST_MS = 60000;
+const TELL_EVERY_MS = 10 * 60000;
+const resting = new Map(); // source name -> when it may be asked again
+const switchTold = new Map();
+/** Asks a chain's services in order until `wanted` of them answered, and returns those answers. Throws if none did. */
+async function askSources(chain, method, address, wanted = 1) {
+  const answers = [];
+  let failed = null;
+  let refused = null;
+  for (const s of SOURCES[chain]) {
+    if (!s[method] || Date.now() < (resting.get(s.name) || 0)) continue;
+    let upToDate = false;
     try {
-      const totals = await b.totals(address);
-      if (Date.now() - (backupTold.get(chain) || 0) > BACKUP_REST_MS) {
-        backupTold.set(chain, Date.now());
-        console.warn(`${chain.toUpperCase()} payments: ${new URL(CHAINS[chain].api).host} didn't answer (${first.message}), reading from ${b.name} for now`);
+      const tip = await s.tip();
+      if (!(Date.now() - tip < MAX_BLOCK_AGE_MS[chain])) throw new Error(`${s.name} is stuck${tip ? `, its newest block is from ${new Date(tip).toISOString()}` : ''}`);
+      upToDate = true;
+      answers.push(await s[method](address));
+      if (answers.length === 1 && failed && Date.now() - (switchTold.get(chain) || 0) > TELL_EVERY_MS) {
+        switchTold.set(chain, Date.now());
+        console.warn(`${chain.toUpperCase()} payments: ${failed.message}, reading from ${s.name} for now`);
       }
-      return totals;
-    } catch (second) {
-      if (/ 429$/.test(second.message)) backupRest.set(chain, Date.now() + BACKUP_REST_MS);
-      throw first;
+      if (answers.length >= wanted) break;
+    } catch (e) {
+      failed ??= e;
+      if (upToDate && / (400|422)$/.test(e.message)) refused ??= e; // the address itself is wrong, which staff need to know
+      if (/ 429$/.test(e.message)) resting.set(s.name, Date.now() + s.restMs);
+      else if (e.name === 'TimeoutError' || e.cause) resting.set(s.name, Date.now() + UNREACHABLE_REST_MS);
     }
   }
+  if (!answers.length) throw refused || failed || new Error(`every ${chain.toUpperCase()} service is resting`);
+  return answers;
 }
+/**
+ * What an order's own address has received: { confirmed, pending } in base units, and how many services answered.
+ * With more than one answer the one that saw the most counts. They are never added up, so a payment all of them report counts once.
+ */
+async function utxoTotals(chain, address, wanted = 1) {
+  const sum = (x) => x.confirmed + x.pending;
+  const all = await askSources(chain, 'totals', address, wanted);
+  const best = all.reduce((a, b) => (sum(b) > sum(a) || (sum(b) === sum(a) && b.confirmed > a.confirmed) ? b : a));
+  return { ...best, answers: all.length };
+}
+/** The latest transactions of an address: [{ tx, confirmedAt, feeRate, from: [address], to: [{ address, units }] }]. From two services one can be in it twice. */
+const utxoTxs = async (chain, address, wanted = 1) => (await askSources(chain, 'txs', address, wanted)).flat();
 
 /** How many confirmations a coin's payment needs before the order is delivered. */
 const confirmationsNeeded = (coin) => (coin?.kind === 'eth' || coin?.kind === 'erc20' ? Number(W.confirmations?.eth ?? 12) : 1);
@@ -167,30 +238,33 @@ async function paymentInfo(order) {
       const row = db.prepare('SELECT txid FROM wallet_seen WHERE order_id = ? ORDER BY seen_at LIMIT 1').get(order.id);
       return row ? { tx: row.txid.split(':')[0], confirmedAt: null, feeRate: null, usualFeeRate: null } : null;
     }
-    const api = CHAINS[coin.chain].api;
-    const txs = await getJson(`${api}/address/${order.pay_address}/txs`);
-    const tx = txs.find((x) => (x.vout || []).some((v) => v.scriptpubkey_address === order.pay_address));
+    const tx = (await utxoTxs(coin.chain, order.pay_address)).find((x) => x.to.some((v) => v.address === order.pay_address));
     if (!tx) return null;
-    const usual = tx.status?.confirmed ? null : await getJson(`${api}/v1/fees/recommended`, {}, 60000).then((f) => Number(f.hourFee) || null).catch(() => null);
-    return { tx: tx.txid, confirmedAt: tx.status?.confirmed ? tx.status.block_time * 1000 : null, feeRate: tx.weight ? tx.fee / (tx.weight / 4) : null, usualFeeRate: usual };
+    const usual = tx.confirmedAt ? null : await getJson(`${CHAINS[coin.chain].api}/v1/fees/recommended`, {}, 60000).then((f) => Number(f.hourFee) || null).catch(() => null);
+    return { tx: tx.tx, confirmedAt: tx.confirmedAt, feeRate: tx.feeRate, usualFeeRate: usual };
   } catch {
     return null;
   }
 }
 
+const ONE_ANSWER_GRACE_MS = 30 * 60000;
 const partPaid = new Map(); // order id -> what a part paid order still needs, from its last check
-async function checkUtxo(order, coin) {
+async function checkUtxo(order, coin, everySource) {
   const [, , expected] = order.payment_id.split(':');
   const want = BigInt(expected);
   const tol = BigInt(Math.round((W.underpayTolerancePercent ?? 0.5) * 100));
   const enough = (got) => got * 10000n >= want * (10000n - tol);
-  const { confirmed, pending } = await utxoTotals(coin.chain, order.pay_address);
+  // The last look before an unpaid order expires asks a second service too: one of them could have missed the payment.
+  const lastLook = order.status === 'pending' && !order.pay_seen_at && Date.now() >= order.expires_at;
+  // So does one whose payment was seen, so it isn't lost again when only one of them has it.
+  const { confirmed, pending, answers } = await utxoTotals(coin.chain, order.pay_address, everySource ? Infinity : lastLook || order.pay_seen_at ? 2 : 1);
   if (enough(confirmed)) return 'paid';
   if (enough(confirmed + pending)) return 'confirming';
   if ((confirmed + pending) * 100n >= want * PARTIAL_MIN_PERCENT) {
     partPaid.set(order.id, fmt(want - confirmed - pending, coin.decimals));
     return 'partial';
   }
+  if (lastLook && answers < 2 && Date.now() < order.expires_at + ONE_ANSWER_GRACE_MS) throw new Error(`only one ${coin.label} service answered, asking again before this order expires`);
   return 'waiting';
 }
 
@@ -404,7 +478,7 @@ async function utxoExtras(recent) {
     const coin = config.coins.find((c) => c.id === order.coin);
     remember(utxoLook, order.id, Date.now(), 5000);
     try {
-      const got = BigInt((await getJson(`${CHAINS[coin.chain].api}/address/${order.pay_address}`)).chain_stats.funded_txo_sum);
+      const got = (await utxoTotals(coin.chain, order.pay_address)).confirmed;
       const extra = got - (['delivered', 'paid_no_stock'].includes(order.status) ? wantOf(order) : 0n);
       const key = `stray.utxo.${order.id}.${got}`;
       if (extra > 0n && extra * 100n >= wantOf(order) * STRAY_MIN_PERCENT && !setting.get(key)) out.push({ key, coin, amount: fmt(extra, coin.decimals), order });
@@ -458,11 +532,11 @@ const wallet = {
     await makeQr(order.id, uri);
     return { paymentId, address, amount: fmt(units, coin.decimals), url: null, uri };
   },
-  /** 'waiting' | 'confirming' | 'partial' | 'paid' */
-  async check(order) {
+  /** 'waiting' | 'confirming' | 'partial' | 'paid'. everySource: ask every BTC or LTC service, not only the first that answers. */
+  async check(order, { everySource = false } = {}) {
     const coin = config.coins.find((c) => c.id === order.coin);
     if (!coin || !order.payment_id) return 'waiting';
-    if (coin.kind === 'utxo') return checkUtxo(order, coin);
+    if (coin.kind === 'utxo') return checkUtxo(order, coin, everySource);
     if (coin.kind === 'sol') return checkSol(order, coin);
     return checkEvm(order, coin);
   },
@@ -485,8 +559,8 @@ const wallet = {
     if (config.coins.some((c) => c.kind === 'eth' || c.kind === 'erc20') && !env('ETHERSCAN_API_KEY')) out.push('ETH and tokens need ETHERSCAN_API_KEY');
     return out;
   },
-  lib: { usdPrice, toUnits, fmt, payUri, getJson, solRpc, solGain, etherscan, CHAINS, QR_DIR },
-  _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, utxoLook, solSeen, setFetch: (f) => { fetchImpl = f; cache.clear(); backupRest.clear(); backupTold.clear(); }, cache, CACHE_MAX },
+  lib: { usdPrice, toUnits, fmt, payUri, getJson, utxoTxs, solRpc, solGain, etherscan, QR_DIR },
+  _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, utxoLook, solSeen, setFetch: (f) => { fetchImpl = f; cache.clear(); resting.clear(); switchTold.clear(); }, cache, CACHE_MAX },
 };
 
 module.exports = wallet;

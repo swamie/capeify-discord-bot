@@ -47,11 +47,15 @@ function openOrder() {
   return orders.get(o.id);
 }
 
-/** The chain as both services see it. first/second: { confirmed, pending } in litoshi, or a status code to fail with. */
+/** The chain as the first and last service see it; the ones between are down. first/second: { confirmed, pending } in litoshi, or a status code to fail with. behind/secondBehind: how old its newest block is, in ms. */
 function chain(state) {
   const calls = { first: 0, second: 0 };
   wallet._test.setFetch(async (url) => {
     if (url.includes('litecoinspace.org')) {
+      if (url.endsWith('/blocks')) {
+        if (typeof state.first === 'number') { calls.first++; return json({}, state.first); }
+        return json([{ timestamp: (Date.now() - (state.behind || 0)) / 1000 }]);
+      }
       if (url.endsWith('/txs')) {
         if (typeof state.first === 'number') return json({}, state.first);
         const seen = state.first.confirmed + state.first.pending > 0n;
@@ -63,6 +67,10 @@ function chain(state) {
       return json({ chain_stats: { funded_txo_sum: Number(state.first.confirmed) }, mempool_stats: { funded_txo_sum: Number(state.first.pending) } });
     }
     if (url.includes('blockcypher.com')) {
+      if (url.endsWith('/ltc/main')) {
+        if (typeof state.second === 'number') { calls.second++; return json({}, state.second); }
+        return json({ time: new Date(Date.now() - (state.secondBehind || 0)).toISOString() });
+      }
       calls.second++;
       if (typeof state.second === 'number') return json({}, state.second);
       return json({ total_received: Number(state.second.confirmed), unconfirmed_balance: Number(state.second.pending) });

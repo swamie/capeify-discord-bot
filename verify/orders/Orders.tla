@@ -22,8 +22,8 @@ CONSTANTS Orders, Codes,
   G_RELEASE_UNPAID,    \* db.js orders.release({unpaid}): ...and only if no payment was seen and it isn't held for staff
   G_REFILL_ENDED,     \* db.js orders.rereserve: only refills an ended order (expired/cancelled/paid_no_stock) that holds no codes
   G_FULFILL_ONCE,      \* db.js orders.fulfill: does nothing to an order that is already delivered
-  G_POLL_REREAD,       \* shop.js pollPayments: reads the order again after the chain lookup, skips it unless pending/expired/cancelled
-  G_NOSTOCK_GUARD,     \* shop.js pollPayments: marks paid_no_stock only WHERE status IN ('expired','cancelled')
+  G_POLL_REREAD,       \* shop.js actOnCheck: reads the order again after the chain lookup, skips it unless pending/expired/cancelled
+  G_NOSTOCK_GUARD,     \* shop.js actOnCheck: marks paid_no_stock only WHERE status IN ('expired','cancelled')
   G_TAKE_AVAILABLE     \* db.js rereserve/topUp: UPDATE codes SET status = 'reserved' ... WHERE id = ? AND status = 'available'
 
 Qty == 1                       \* every order is for one code
