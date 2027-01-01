@@ -167,7 +167,13 @@ const defs = [
     .addSubcommand((s) => s.setName('cancel').setDescription('Cancel a running giveaway')
       .addIntegerOption((o) => o.setName('id').setDescription('Giveaway ID').setRequired(true)))
     .addSubcommand((s) => s.setName('reroll').setDescription('Reroll an ended giveaway')
-      .addIntegerOption((o) => o.setName('id').setDescription('Giveaway ID').setRequired(true))),
+      .addIntegerOption((o) => o.setName('id').setDescription('Giveaway ID').setRequired(true)))
+    .addSubcommand((s) => s.setName('check').setDescription('See which entries look like alt accounts')
+      .addIntegerOption((o) => o.setName('id').setDescription('Giveaway ID').setRequired(true)))
+    .addSubcommand((s) => s.setName('member').setDescription('Always allow someone in giveaways, or keep them out')
+      .addUserOption((o) => o.setName('user').setDescription('Who').setRequired(true))
+      .addStringOption((o) => o.setName('rule').setDescription('What to do with them').setRequired(true)
+        .addChoices({ name: 'Always allow', value: 'allow' }, { name: 'Block', value: 'block' }, { name: 'Check like everyone else', value: 'clear' }))),
   new SlashCommandBuilder().setName('balance').setDescription('View your Capeify Credit balance, reserved credit, and recent history'),
   new SlashCommandBuilder().setName('topup').setDescription('Top up your Capeify Credit with a gift card'),
   new SlashCommandBuilder().setName('pay').setDescription('Send Capeify Credit to another user as a gift')
@@ -239,7 +245,7 @@ const defs = [
 const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild, new: PermissionFlagsBits.Administrator };
 // Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
 const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust',
-  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'shop pause', 'shop resume', 'shop hold', 'funds resume', 'funds refund']);
+  'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'shop pause', 'shop resume', 'shop hold', 'funds resume', 'funds refund', 'giveaway check', 'giveaway reroll', 'giveaway member']);
 
 async function run(interaction) {
   const name = interaction.commandName;
@@ -570,6 +576,8 @@ async function run(interaction) {
   if (name === 'giveaway') {
     if (sub === 'cancel') return panels.cancelGiveaway(interaction, interaction.options.getInteger('id'));
     if (sub === 'reroll') return panels.rerollGiveaway(interaction, interaction.options.getInteger('id'));
+    if (sub === 'check') return panels.checkGiveaway(interaction, interaction.options.getInteger('id'));
+    if (sub === 'member') return panels.giveawayMember(interaction);
     return panels.startGiveaway(interaction);
   }
 }

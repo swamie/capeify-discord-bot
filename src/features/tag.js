@@ -21,14 +21,19 @@ async function members(client, guildId) {
   }
 }
 
-async function wearers(client, guildId) {
+/** Every member as Discord's API gives them, or null if they can't be read. */
+async function memberList(client, guildId) {
   try {
-    const list = await members(client, guildId);
-    return new Set(list.filter((m) => wearsRaw(m.user?.primary_guild, guildId)).map((m) => m.user.id));
+    return await members(client, guildId);
   } catch (e) {
-    console.warn('Server tag: could not read the member list:', e.message);
+    console.warn('Could not read the member list:', e.message);
     return null;
   }
+}
+const wearersIn = (list, guildId) => new Set(list.filter((m) => wearsRaw(m.user?.primary_guild, guildId)).map((m) => m.user.id));
+async function wearers(client, guildId) {
+  const list = await memberList(client, guildId);
+  return list && wearersIn(list, guildId);
 }
 
 async function syncRole(client) {
@@ -84,4 +89,4 @@ function drawWinners(pool, n, weightOf = () => 1, random = cryptoRandom) {
   return winners;
 }
 
-module.exports = { bonusEntries, wearsRaw, wearsUser, wearers, syncRole, drawWinners };
+module.exports = { bonusEntries, wearsRaw, wearsUser, wearers, memberList, wearersIn, syncRole, drawWinners };
