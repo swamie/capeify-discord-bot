@@ -179,6 +179,11 @@ const defs = [
   new SlashCommandBuilder().setName('pay').setDescription('Send Capeify Credit to another user as a gift')
     .addUserOption((o) => o.setName('user').setDescription('Who to send credit to').setRequired(true))
     .addStringOption((o) => o.setName('amount').setDescription('Amount in USD (e.g. 5 or 12.50)').setRequired(true)),
+  new SlashCommandBuilder().setName('allocate').setDescription('Owners: add Capeify Credit from main profit, any currency')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addUserOption((o) => o.setName('user').setDescription('Who to credit').setRequired(true))
+    .addStringOption((o) => o.setName('amount').setDescription('Amount and currency, e.g. 25 GBP, £25, 25 AED').setRequired(true).setMaxLength(40))
+    .addStringOption((o) => o.setName('reason').setDescription('Why (shown on the confirm card)').setMaxLength(300)),
   new SlashCommandBuilder().setName('credit').setDescription('Staff & owners: manage Capeify Credit')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('give').setDescription('Owners only: manually award Capeify Credit')
