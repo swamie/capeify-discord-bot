@@ -341,7 +341,7 @@ test('BTC and LTC: money for an order that ended days ago, or on top of the pric
   addOrder({ coin: 'btc', payment_id: 'btc:2:10000', pay_address: 'btcExact', status: 'delivered', created_at: old });
   addOrder({ coin: 'ltc', payment_id: 'ltc:2:1000000', pay_address: 'ltcNone', status: 'expired', created_at: old });
   const got = { ltcLate: 1000000, btcExtra: 20000, btcExact: 10000, ltcNone: 0 };
-  wallet._test.setFetch(async (url) => json({ chain_stats: { funded_txo_sum: got[url.split('/').pop()] }, mempool_stats: { funded_txo_sum: 0 } }));
+  wallet._test.setFetch(async (url) => json(url.endsWith('/blocks') ? [{ timestamp: Date.now() / 1000 }] : { chain_stats: { funded_txo_sum: got[url.split('/').pop()] }, mempool_stats: { funded_txo_sum: 0 } }));
   const found = await wallet.strays();
   assert.deepEqual(found.map((x) => [x.order.id, x.amount]).sort((a, b) => a[0] - b[0]), [[late.id, '0.01'], [extra.id, '0.0001']]);
 });

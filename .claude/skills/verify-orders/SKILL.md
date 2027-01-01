@@ -41,8 +41,8 @@ Read every result, pass or fail, with the pstack `/statechart` skill on `verify/
 | `G_RELEASE_UNPAID` | `orders.release`, `expire`, shop `handle` (order:cancel) | the `pay_seen_at IS NULL ... check_hold` clause, and both callers passing `{ unpaid: true }` |
 | `G_REFILL_ENDED` | `orders.rereserve` | refuses unless expired/cancelled/paid_no_stock with no reserved codes |
 | `G_FULFILL_ONCE` | `orders.fulfill` | `if (!o \|\| o.status === 'delivered') return null;` |
-| `G_POLL_REREAD` | `pollPayments` (src/features/shop.js) | `let o = orders.get(snap.id);` and the status skip after it |
-| `G_NOSTOCK_GUARD` | `pollPayments` | `paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')` |
+| `G_POLL_REREAD` | `actOnCheck` (src/features/shop.js) | `let o = orders.get(id);` and the status skip after it |
+| `G_NOSTOCK_GUARD` | `actOnCheck` | `paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')` |
 | `G_TAKE_AVAILABLE` | `orders.rereserve`, `orders.topUp` | `WHERE id = ? AND status = 'available'` on the reserve UPDATE |
 
 Five guards carry the rules: deleting `G_RELEASE_PENDING`, `G_REFILL_ENDED` or `G_NOSTOCK_GUARD` from the real code breaks `DeliveredOnce`, `NoOverDelivery` and `DeliveredStays`; deleting `G_RELEASE_UNPAID` breaks `PaidOrderKept`; deleting `G_TAKE_AVAILABLE` breaks `CodeSoldOnce`. Each was confirmed by deleting it from the code and running the check. `G_FULFILL_ONCE` and `G_POLL_REREAD` are backups: with all the others in place, removing either alone breaks nothing in this model. Keep them anyway.
@@ -65,7 +65,7 @@ Five guards carry the rules: deleting `G_RELEASE_PENDING`, `G_REFILL_ENDED` or `
 Last confirmed that the model describes the code at commit `5aff0a7` (branch `ames-requests`). Move this forward only after re-reading the functions below at the new commit and confirming the model still matches them.
 
 - `src/db.js`: `orders.reserve` (initial state only), `orders.release`, `orders.rereserve`, `orders.topUp`, `orders.fulfill`, `orders.watchable`, `orders.expired`
-- `src/features/shop.js`: `pollPayments`, `expire`, `expireOrders`, `deliver`, `holdForStaff`, `handle` actions `cancel` and `force`
-- `src/commands.js`: `/order deliver`, `/order cancel`
+- `src/features/shop.js`: `pollPayments`, `applyCheck` and `actOnCheck` (what it does with the answer; `recheck` calls the same code, one at a time per order), `expire`, `expireOrders`, `deliver`, `holdForStaff`, `handle` actions `cancel` and `force`
+- `src/commands.js`: `/order deliver`, `/order cancel`, `/order recheck`
 
 To see what changed in covered code since the last sync: `git diff 5aff0a7 -- src/db.js src/features/shop.js src/commands.js`.

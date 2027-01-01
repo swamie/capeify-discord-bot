@@ -130,7 +130,7 @@ Vouches from the old site: `node scripts/import-vouches.js <old-site.db>` copies
 | `/reload` | Staff | Reload `content.md` |
 | `/product add`, `/product remove`, `/product hide`, `/product stock` | Staff | Add a cape (or bring a removed one back), remove one (unsold codes go back to suppliers, refused while in an open order), hide, see stock |
 | `/wallet` | Staff | How much Capeify has made from all sales and where it came from. Only the person who runs it sees it |
-| `/order info`, `/order deliver`, `/order replace`, `/order cancel` | Staff | Order tools. `deliver` on an order with no confirmed payment is only for the person in `MARK_PAID` (src/guild.js). `cancel` takes an order number or a buyer and puts the codes back on sale |
+| `/order info`, `/order deliver`, `/order recheck`, `/order replace`, `/order cancel` | Staff | Order tools. `recheck` looks for an order's crypto payment again in every service the bot can read. If it's confirmed, the order is reopened and delivered, also when it had expired. `deliver` on an order with no confirmed payment is only for the person in `MARK_PAID` (src/guild.js). `cancel` takes an order number or a buyer and puts the codes back on sale |
 | `/giveaway start` | Staff | Giveaway with an Enter button. Pings the Giveaway Pings role from `roles.buttons` in content.md. `tag_only:True` = only members wearing the server tag can enter; the tag is checked on entry, every 5 minutes and again at the draw |
 | `/funds hold/release` | Staff | Freeze one order's supplier money (deal gone wrong). It won't release after its hold until staff release it |
 | `/funds freeze/unfreeze` | Staff | Freeze all of one supplier's money and block their payouts |
@@ -171,6 +171,8 @@ For turning an existing server into Capeify without deleting anything.
   - On start the bot lists any coin it can't take yet because something is missing in `.env`. Drop a coin from `config.json` > `coins` if you don't want it.
 - Buyers pick 1 to `maxQuantity` codes from the dropdown, or **Custom amount** to type any number up to `maxCustomQuantity` (config.json, default 25, capped at stock). Every code is checked before payment, so big orders take longer to open.
 - Unpaid orders expire after `reserveMinutes` and the codes go straight back into the supplier's stock.
+- BTC and LTC addresses are read from several services (`SOURCES` in src/payments/wallet.js). One that is down, or whose newest block is too old, is skipped. An unpaid order only expires after two services answered, or half an hour late if only one does, and never while none of them work.
+- A payment that arrives after an order expired is still picked up for 24 hours. After that, or if a buyer says they paid, staff run `/order recheck`.
 - The moment a payment (full or part) shows up on chain, the timer stops for good. The order then never expires on its own and the buyer can't cancel it. It ends when it's delivered or staff use `/order deliver` / `/order cancel`. A part payment also posts a note in the staff log.
 - Supplier payouts are never automatic: `/supply payout` creates a request in the staff log and nothing is paid until staff press **Paid** (after sending it from the wallet).
 - `"nowpayments"`: hosted gateway, about 0.5% per payment. Needs `NOWPAYMENTS_API_KEY`. On start the bot checks the coin codes in `config.json` against NOWPayments and warns about any it doesn't recognise. Set `nowpaymentsSandbox: true` to test with fake money.

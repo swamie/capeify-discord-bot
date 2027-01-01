@@ -81,7 +81,7 @@ Last confirmed that the model describes the code at commit `eb58207` (branch `ve
 
 - `src/guild.js`: `isStaff`, `PAYERS`, `canPay`
 - `src/features/shop.js`: `handle` (order:cancel, reveal, force, paid), `deliver`
-- `src/commands.js`: `run` (`/order deliver`, `/order cancel`)
+- `src/commands.js`: `run` (`/order deliver`, `/order cancel`, `/order recheck`)
 - `src/features/funds.js`, `src/features/trust.js`, `src/features/tokens.js`: `command`, `handle` (the permission checks only, including the payout-owner check on `rep:refund` and `rep:replace`)
 - `src/features/suppliers.js`: `handle` (`sup:payok`, `sup:paid`, `sup:reject`), `watchPayouts`
 - `src/db.js`: `fulfill`, `topUp`, `approvePayout`, `resolvePayout`

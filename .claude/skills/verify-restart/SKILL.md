@@ -65,7 +65,7 @@ Options (environment): `VERIFY_DROP=G_X,G_Y`, `VERIFY_RULES=A,B`, `VERIFY_FIRST=
 
 Last confirmed that the model describes the code at commit `eb58207` (branch `verify-more-flows`). Move this forward only after re-reading the functions below at the new commit and confirming the model still matches them.
 
-- `src/features/shop.js`: `openOrderNow`, `deliver`, `sendPrivately`, `sendCodesToBuyer`, `clearHalfOpened`, `pollPayments` (where it starts `deliver`)
+- `src/features/shop.js`: `openOrderNow`, `deliver`, `sendPrivately`, `sendCodesToBuyer`, `clearHalfOpened`, `actOnCheck` (where `pollPayments` starts `deliver`)
 - `src/index.js`: the `ClientReady` handler
 - `src/db.js`: `orders.watchable`, `orders.halfOpened`, `orders.fulfill`
 - `src/commands.js`: `/order deliver`

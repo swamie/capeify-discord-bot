@@ -294,7 +294,7 @@ test('web state_price_changed_body copy exists and manual-rejected payout can be
   db.prepare(`UPDATE suppliers SET balance_cents = 1500 WHERE user_id = 's-rec'`).run();
   const pidRec = suppliers.requestPayout('s-rec', 1500, 'ltc', 'ltc1qreconcile');
   suppliers.approvePayout(pidRec, '20000000', PAYER);
-  wallet._test.setFetch(async () => json([]));
+  wallet._test.setFetch(async (url) => json(url.endsWith('/blocks') ? [{ timestamp: Date.now() / 1000 }] : []));
   const rej = strictInteraction(c, PAYER, { customId: `sup:reject:${pidRec}` });
   await sup.handle(rej);
   assert.equal(suppliers.payout(pidRec).status, 'rejected');
@@ -303,7 +303,7 @@ test('web state_price_changed_body copy exists and manual-rejected payout can be
   assert.match(rej.said[0], /Mark paid/);
 
   // Coins later appear on chain: Credit balance back refuses and points to Mark paid; Mark paid reconciles to paid.
-  wallet._test.setFetch(async () => json([{ txid: 'ltc-late-tx', status: { confirmed: true, block_time: Math.floor(Date.now() / 1000) }, vout: [{ scriptpubkey_address: 'ltc1qreconcile', value: 20000000 }] }]));
+  wallet._test.setFetch(async (url) => json(url.endsWith('/blocks') ? [{ timestamp: Date.now() / 1000 }] : [{ txid: 'ltc-late-tx', status: { confirmed: true, block_time: Math.floor(Date.now() / 1000) }, vout: [{ scriptpubkey_address: 'ltc1qreconcile', value: 20000000 }] }]));
   const ref = strictInteraction(c, PAYER, { customId: `sup:refund:${pidRec}` });
   await sup.handle(ref);
   assert.match(ref.said[0], /Mark paid/);

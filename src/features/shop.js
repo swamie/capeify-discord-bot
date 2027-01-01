@@ -953,6 +953,104 @@ function toCheck() {
 }
 const holdRetry = new Map();
 const HOLD_RETRY_MS = 10 * 60000;
+const applying = new Set();
+/**
+ * Acts on what a payment check said about an order: stops its timer, takes it back if it had ended, delivers it.
+ * Returns what deliver returned, 'no_stock', 'no_stock_yet' or 'no_stock_partial' (paid late, still unconfirmed or too little), 'held', 'changed', 'busy', or the status itself.
+ */
+async function applyCheck(client, id, status) {
+  if (applying.has(id)) return 'busy';
+  applying.add(id);
+  try {
+    return await actOnCheck(client, id, status);
+  } finally {
+    applying.delete(id);
+  }
+}
+async function actOnCheck(client, id, status) {
+  let o = orders.get(id);
+  if (!o || !['pending', 'expired', 'cancelled'].includes(o.status)) return 'changed';
+  const ended = o.status !== 'pending';
+  const seen = status === 'confirming' || status === 'partial' || status === 'paid';
+  if (seen) {
+    // Payment spotted: stop the 30 minute timer for good. The order only ends by delivery or staff.
+    if (o.status === 'cancelled' && !o.pay_seen_at) {
+      await guild.log(client, new Card().text(`Order #${o.id} was cancelled, but a payment for it just showed up. The bot will deliver it if there's stock at the price they paid. ${buyerAt(o)}`).payload(), 'actions');
+    }
+    const reopen = ended && status !== 'paid' && !(o.pay_seen_at && cards.isCard(o.coin));
+    if (reopen && !orders.rereserve(o.id)) {
+      const k = `latepay.${o.id}`;
+      if (!setting.get(k)) {
+        setting.set(k, '1');
+        await guild.log(client, new Card().text(`Order #${o.id} got a ${status === 'partial' ? 'part payment' : 'payment'} after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock to hold for it at the price they paid. Refund or deliver by hand${status === 'partial' ? '' : ' when it confirms'}. ${buyerAt(o)}`).payload(), 'actions');
+      }
+      return status === 'partial' ? 'no_stock_partial' : 'no_stock_yet';
+    }
+    if (reopen || !o.pay_seen_at) {
+      orders.update(o.id, { pay_seen_at: o.pay_seen_at || Date.now(), ...(reopen ? { last_status: null } : {}) }); // null: its card still says it ended
+      o = orders.get(o.id);
+    }
+  }
+  if (status === 'paid') {
+    if (o.status !== 'pending' && !orders.rereserve(o.id)) {
+      db.prepare(`UPDATE orders SET status = 'paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')`).run(o.id);
+      await guild.log(client, new Card().text(`Order #${o.id} was paid after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock left at the price they paid. Refund or deliver by hand. ${buyerAt(o)}`).payload(), 'actions');
+      return 'no_stock';
+    }
+    if (o.last_status === 'check_hold') {
+      if (Date.now() - (holdRetry.get(o.id) || 0) < HOLD_RETRY_MS) return 'held';
+      holdRetry.set(o.id, Date.now());
+    }
+    const went = await deliver(client, o.id, cards.isCard(o.coin) ? { still: () => payments.providers[o.provider].covered(orders.get(o.id)) } : {});
+    if (went === 'paused') await paidWhilePaused(client, orders.get(o.id));
+    await logTimeline(o.id).catch(() => {});
+    return went;
+  } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
+    if (cards.isCard(o.coin)) await cardWatch().takenBackBefore(client, o, editOrderCard);
+    else await expire(client, o);
+  } else if (cards.isCard(o.coin) && status === 'waiting' && o.pay_seen_at) {
+    return status; // a payment was there and can't be read right now: never back to "waiting for payment"
+  } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status] && o.last_status !== 'check_hold') {
+    orders.update(o.id, { last_status: status });
+    await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
+    if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
+  } else if (o.status === 'pending' && status === 'partial' && cards.isCard(o.coin)) {
+    await paymentSeenNote(client, o, status); // again until staff got it: only they can sort out a wrong amount
+  } else if (o.status === 'pending' && status === 'confirming') {
+    await slowPaymentNote(client, o);
+  }
+  return status;
+}
+
+const DAY_MS = 24 * 3600000;
+/** Staff were already told about this order's payment and may have refunded it, so only someone who can mark orders paid may deliver it now. */
+const maybeRefunded = (o) => o.status === 'paid_no_stock' || (o.status === 'cancelled' && Boolean(o.pay_seen_at)) || Boolean(setting.get(`latepay.${o.id}`))
+  || Boolean(db.prepare('SELECT 1 FROM settings WHERE key LIKE ?').get(`stray.utxo.${o.id}.%`));
+/**
+ * /order recheck: looks for an order's crypto payment again, in every place the bot can read, and finishes the order if it's there.
+ * Nothing is delivered without a confirmed payment for this order. Returns applyCheck's answer, or why it didn't get that far.
+ */
+async function recheck(client, id, { canMarkPaid = false } = {}) {
+  const o = orders.get(id);
+  if (o.status === 'delivered') return 'delivered_before';
+  if (o.provider !== 'wallet' || !o.payment_id) return 'not_crypto';
+  const ended = o.status !== 'pending';
+  if (ended && o.credit_cents > 0) return 'credit_returned'; // the credit part went back to the buyer
+  // ETH, tokens and SOL share one address, and after a day another order may be waiting for the same amount.
+  if (ended && coinById(o.coin)?.kind !== 'utxo' && o.created_at < Date.now() - DAY_MS) return 'too_old';
+  let status;
+  try {
+    status = await payments.providers.wallet.check(o, { everySource: true });
+  } catch (e) {
+    console.error(`recheck #${id}`, e.message);
+    return 'unreachable';
+  }
+  if (status === 'waiting') return 'waiting';
+  if (!canMarkPaid && maybeRefunded(orders.get(id))) return 'maybe_refunded';
+  if (orders.get(id).status === 'paid_no_stock' && !orders.rereserve(id)) return 'no_stock';
+  return applyCheck(client, id, status);
+}
+
 async function pollPayments(client) {
   if (polling) return;
   polling = true;
@@ -962,9 +1060,10 @@ async function pollPayments(client) {
       if (cardsDown && cards.isCard(snap.coin)) continue; // one slow answer is enough: coin buyers behind it shouldn't wait
       if (snap.status !== 'pending') lastLook.set(snap.id, Date.now());
       let status;
+      const startedAt = Date.now();
       try {
         status = await payments.providers[snap.provider].check(snap);
-        checkedAt.set(snap.id, Date.now());
+        checkedAt.set(snap.id, startedAt);
         coinDown.delete(snap.coin);
       } catch (e) {
         console.error(`check #${snap.id}`, e.message);
@@ -974,55 +1073,7 @@ async function pollPayments(client) {
         continue;
       }
       try {
-        let o = orders.get(snap.id);
-        if (!o || !['pending', 'expired', 'cancelled'].includes(o.status)) continue;
-        const ended = o.status !== 'pending';
-        const seen = status === 'confirming' || status === 'partial' || status === 'paid';
-        if (seen && !o.pay_seen_at) {
-          // Payment spotted: stop the 30 minute timer for good. The order only ends by delivery or staff.
-          if (o.status === 'cancelled') {
-            await guild.log(client, new Card().text(`Order #${o.id} was cancelled, but a payment for it just showed up. The bot will deliver it if there's stock at the price they paid. ${buyerAt(o)}`).payload(), 'actions');
-          }
-          if (ended && status !== 'paid') {
-            if (!orders.rereserve(o.id)) {
-              const k = `latepay.${o.id}`;
-              if (!setting.get(k)) {
-                setting.set(k, '1');
-                await guild.log(client, new Card().text(`Order #${o.id} got a payment after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock to hold for it at the price they paid. Refund or deliver by hand when it confirms. ${buyerAt(o)}`).payload(), 'actions');
-              }
-              continue;
-            }
-          }
-          orders.update(o.id, { pay_seen_at: Date.now() });
-          o = orders.get(o.id);
-        }
-        if (status === 'paid') {
-          if (o.status !== 'pending' && !orders.rereserve(o.id)) {
-            db.prepare(`UPDATE orders SET status = 'paid_no_stock' WHERE id = ? AND status IN ('expired', 'cancelled')`).run(o.id);
-            await guild.log(client, new Card().text(`Order #${o.id} was paid after it ${o.status === 'cancelled' ? 'was cancelled' : 'expired'} and there's no stock left at the price they paid. Refund or deliver by hand. ${buyerAt(o)}`).payload(), 'actions');
-            continue;
-          }
-          if (o.last_status === 'check_hold') {
-            if (Date.now() - (holdRetry.get(o.id) || 0) < HOLD_RETRY_MS) continue;
-            holdRetry.set(o.id, Date.now());
-          }
-          const went = await deliver(client, o.id, cards.isCard(o.coin) ? { still: () => payments.providers[o.provider].covered(orders.get(o.id)) } : {});
-          if (went === 'paused') await paidWhilePaused(client, orders.get(o.id));
-          await logTimeline(o.id).catch(() => {});
-        } else if (o.status === 'pending' && (status === 'expired' || status === 'failed')) {
-          if (cards.isCard(o.coin)) await cardWatch().takenBackBefore(client, o, editOrderCard);
-          else await expire(client, o);
-        } else if (cards.isCard(o.coin) && status === 'waiting' && o.pay_seen_at) {
-          continue; // a payment was there and can't be read right now: never back to "waiting for payment"
-        } else if (o.status === 'pending' && status !== o.last_status && STATUS_KEY[status] && o.last_status !== 'check_hold') {
-          orders.update(o.id, { last_status: status });
-          await editOrderCard(client, orders.get(o.id), STATUS_KEY[status]);
-          if (status === 'confirming' || status === 'partial') await paymentSeenNote(client, o, status);
-        } else if (o.status === 'pending' && status === 'partial' && cards.isCard(o.coin)) {
-          await paymentSeenNote(client, o, status); // again until staff got it: only they can sort out a wrong amount
-        } else if (o.status === 'pending' && status === 'confirming') {
-          await slowPaymentNote(client, o);
-        }
+        await applyCheck(client, snap.id, status);
       } catch (e) {
         console.error(`poll #${snap.id}`, e);
       }
@@ -1034,7 +1085,7 @@ async function pollPayments(client) {
 }
 
 // Whether payments can be checked at all. In memory: after a restart nothing expires until it has been checked again.
-const checkedAt = new Map(); // order id -> last time its payment check answered
+const checkedAt = new Map(); // order id -> when its last payment check that got an answer began
 const coinDown = new Map(); // coin id -> { since, last, told }
 const DOWN_ALERT_MS = 5 * 60000;
 /** Failing now, not once long ago with nothing to check since. */
@@ -1530,4 +1581,4 @@ async function handle(interaction) {
   }
 }
 
-module.exports = { PAUSED_TEXT, takenBackText, autoVouches, redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, computeSplit, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
+module.exports = { PAUSED_TEXT, takenBackText, autoVouches, redoVouchCards, fillVouchNames, webVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, computeSplit, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, recheck, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
