@@ -139,6 +139,8 @@ addColumn('ALTER TABLE giveaways ADD COLUMN tag_only INTEGER DEFAULT 0');
 addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');
 // Shown on the website, which can't look a Discord name up while someone waits for a page.
 addColumn('ALTER TABLE vouches ADD COLUMN name TEXT');
+// Typed service/item text (eg from /order vouch), shown on the website instead of deriving from a cape order.
+addColumn('ALTER TABLE vouches ADD COLUMN item TEXT');
 // When a website buyer last asked staff for help.
 addColumn('ALTER TABLE orders ADD COLUMN web_problem_at INTEGER');
 // Set when a bad code was refunded instead of replaced.
@@ -1025,12 +1027,12 @@ payoutMath.backfill();
 // ---------- vouches, customers ----------
 const HAS_COMMENT = `TRIM(COALESCE(comment, '')) != ''`;
 const vouches = {
-  add: (orderId, userId, cents, comment, name = null) =>
-    db.prepare('INSERT INTO vouches (order_id, user_id, amount_cents, comment, created_at, name) VALUES (?, ?, ?, ?, ?, ?)').run(orderId, userId, cents, comment, now(), name).lastInsertRowid,
+  add: (orderId, userId, cents, comment, name = null, item = null) =>
+    db.prepare('INSERT INTO vouches (order_id, user_id, amount_cents, comment, created_at, name, item) VALUES (?, ?, ?, ?, ?, ?, ?)').run(orderId, userId, cents, comment, now(), name, item).lastInsertRowid,
   /** Uses up an order's one vouch and returns its number, or null if the order already has one. */
-  claim: (o, comment, name) => tx(() => {
+  claim: (o, comment, name, item = null) => tx(() => {
     if (!db.prepare('UPDATE orders SET vouched = 1 WHERE id = ? AND COALESCE(vouched, 0) = 0').run(o.id).changes) return null;
-    return vouches.add(o.id, o.user_id, o.total_cents, comment, name);
+    return vouches.add(o.id, o.user_id, o.total_cents, comment, name, item);
   }),
   /** The card never got posted: the order can vouch again. */
   giveBack: (number) => tx(() => {
@@ -1046,13 +1048,13 @@ const vouches = {
   setName: (userId, name) => db.prepare('UPDATE vouches SET name = ? WHERE user_id = ? AND name IS NULL').run(name, userId),
   /** Vouches for the website, newest first, with the ones from before this bot. No user ids, order ids or amounts. */
   public: ({ offset = 0, limit = 30 } = {}) =>
-    db.prepare(`SELECT name, comment, at, order_id FROM (
-        SELECT v.name, v.comment, v.created_at AS at, v.order_id, 1 AS ours, v.number AS n FROM vouches v
-        UNION ALL SELECT name, comment, created_at, NULL, 0, ref FROM past_vouches)
+    db.prepare(`SELECT name, comment, at, order_id, item FROM (
+        SELECT v.name, v.comment, v.created_at AS at, v.order_id, v.item, 1 AS ours, v.number AS n FROM vouches v
+        UNION ALL SELECT name, comment, created_at, NULL, NULL, 0, ref FROM past_vouches)
       WHERE ${HAS_COMMENT} ORDER BY at DESC, ours DESC, n DESC LIMIT ? OFFSET ?`).all(limit, offset)
       .map((v) => {
         const o = v.order_id && orders.get(v.order_id);
-        return { name: v.name || 'Capeify buyer', comment: forWebsite(v.comment), at: v.at, item: o ? `${o.quantity}x ${orders.capeName(o, 'name')}` : null };
+        return { name: v.name || 'Capeify buyer', comment: forWebsite(v.comment), at: v.at, item: v.item ? forWebsite(v.item) : (o ? `${o.quantity}x ${orders.capeName(o, 'name')}` : null) };
       }),
   publicCount: () => db.prepare(`SELECT (SELECT COUNT(*) FROM vouches WHERE ${HAS_COMMENT}) + (SELECT COUNT(*) FROM past_vouches WHERE ${HAS_COMMENT}) AS n`).get().n,
 };
