@@ -7,6 +7,7 @@ const payments = require('../payments');
 const { cards } = payments;
 const { tickets, giveaways, setting, products } = require('../db');
 const tag = require('./tag');
+const guard = require('./giveawayguard');
 const guild = require('../guild');
 
 // ---------- simple text panels ----------
@@ -210,17 +211,19 @@ function tradingPanel() {
 }
 
 // ---------- giveaways ----------
-function giveawayCard(g, endedWinners) {
+/** nobody: what to say when it ended without a winner. */
+function giveawayCard(g, endedWinners, nobody = g.tag_only ? 'giveaway.no_tagged' : 'giveaway.no_entries') {
   const entries = giveaways.entries(g.id).length;
   const ends = `<t:${Math.floor(g.ends_at / 1000)}:R>`;
   const c = new Card().banner('strip-giveaway').text(t('giveaway.title', { prize: g.prize }));
   if (endedWinners) {
-    const list = endedWinners.length ? endedWinners.map((u) => `<@${u}>`).join(', ') : t(g.tag_only ? 'giveaway.no_tagged' : 'giveaway.no_entries');
+    const list = endedWinners.length ? endedWinners.map((u) => `<@${u}>`).join(', ') : t(nobody);
     c.text(t('giveaway.ended_body', { ends, winnerlist: list }));
   } else {
     c.text(t('giveaway.body', { ends, winners: g.winners, entries, host: `<@${g.host_id}>` }));
     if (g.tag_only) c.text(t('giveaway.tag_only_note'));
     else if (tag.bonusEntries()) c.text(t('giveaway.tag_note', { bonus: tag.bonusEntries() }));
+    if (guard.on()) c.text(t('giveaway.guard_note', { days: guard.rules().minAccountDays, hours: guard.rules().minServerHours }));
     c.row(button(`gw:enter:${g.id}`, t('giveaway.enter_button'), ButtonStyle.Success));
   }
   return c;
@@ -316,30 +319,73 @@ async function cancelGiveaway(interaction, id) {
   return interaction.reply(note(`Giveaway #${id} cancelled.${g.credit_cents > 0 ? ' Any remaining prize pool has been returned.' : ''}`));
 }
 
+const saveWinner = (id, slot, userId, txKey = null) => require('../db').db.prepare(`INSERT OR IGNORE INTO giveaway_winners (giveaway_id, slot, user_id, paid_tx_key, created_at) VALUES (?, ?, ?, ?, ?)`)
+  .run(id, slot, userId, txKey, Date.now());
+
+/** The entries that may win, with the tag wearers and the alt check, or null if that needs the member list and it can't be read. */
+async function canWin(client, g, entries, guildId) {
+  const needed = guard.on() || g.tag_only;
+  const list = entries.length && guildId && (needed || tag.bonusEntries()) ? await tag.memberList(client, guildId) : null;
+  if (!list) return needed && entries.length ? null : { pool: entries, tagged: null, check: null };
+  const tagged = tag.wearersIn(list, guildId);
+  const wearing = g.tag_only ? entries.filter((u) => tagged.has(u)) : entries; // first, so the check never keeps an account that can't win over one that can
+  const check = guard.on() ? await guard.review(client, g, wearing, list, guildId) : null;
+  return { pool: check ? check.ok : wearing, tagged, check, noTag: entries.length - wearing.length };
+}
+
+/** Staff: who would be taken out of a giveaway right now. */
+async function checkGiveaway(interaction, id) {
+  if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+  const g = giveaways.get(id);
+  if (!g) return interaction.reply(note('No giveaway with that ID.'));
+  if (!guard.on()) return interaction.reply(note('The alt check is turned off in config.json (giveaways.guard).'));
+  const entries = giveaways.entries(id);
+  const who = await canWin(interaction.client, g, entries, interaction.guildId);
+  const text = !entries.length ? 'Nobody has entered yet.' : who ? guard.summary(who.check, entries.length, who.noTag) : "Couldn't read the member list. Try again in a minute.";
+  return interaction.reply(note(`### Giveaway #${id}: ${g.prize}\n${text}`));
+}
+
+/** Staff: always let someone in, or keep them out of every giveaway. */
+async function giveawayMember(interaction) {
+  if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
+  const user = interaction.options.getUser('user');
+  const rule = interaction.options.getString('rule');
+  guard.setRule(user.id, rule, interaction.user.id);
+  const text = { allow: `<@${user.id}> can now enter and win every giveaway. The alt check skips them.`, block: `<@${user.id}> can't enter or win giveaways anymore.`, clear: `<@${user.id}> is checked like everyone else again.` }[rule];
+  await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> changed a giveaway rule. ${text}`).payload(), 'actions');
+  return interaction.reply(note(text));
+}
+
 async function rerollGiveaway(interaction, id) {
   const { db } = require('../db');
   const creditLedger = require('../credit/ledger');
   if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
   const g = giveaways.get(id);
   if (!g || !g.ended) return interaction.reply(note('That giveaway has not ended yet.'));
+  const say = (text) => interaction.reply(note(text)); // slow commands already answered "thinking" (src/commands.js)
+  if (g.credit_cents > 0 && g.credit_status !== 'funded') return say("This giveaway's credit was already paid out or returned, so it can't be rerolled.");
+  if (ending) return say('The bot is drawing a giveaway right now. Try again in a minute.');
+  const entries = giveaways.entries(id);
+  const who = await canWin(interaction.client, g, entries, interaction.guildId);
+  if (!who) return say("Couldn't read the member list to check the entries. Try again in a minute.");
   const prior = db.prepare('SELECT user_id, slot, paid_tx_key FROM giveaway_winners WHERE giveaway_id = ?').all(id);
-  const alreadyWon = new Set(prior.map((r) => r.user_id));
-  const pool = giveaways.entries(id).filter((u) => !alreadyWon.has(u));
-  if (!pool.length) return interaction.reply(note('No remaining entrants to reroll.'));
-  const [winner] = tag.drawWinners(pool, 1, () => 1);
-  if (!winner) return interaction.reply(note('No remaining entrants to reroll.'));
+  // A winner whose credit couldn't be paid stays in, for when that's sorted out.
+  const alreadyWon = new Set(prior.filter((r) => !g.credit_cents || r.paid_tx_key).map((r) => r.user_id));
+  const [winner] = tag.drawWinners(who.pool.filter((u) => !alreadyWon.has(u)), 1, () => 1);
+  if (!winner) return say('No remaining entrants to reroll.');
   if (g.credit_cents > 0 && g.credit_status === 'funded') {
-    const unpaidSlot = prior.find((r) => !r.paid_tx_key)?.slot || (prior.length < g.winners ? prior.length + 1 : null);
-    if (!unpaidSlot) return interaction.reply(note('All credit prize slots for this giveaway were already paid out.'));
+    const paidSlots = new Set(prior.filter((r) => r.paid_tx_key).map((r) => r.slot));
+    const unpaidSlot = Array.from({ length: g.winners }, (_, i) => i + 1).find((slot) => !paidSlots.has(slot));
+    if (!unpaidSlot) return say('All credit prize slots for this giveaway were already paid out.');
     const txKey = `giveaway-win:${id}:slot:${unpaidSlot}`;
     const paid = creditLedger.payGiveawayWinner({ txKey, giveawayId: id, userId: winner, amountCents: g.credit_cents, actorId: interaction.user.id });
-    if (!paid.ok) return interaction.reply(note(`Could not pay rerolled winner <@${winner}>: ${paid.error}`));
+    if (!paid.ok) return say(`Could not pay rerolled winner <@${winner}>: ${paid.error}`);
     db.prepare(`INSERT OR REPLACE INTO giveaway_winners (giveaway_id, slot, user_id, paid_tx_key, created_at) VALUES (?, ?, ?, ?, ?)`)
       .run(id, unpaidSlot, winner, txKey, Date.now());
-  }
+  } else saveWinner(id, prior.length + 1, winner);
   const ch = g.channel_id && (await interaction.client.channels.fetch(g.channel_id).catch(() => null));
   if (ch) await ch.send({ ...asEdit(new Card().text(`Rerolled winner for **${g.prize}**: <@${winner}>!`).payload()), allowedMentions: { users: [winner] } }).catch(() => {});
-  return interaction.reply(note(`Rerolled giveaway #${id}: <@${winner}> won${g.credit_cents > 0 ? ` (**${usd(g.credit_cents)}** Capeify Credit credited)` : ''}.`));
+  return say(`Rerolled giveaway #${id}: <@${winner}> won${g.credit_cents > 0 ? ` (**${usd(g.credit_cents)}** Capeify Credit credited)` : ''}.${who.check ? `\n${who.check.about(winner)}` : ''}${prior.length ? '' : "\nThis giveaway's first winners weren't saved, so check it isn't one of them."}`);
 }
 
 /** Takes entries out of tag-only giveaways when the member no longer wears the tag (or left). They can enter again with it on. */
@@ -365,7 +411,19 @@ const waiting = new Set(); // tag-only giveaways staff were told about
 async function drawWaits(client, g) {
   if (waiting.has(g.id)) return;
   waiting.add(g.id);
-  await guild.log(client, new Card().text(`Giveaway **${g.prize}** is over, but the bot couldn't check who wears the server tag. It keeps trying and draws as soon as it can.`).payload(), 'actions');
+  await guild.log(client, new Card().text(`Giveaway **${g.prize}** is over, but the bot couldn't read the member list to check the entries. It keeps trying and draws as soon as it can.`).payload(), 'actions');
+}
+const WINNERS_PER_CARD = 8;
+/** Tells staff who won and what the bot knows about them, before anyone hands over a code. */
+async function reportDraw(client, g, winners, { check, noTag, unpaid }, entries) {
+  const top = `### Giveaway #${g.id} drawn: ${g.prize}`;
+  const next = unpaid.length ? `Couldn't pay the credit to ${unpaid.join(', ')}. The others are paid. Run \`/giveaway reroll\` to pay that prize to someone who entered.`
+    : g.credit_cents > 0 ? 'Their credit is already paid.' : 'Check the winners before you give them their prize. To pick someone else, run `/giveaway reroll`.';
+  for (let i = 0; i < winners.length; i += WINNERS_PER_CARD) {
+    const lines = winners.slice(i, i + WINNERS_PER_CARD).map((u) => `- ${check.about(u)}`);
+    await guild.log(client, new Card().text([...(i ? [] : [top, next]), ...lines].join('\n')).payload(), 'actions');
+  }
+  await guild.log(client, new Card().text([...(winners.length ? [] : [top]), guard.summary(check, entries, noTag)].join('\n')).payload(), 'actions');
 }
 async function endGiveaways(client) {
   if (ending) return;
@@ -377,7 +435,7 @@ async function endDue(client) {
   const creditLedger = require('../credit/ledger');
   for (const g of giveaways.due()) {
     if (g.credit_cents > 0 && g.credit_status !== 'funded') continue; // unapproved credit giveaways never draw
-    let pool = giveaways.entries(g.id);
+    const entries = giveaways.entries(g.id);
     let gone = false;
     const ch = await client.channels.fetch(g.channel_id).catch((e) => { gone = e.code === 10003; return null; });
     if (gone) {
@@ -390,20 +448,20 @@ async function endDue(client) {
       continue;
     }
     const bonus = g.tag_only ? 0 : tag.bonusEntries(); // everyone left in a tag-only draw wears it, so the odds are equal
-    const tagged = (g.tag_only || bonus) && pool.length && ch?.guildId ? await tag.wearers(client, ch.guildId) : null;
-    if (g.tag_only && pool.length) {
-      if (!tagged) { await drawWaits(client, g); continue; }
-      pool = pool.filter((u) => tagged.has(u));
-    }
+    const who = await canWin(client, g, entries, ch?.guildId).catch((e) => { console.error(`giveaway #${g.id} check`, e); return null; });
+    if (giveaways.get(g.id).ended) { waiting.delete(g.id); continue; } // cancelled while the entries were being checked
+    if (!who) { await drawWaits(client, g); continue; }
     giveaways.end(g.id);
     waiting.delete(g.id);
-    const winners = tag.drawWinners(pool, g.winners, (u) => 1 + (tagged?.has(u) ? bonus : 0));
+    const unpaid = [];
+    const winners = tag.drawWinners(who.pool, g.winners, (u) => 1 + (who.tagged?.has(u) ? bonus : 0));
     if (g.credit_cents > 0 && g.credit_status === 'funded') {
       for (let i = 0; i < winners.length; i++) {
         const wUid = winners[i];
         const slot = i + 1;
         const txKey = `giveaway-win:${g.id}:slot:${slot}`;
         const paid = creditLedger.payGiveawayWinner({ txKey, giveawayId: g.id, userId: wUid, amountCents: g.credit_cents, actorId: 'bot' });
+        if (!paid.ok) unpaid.push(`<@${wUid}> (${paid.error})`);
         db.prepare(`INSERT OR IGNORE INTO giveaway_winners (giveaway_id, slot, user_id, paid_tx_key, created_at) VALUES (?, ?, ?, ?, ?)`)
           .run(g.id, slot, wUid, paid.ok ? txKey : null, Date.now());
         if (paid.ok) {
@@ -411,17 +469,18 @@ async function endDue(client) {
           if (u) await u.send(new Card().text(`You won **${usd(g.credit_cents)}** Capeify Credit in the giveaway for **${g.prize}**!`).payload()).catch(() => {});
         }
       }
-      if (!winners.length) {
-        creditLedger.cancelGiveawayPool({ txKey: `giveaway-cancel:${g.id}`, giveawayId: g.id, actorId: 'bot', note: 'No entries' });
-        db.prepare(`UPDATE giveaways SET credit_status = 'completed' WHERE id = ?`).run(g.id);
-      } else {
-        db.prepare(`UPDATE giveaways SET credit_status = 'completed' WHERE id = ?`).run(g.id);
-      }
-    }
+      // Slots nobody won go back. After a failed payment the money stays, so a reroll can still pay it.
+      if (!unpaid.length) creditLedger.cancelGiveawayPool({ txKey: `giveaway-cancel:${g.id}`, giveawayId: g.id, actorId: 'bot', note: winners.length ? 'Unused prize slots' : 'No entries' });
+      db.prepare(`UPDATE giveaways SET credit_status = ? WHERE id = ?`).run(unpaid.length ? 'funded' : 'completed', g.id);
+    } else winners.forEach((u, i) => saveWinner(g.id, i + 1, u));
     const msg = ch && (await ch.messages.fetch(g.message_id).catch(() => null));
-    if (msg) await msg.edit({ ...asEdit(giveawayCard(g, winners).payload()), attachments: [] }).catch(() => {});
+    if (msg) await msg.edit({ ...asEdit(giveawayCard(g, winners, who.check?.out.size && !who.pool.length ? 'giveaway.no_eligible' : undefined).payload()), attachments: [] }).catch(() => {});
     if (ch && winners.length) {
       await ch.send({ ...asEdit(new Card().text(t('giveaway.winner_post', { winnerlist: winners.map((u) => `<@${u}>`).join(', '), prize: g.prize })).payload()), allowedMentions: { users: winners } }).catch(() => {});
+    }
+    if (who.check) {
+      guard.saveOut(g.id, who.check.out);
+      await reportDraw(client, g, winners, { ...who, unpaid }, entries.length);
     }
   }
 }
@@ -542,6 +601,8 @@ async function handle(interaction) {
     if (g.ends_at <= Date.now()) return interaction.reply(note(t('giveaway.closed')));
     // The tag itself is checked, not the tag role: the role is only updated every half hour. Leaving is always allowed.
     if (g.tag_only && !giveaways.entered(g.id, uid) && !tag.wearsUser(interaction.user, interaction.guildId)) return interaction.reply(note(t('giveaway.need_tag')));
+    const refused = !giveaways.entered(g.id, uid) && guard.refusal(interaction, g);
+    if (refused) return interaction.reply(note(refused));
     const joined = giveaways.toggle(g.id, uid);
     const bonus = tag.bonusEntries();
     const key = !joined ? 'giveaway.left' : g.tag_only ? 'giveaway.entered_tag_only' : bonus && tag.wearsUser(interaction.user, interaction.guildId) ? 'giveaway.entered_tag' : 'giveaway.entered';
@@ -553,5 +614,5 @@ async function handle(interaction) {
 
 module.exports = { ensureCapeRoles,
   welcomePanel, rolesPanel, capeRole, paymentsPanel, supportPanel, faqPanel, rulesPanel, tosPanel, newsPanel, tagperksPanel, giveawaysPanel, guidePanel, vouchesPanel, middlemanPanel, tradingPanel, golemheroPanel, showdownPanel, rememberService, refreshServices,
-  middlemanFee, startGiveaway, cancelGiveaway, rerollGiveaway, endGiveaways, checkTagEntries, handle, giveawayCard, ticketButtons,
+  middlemanFee, startGiveaway, cancelGiveaway, rerollGiveaway, checkGiveaway, giveawayMember, endGiveaways, checkTagEntries, handle, giveawayCard, ticketButtons,
 };

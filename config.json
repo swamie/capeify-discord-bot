@@ -291,7 +291,12 @@
   },
   "giveaways": {
     "tagBonusEntries": 1,
-    "tagRoleSyncMinutes": 30
+    "tagRoleSyncMinutes": 30,
+    "guard": {
+      "enabled": true,
+      "minAccountDays": 30,
+      "minServerHours": 24
+    }
   },
   "credit": {
     "enabled": false,

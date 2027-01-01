@@ -8,6 +8,7 @@ const path = require('node:path');
 process.env.DB_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'capeify-giveaway-')), 'test.db');
 process.env.CODE_SECRET = 'test-secret-that-is-long-enough';
 const { giveaways, db } = require('../src/db');
+require('../config.json').giveaways.guard.enabled = false; // the alt check has its own tests in giveawayguard.test.js
 const guild = require('../src/guild');
 const panels = require('../src/features/panels');
 guild.set('logActions', 'actlog');

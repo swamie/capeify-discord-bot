@@ -1888,6 +1888,21 @@ This giveaway is only for members wearing the Capeify server tag. Put it on in y
 ## giveaway.entered_tag_only
 You're in. Keep the Capeify tag on until the draw, or you can lose your entry. Pressing **Enter** again takes you out. Good luck!
 
+## giveaway.guard_note
+-# One entry per person. Your Discord account has to be {days} days old, and you have to be in the server for {hours} hours before it ends. Alt accounts are taken out before the draw.
+
+## giveaway.too_new
+Your Discord account has to be at least {days} days old to enter. You can enter giveaways from {when}.
+
+## giveaway.joined_late
+You have to be in the server for {hours} hours before a giveaway ends, and this one ends too soon. You can enter the next one.
+
+## giveaway.blocked
+You can't enter giveaways here. If you think that's a mistake, open a support ticket.
+
+## giveaway.no_eligible
+No entry met the giveaway rules.
+
 ## giveaway.no_tagged
 Nobody who entered was wearing the tag at the draw.
 
