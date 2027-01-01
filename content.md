@@ -335,6 +335,15 @@ Only you can see your codes. Press **Reveal my codes** to see them, any time.
 ## order.delivered_dm_only
 We've sent your codes to your DMs. Only you can see them.
 
+## order.service_delivered_body
+{user} your **{service}** is done. Thanks for buying with Capeify.
+
+## order.service_delivered_note
+The service is finished on your account.
+
+## order.service_delivered_footer
+-# Something wrong? Hit **Report a problem**.
+
 ## order.reveal_button
 Reveal my codes
 

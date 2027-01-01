@@ -114,11 +114,10 @@ const defs = [
     .addSubcommand((s) => s.setName('cancel').setDescription('Cancel an unpaid order and put its codes back on sale')
       .addIntegerOption((o) => o.setName('id').setDescription('Order number'))
       .addUserOption((o) => o.setName('buyer').setDescription('Or: cancel this buyer\'s open order')))
-    .addSubcommand((s) => s.setName('vouch').setDescription('Post a numbered vouch card for a cape order or typed service')
-      .addStringOption((o) => o.setName('service').setDescription('Service or item shown on the card, eg Snowball Showdown').setRequired(true).setMaxLength(80))
-      .addStringOption((o) => o.setName('comment').setDescription('Buyer vouch text (max 120 characters)').setRequired(true).setMaxLength(120))
-      .addIntegerOption((o) => o.setName('id').setDescription('Cape order number (optional)'))
-      .addUserOption((o) => o.setName('buyer').setDescription('Buyer, when there is no cape order number'))),
+    .addSubcommand((s) => s.setName('vouch').setDescription('Ask the buyer to vouch, showing this service on the card')
+      .addStringOption((o) => o.setName('service').setDescription('Service or item shown on the vouch, eg Snowball Showdown').setRequired(true).setMaxLength(80))
+      .addUserOption((o) => o.setName('buyer').setDescription('Buyer, if this is not their ticket'))
+      .addIntegerOption((o) => o.setName('id').setDescription('Cape order number, if this is a cape order'))),
   new SlashCommandBuilder().setName('funds').setDescription('Staff: freeze or pause supplier money').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('hold').setDescription("Freeze one order's supplier money (deal gone wrong)")
       .addIntegerOption((o) => o.setName('order').setDescription('Order number').setRequired(true))

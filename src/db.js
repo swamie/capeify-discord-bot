@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS customers (
 CREATE TABLE IF NOT EXISTS tickets (
   id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, user_id TEXT NOT NULL,
   channel_id TEXT, data TEXT, status TEXT DEFAULT 'open', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS service_vouches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, service TEXT NOT NULL,
+  channel_id TEXT, ticket_id INTEGER, vouched INTEGER DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS giveaways (
   id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id TEXT, message_id TEXT, prize TEXT NOT NULL,
   winners INTEGER NOT NULL, host_id TEXT, ends_at INTEGER NOT NULL, ended INTEGER DEFAULT 0);
@@ -141,6 +144,8 @@ addColumn('ALTER TABLE vouches ADD COLUMN card_v INTEGER DEFAULT 1');
 addColumn('ALTER TABLE vouches ADD COLUMN name TEXT');
 // Typed service/item text (eg from /order vouch), shown on the website instead of deriving from a cape order.
 addColumn('ALTER TABLE vouches ADD COLUMN item TEXT');
+// Staff-typed service for a cape order's buyer vouch, shown instead of the cape name.
+addColumn('ALTER TABLE orders ADD COLUMN vouch_item TEXT');
 // When a website buyer last asked staff for help.
 addColumn('ALTER TABLE orders ADD COLUMN web_problem_at INTEGER');
 // Set when a bad code was refunded instead of replaced.
@@ -1073,6 +1078,16 @@ const tickets = {
   byChannel: (ch) => db.prepare('SELECT * FROM tickets WHERE channel_id = ?').get(ch),
   close: (id) => db.prepare(`UPDATE tickets SET status = 'closed' WHERE id = ?`).run(id),
 };
+const serviceVouches = {
+  add: (userId, service, channelId, ticketId) =>
+    db.prepare('INSERT INTO service_vouches (user_id, service, channel_id, ticket_id, created_at) VALUES (?, ?, ?, ?, ?)').run(userId, service, channelId, ticketId, now()).lastInsertRowid,
+  get: (id) => db.prepare('SELECT * FROM service_vouches WHERE id = ?').get(id),
+  open: (channelId, userId) =>
+    db.prepare('SELECT * FROM service_vouches WHERE channel_id = ? AND user_id = ? AND COALESCE(vouched, 0) = 0 ORDER BY id DESC LIMIT 1').get(channelId, userId),
+  setService: (id, service) => db.prepare('UPDATE service_vouches SET service = ? WHERE id = ?').run(service, id),
+  claim: (id) => db.prepare('UPDATE service_vouches SET vouched = 1 WHERE id = ? AND COALESCE(vouched, 0) = 0').run(id).changes > 0,
+  giveBack: (id) => db.prepare('UPDATE service_vouches SET vouched = 0 WHERE id = ?').run(id),
+};
 const giveaways = {
   add: (prize, winners, hostId, endsAt, tagOnly = false) =>
     db.prepare('INSERT INTO giveaways (prize, winners, host_id, ends_at, tag_only) VALUES (?, ?, ?, ?, ?)').run(prize, winners, hostId, endsAt, tagOnly ? 1 : 0).lastInsertRowid,
@@ -1093,7 +1108,7 @@ const giveaways = {
   end: (id) => db.prepare('UPDATE giveaways SET ended = 1 WHERE id = ?').run(id),
 };
 
-module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, shopSwitch, products, codes, orders, suppliers, funds, trust, sales, payoutMath, vouches, customers, tickets, giveaways, hashCode };
+module.exports = { crypt: { encrypt, decrypt }, db, tx, setting, shopSwitch, products, codes, orders, suppliers, funds, trust, sales, payoutMath, vouches, customers, tickets, serviceVouches, giveaways, hashCode };
 
 // Adds server cape emojis to product rows (p.emoji, p.label). Loaded last to avoid a require loop.
 require('./capes');

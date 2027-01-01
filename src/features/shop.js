@@ -4,7 +4,7 @@ const config = require('../../config.json');
 const capes = require('../capes');
 const { Card, button, linkButton, note, usd, usdExact, ButtonStyle, buyerTag, coinById, t, V2, asEdit } = require('../ui');
 const { withFee, buyerFee, feePercent } = require('../fees');
-const { products, orders, codes, customers, vouches, setting, db, tx, trust, sales, shopSwitch } = require('../db');
+const { products, orders, codes, customers, vouches, setting, db, tx, trust, sales, shopSwitch, tickets, serviceVouches } = require('../db');
 const guild = require('../guild');
 const { notifySupplier } = require('./notify');
 const payments = require('../payments');
@@ -643,6 +643,24 @@ function deliveredCard(o, how = { reveal: true, noteKey: 'order.delivered_dm_ok'
 }
 
 const vouchAskCard = (o) => new Card().text(t('order.vouch_ask')).row(button(`order:vouch:${o.id}`, t('order.vouch_button'), ButtonStyle.Success));
+const serviceVouchAskCard = (saleId) => new Card().text(t('order.vouch_ask')).row(button(`vouch:svc:${saleId}`, t('order.vouch_button'), ButtonStyle.Success));
+
+function deliveryHow() {
+  const mode = deliveryMode();
+  if (mode === 'ticket') return { reveal: true, noteKey: 'order.delivered_ticket_only' };
+  if (mode === 'dm') return { reveal: false, noteKey: 'order.delivered_dm_only' };
+  return { reveal: true, noteKey: 'order.delivered_dm_ok' };
+}
+
+/** Delivered card for a typed service sale. No codes. */
+function serviceDeliveredCard(buyerId, service, ticket) {
+  const card = new Card().banner('strip-delivered').text(t('order.delivered_title'))
+    .text(t('order.service_delivered_body', { user: `<@${buyerId}>`, service }))
+    .text(t('order.service_delivered_note'))
+    .divider().text(t('order.service_delivered_footer'));
+  if (ticket) card.row(...require('./panels').ticketButtons(ticket.id));
+  return card;
+}
 
 async function askForVouch(client, o, ticket) {
   let claimed = false;
@@ -1218,8 +1236,9 @@ async function redoVouchCards(client, gapMs = 2500) {
   return edited;
 }
 
-function vouchModal(orderId) {
-  return new ModalBuilder().setCustomId(`vouch:modal:${orderId}`).setTitle(t('vouch.modal_title').slice(0, 45)).addLabelComponents(
+function vouchModal(customId) {
+  const id = String(customId).includes(':') ? customId : `vouch:modal:${customId}`;
+  return new ModalBuilder().setCustomId(id).setTitle(t('vouch.modal_title').slice(0, 45)).addLabelComponents(
     new LabelBuilder().setLabel(t('vouch.modal_label').slice(0, 45)).setTextInputComponent(
       new TextInputBuilder().setCustomId('comment').setStyle(TextInputStyle.Short).setMaxLength(120).setPlaceholder(t('vouch.modal_placeholder').slice(0, 100)).setRequired(true),
     ),
@@ -1229,17 +1248,18 @@ function vouchModal(orderId) {
 // Discord sends an uploaded banner back as a cdn link.
 const asUploadedFile = (media) => ({ url: `attachment://${decodeURIComponent(new URL(media.url).pathname.split('/').pop())}` });
 
-async function closeVouchButton(client, message, orderId) {
+async function closeVouchButton(client, message, customId) {
   if (!message?.components) return;
+  const id = String(customId).includes(':') ? customId : `order:vouch:${customId}`;
   try {
     const components = JSON.parse(JSON.stringify(message.components), (key, v) => {
-      if (v?.custom_id === `order:vouch:${orderId}`) return { ...v, label: t('order.vouched_button'), disabled: true };
+      if (v?.custom_id === id) return { ...v, label: t('order.vouched_button'), disabled: true };
       return v?.attachment_id && v.url ? asUploadedFile(v) : v;
     });
     const ch = await client.channels.fetch(message.channelId);
     await ch.messages.edit(message.id, { components, flags: V2 });
   } catch (e) {
-    console.error(`order #${orderId} vouch button`, e.message);
+    console.error(`vouch button ${id}`, e.message);
   }
 }
 
@@ -1253,6 +1273,7 @@ async function addVouch(client, o, by, comment, shown = comment, item = null) {
   const chId = guild.get('vouches');
   const ch = chId && (await client.channels.fetch(chId).catch(() => null));
   if (!ch) return { error: 'not_setup' };
+  item = item || o.vouch_item || null;
   const number = vouches.claim(o, comment, by.name, item);
   if (!number) return { error: 'already' };
   try {
@@ -1316,10 +1337,10 @@ async function postVouch(interaction, orderId, comment) {
   const u = interaction.user;
   if (!o || o.user_id !== u.id) return interaction.reply(note(t('order.not_yours')));
   if (o.vouched) return interaction.reply(note(t('vouch.already')));
-  const r = await addVouch(interaction.client, o, { name: nameOf(u), userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }) }, comment);
+  const r = await addVouch(interaction.client, o, { name: nameOf(u), userId: u.id, username: u.username, avatar: u.displayAvatarURL({ extension: 'png', size: 256 }) }, comment, comment, o.vouch_item || null);
   if (r.error) return interaction.reply(note(t({ not_setup: 'common.not_setup', already: 'vouch.already', failed: 'vouch.failed' }[r.error])));
   await interaction.reply(note(t('vouch.thanks', { channel: `<#${r.channelId}>` })));
-  await closeVouchButton(interaction.client, interaction.message, o.id);
+  await closeVouchButton(interaction.client, interaction.message, `order:vouch:${o.id}`);
   await logVouch(interaction.client, o, r.number, `<@${u.id}>`);
 }
 
@@ -1330,81 +1351,91 @@ async function webVouch(client, o, comment) {
   return r;
 }
 
-/** Staff `/order vouch`: posts a numbered vouch card for a delivered cape order or a typed service sale. */
+/** Staff `/order vouch`: posts the delivered card and the Vouch button. The buyer writes the vouch. */
 async function staffVouch(interaction) {
   if (!guild.isStaff(interaction.member)) return interaction.reply(note(t('common.no_permission')));
   const service = oneLine(interaction.options.getString('service') || '');
-  const comment = oneLine(interaction.options.getString('comment') || '');
   if (!service) return interaction.reply(note('Give a service or item name.'));
   if (service.length > 80) return interaction.reply(note('Service must be 80 characters or fewer.'));
-  if (!comment) return interaction.reply(note('Give a vouch comment.'));
-  if (comment.length > 120) return interaction.reply(note('Comment must be 120 characters or fewer.'));
+
+  const channelId = interaction.channelId || interaction.channel?.id;
+  const ch = interaction.channel;
+  if (!ch?.send) return interaction.reply(note('Run this in the buyer\'s ticket.'));
 
   const id = interaction.options.getInteger('id');
-  const buyer = interaction.options.getUser('buyer');
-  if (id == null && !buyer) return interaction.reply(note('Give an order number or a buyer.'));
+  const buyerOpt = interaction.options.getUser('buyer');
+  if (id != null && !orders.get(id)) return interaction.reply(note('No order with that number.'));
+  const o = (id != null ? orders.get(id) : null) || (channelId ? orders.byChannel(channelId) : null);
 
-  const shown = forDiscord(comment);
-
-  if (id != null) {
-    const o = orders.get(id);
-    if (!o) return interaction.reply(note('No order with that number.'));
+  if (o) {
     if (o.status !== 'delivered') return interaction.reply(note(`Order #${o.id} is **${o.status}**. Only delivered orders can be vouched.`));
     if (o.vouched) return interaction.reply(note(`Order #${o.id} already has a vouch.`));
-
-    const isWeb = o.source === 'web' || String(o.user_id).startsWith('web:');
-    let by;
-    if (isWeb) {
-      by = { name: t('vouch.website_buyer') };
-    } else {
-      const u = buyer?.id === o.user_id ? buyer : await interaction.client.users.fetch(o.user_id).catch(() => null);
-      by = u
-        ? { name: nameOf(u), userId: u.id, username: u.username, avatar: u.displayAvatarURL?.({ extension: 'png', size: 256 }) }
-        : { name: 'Capeify buyer', userId: o.user_id, username: o.user_id };
+    orders.update(o.id, { vouch_item: service });
+    const ping = String(o.user_id).startsWith('web:') ? [] : [o.user_id];
+    try {
+      await ch.send({ ...deliveredCard(o, deliveryHow()).payload(), allowedMentions: { users: ping } });
+      await ch.send(vouchAskCard(o).payload());
+    } catch (e) {
+      console.error(`order #${o.id} vouch panels`, e.message);
+      return interaction.reply(note('Couldn\'t post in this channel.'));
     }
-    const r = await addVouch(interaction.client, o, by, comment, shown, service);
-    if (r.error === 'not_setup') return interaction.reply(note(t('common.not_setup')));
-    if (r.error === 'already') return interaction.reply(note(`Order #${o.id} already has a vouch.`));
-    if (r.error) return interaction.reply(note(t('vouch.failed')));
-
-    const who = isWeb ? 'a website buyer' : buyerTag(o.user_id);
-    await guild.log(
-      interaction.client,
-      new Card().text(`Vouch #${r.number} posted by <@${interaction.user.id}> for ${who} on order #${o.id} (${service}, paid ${usdExact(o.total_cents)}).`).payload(),
-      'orders',
-    );
-    return interaction.reply(note(`Posted vouch #${r.number} in <#${r.channelId}> for order #${o.id}.`));
+    await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> asked ${buyerTag(o.user_id)} to vouch for order #${o.id} (${service}).`).payload(), 'orders');
+    return interaction.reply(note(`Asked ${buyerTag(o.user_id)} to vouch for **${service}**.`));
   }
 
-  // Service sale (no cape order): does not consume any shop order vouch.
+  const tk = channelId ? tickets.byChannel(channelId) : null;
+  const buyerId = buyerOpt?.id || tk?.user_id;
+  if (!buyerId) return interaction.reply(note('Run this in the buyer\'s ticket, or give a buyer.'));
+
+  let sale = channelId ? serviceVouches.open(channelId, buyerId) : null;
+  if (sale) serviceVouches.setService(sale.id, service);
+  else {
+    const saleId = serviceVouches.add(buyerId, service, channelId, tk?.id || null);
+    sale = serviceVouches.get(saleId);
+  }
+
+  try {
+    await ch.send({ ...serviceDeliveredCard(buyerId, service, tk).payload(), allowedMentions: { users: [buyerId] } });
+    await ch.send(serviceVouchAskCard(sale.id).payload());
+  } catch (e) {
+    console.error(`service vouch ${sale.id} panels`, e.message);
+    return interaction.reply(note('Couldn\'t post in this channel.'));
+  }
+  await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> asked <@${buyerId}> to vouch for ${service}.`).payload(), 'orders');
+  return interaction.reply(note(`Asked <@${buyerId}> to vouch for **${service}**.`));
+}
+
+async function postServiceVouch(interaction, saleId, comment) {
+  const sale = serviceVouches.get(saleId);
+  const u = interaction.user;
+  if (!sale || sale.user_id !== u.id) return interaction.reply(note(t('order.not_yours')));
+  if (sale.vouched) return interaction.reply(note(t('vouch.already')));
   const chId = guild.get('vouches');
   const ch = chId && (await interaction.client.channels.fetch(chId).catch(() => null));
   if (!ch) return interaction.reply(note(t('common.not_setup')));
-
-  const number = vouches.add(null, buyer.id, 0, comment, nameOf(buyer), service);
+  if (!serviceVouches.claim(sale.id)) return interaction.reply(note(t('vouch.already')));
+  const number = vouches.add(null, u.id, 0, comment, nameOf(u), sale.service);
   try {
     const card = vouchCard({
       number,
-      item: service,
-      userId: buyer.id,
-      username: buyer.username,
-      avatar: buyer.displayAvatarURL?.({ extension: 'png', size: 256 }),
-      comment: shown,
+      item: sale.service,
+      userId: u.id,
+      username: u.username,
+      avatar: u.displayAvatarURL({ extension: 'png', size: 256 }),
+      comment,
       when: Date.now(),
     });
-    const msg = await ch.send({ ...card.payload(), nonce: `vouch-svc-${number}`, enforceNonce: true });
+    const msg = await ch.send({ ...card.payload(), nonce: `vouch-svc-${sale.id}`, enforceNonce: true });
     vouches.setMessage(number, msg.id);
   } catch (e) {
     console.error(`service vouch #${number}`, e.message);
     vouches.giveBack(number);
+    serviceVouches.giveBack(sale.id);
     return interaction.reply(note(t('vouch.failed')));
   }
-  await guild.log(
-    interaction.client,
-    new Card().text(`Vouch #${number} posted by <@${interaction.user.id}> for <@${buyer.id}> (${service}).`).payload(),
-    'orders',
-  );
-  return interaction.reply(note(`Posted vouch #${number} in <#${ch.id}> for <@${buyer.id}>.`));
+  await interaction.reply(note(t('vouch.thanks', { channel: `<#${ch.id}>` })));
+  await closeVouchButton(interaction.client, interaction.message, `vouch:svc:${sale.id}`);
+  await guild.log(interaction.client, new Card().text(`Vouch #${number} from <@${u.id}> (${sale.service}).`).payload(), 'orders');
 }
 
 const nameOf = (u) => u.globalName || u.username;
@@ -1654,9 +1685,18 @@ async function handle(interaction) {
     }
     return interaction.reply(note(t('common.error')));
   }
+  if (id.startsWith('vouch:svcmodal:')) {
+    return postServiceVouch(interaction, Number(id.split(':')[2]), interaction.fields.getTextInputValue('comment').trim());
+  }
+  if (id.startsWith('vouch:svc:')) {
+    const sale = serviceVouches.get(Number(id.split(':')[2]));
+    if (!sale || sale.user_id !== uid) return interaction.reply(note(t('order.not_yours')));
+    if (sale.vouched) return interaction.reply(note(t('vouch.already')));
+    return interaction.showModal(vouchModal(`vouch:svcmodal:${sale.id}`));
+  }
   if (id.startsWith('vouch:modal:')) {
     return postVouch(interaction, Number(id.split(':')[2]), interaction.fields.getTextInputValue('comment').trim());
   }
 }
 
-module.exports = { PAUSED_TEXT, takenBackText, autoVouches, redoVouchCards, fillVouchNames, webVouch, staffVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, vouchCard, chooser, computeSplit, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, recheck, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
+module.exports = { PAUSED_TEXT, takenBackText, autoVouches, redoVouchCards, fillVouchNames, webVouch, staffVouch, webProblem, tellSupplierSold, DELIVERY_MODES, deliveryMode, sendCodesToBuyer, askForVouch, codeLines, clearHalfOpened, liveOpenOrder, deliveredCard, vouchAskCard, serviceDeliveredCard, serviceVouchAskCard, vouchCard, chooser, computeSplit, shopPanel, refreshShop, handle, pollPayments, expireOrders, clearDeadTickets, finishDeliveries, deliver, recheck, replaceCode, replaceById, orderCodes, orderCard, screenOrder, _screenOrder: screenOrder, _test: { holdRetry, checkedAt, coinDown, slowPaymentNote, logTimeline } };
