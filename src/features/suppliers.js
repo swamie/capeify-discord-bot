@@ -76,7 +76,7 @@ function listingPages(blocks) {
 }
 
 function addListings(c, uid, page, navId, emptyKey) {
-  const pages = listingPages(codes.listingsFor(uid).map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, count: r.count, prices: supplierPricePair(r.price_cents) })));
+  const pages = listingPages(codes.listingsFor(uid).map((r) => t('supply.list_line', { product: products.get(r.product_id)?.label || r.product, count: r.count, unit: r.count === 1 ? 'code' : 'codes', prices: supplierPricePair(r.price_cents) })));
   if (!pages.length) return c.text(t(emptyKey));
   const at = Math.min(Math.max(0, page), pages.length - 1);
   c.text(pages[at].join('\n')).text(t('supply.list_fee', feeVars()));

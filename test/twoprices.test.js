@@ -17,7 +17,6 @@ const vet = require('../src/features/trust');
 const shop = require('../src/features/shop');
 const prices = require('../src/features/prices');
 
-const FEE_LINE = /-# Buyer pays is the total for one cape, with the 7\.5% service fee \(at least \$0\.50 per order\) included\./g;
 const pair = (mine, buyer) => `Your price: **$${mine}** · Buyer pays: **$${buyer}**`;
 
 const flat = (payload) => {
@@ -89,7 +88,7 @@ test('"Buyer pays" on the desk is what checkout charges for one cape and what th
   const panel = textOf(shop.shopPanel().payload());
   rows.forEach(({ pid, mine, buyer }, i) => {
     const name = products.get(pid).name;
-    assert.ok(desk.includes(`${name} · 1 available\n${pair(mine, buyer)}`), `${name} at $${mine}`);
+    assert.ok(desk.includes(`**${name}** · 1 code\n${pair(mine, buyer)}`), `${name} at $${mine}`);
     assert.ok(panel.includes(`**${name}** from **$${buyer}**`), `shop price for $${mine}`);
     assert.equal((orders.reserve(`b${i}`, pid, 1, 'ltc', 30).total_cents / 100).toFixed(2), buyer, `checkout for $${mine}`);
   });
@@ -111,13 +110,13 @@ test('"Buyer pays" follows the fee in config.json, like checkout does', async ()
   }
 });
 
-test('the desk and /supply list show each listing on two lines and explain the fee once, only when something is listed', async () => {
+test('the desk and /supply list show each listing on two lines with no fee explainer', async () => {
   const S = '110';
   await supplier(S);
   await slash(S, 'panel');
   for (const p of [deskNow(S), (await slash(S, 'list')).replies[0]]) {
     assert.doesNotMatch(textOf(p), /Buyer pays/);
-    assert.match(textOf(p), /Nothing listed yet|no codes listed/);
+    assert.match(textOf(p), /No listings yet\.|no codes listed/);
   }
   const pid = cape('Aurora Cape');
   capes._test.setEmojis([{ id: '42', name: 'aurora', animated: false }]);
@@ -127,8 +126,8 @@ test('the desk and /supply list show each listing on two lines and explain the f
   const list = (await slash(S, 'list')).replies[0];
   assert.equal(list.flags & 64, 64, 'only they see the list');
   for (const p of [deskNow(S), list]) {
-    assert.ok(textOf(p).includes(`<:aurora:42> Aurora Cape · 14 available\n${pair('0.49', '0.99')}\n<:aurora:42> Aurora Cape · 2 available\n${pair('12.00', '12.90')}\n-# Buyer pays`), textOf(p));
-    assert.equal(textOf(p).match(FEE_LINE).length, 1);
+    assert.ok(textOf(p).includes(`**<:aurora:42> Aurora Cape** · 14 codes\n${pair('0.49', '0.99')}\n**<:aurora:42> Aurora Cape** · 2 codes\n${pair('12.00', '12.90')}`), textOf(p));
+    assert.doesNotMatch(textOf(p), /-# Buyer pays/);
     assert.doesNotMatch(textOf(p), /Page \d/);
     assert.equal(pageButtons(p).length, 0);
   }
@@ -214,7 +213,7 @@ test('37 price points: every listing is on exactly one page, and only the owner 
       const [prev, next] = pageButtons(p);
       assert.ok(listed(p).length <= 10);
       assert.match(textOf(p), new RegExp(`Page ${n} of 4`));
-      assert.equal(textOf(p).match(FEE_LINE).length, 1);
+      assert.doesNotMatch(textOf(p), /-# Buyer pays/);
       assert.equal(Boolean(prev.disabled), n === 1, `previous on page ${n}`);
       assert.equal(Boolean(next.disabled), n === 4, `next on page ${n}`);
       seen.push(...listed(p));
@@ -275,7 +274,7 @@ test('the fullest desk, list and Market stay inside what Discord accepts', async
       assert.ok(textOf(p).length <= 4000, `${textOf(p).length} characters`);
       assert.ok(flat(p).length <= 40, `${flat(p).length} components`);
       assert.ok(flat(p).find((c) => /Your price/.test(c.content)).content.length <= 1800, 'listing text on one page');
-      names.push(...textOf(p).match(/(\w)\1{79}(?= · )/g));
+      names.push(...textOf(p).match(/(\w)\1{79}(?=\*\* · )/g));
       const next = pageButtons(p)[1];
       if (next.disabled) break;
       p = (await tap(next.custom_id, S)).updates[0];

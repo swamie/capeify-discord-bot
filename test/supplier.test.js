@@ -113,7 +113,7 @@ test('undercut alerts toggle', async () => {
   const r = fake(`sup:p:pings:${A}`, A);
   await sup.handle(r.i);
   assert.equal(setting.get(`undercut.${A}`), '0');
-  assert.match(text(r.out.updates[0]), /Undercut alerts: off/);
+  assert.match(text(r.out.updates[0]), /Price alerts: off/);
 });
 
 test('staff close a supplier ticket only after a confirm that shows their stock and money', async () => {
