@@ -113,7 +113,12 @@ const defs = [
       .addIntegerOption((o) => o.setName('code').setDescription('Which code on the order (1, 2, ...)').setRequired(true)))
     .addSubcommand((s) => s.setName('cancel').setDescription('Cancel an unpaid order and put its codes back on sale')
       .addIntegerOption((o) => o.setName('id').setDescription('Order number'))
-      .addUserOption((o) => o.setName('buyer').setDescription('Or: cancel this buyer\'s open order'))),
+      .addUserOption((o) => o.setName('buyer').setDescription('Or: cancel this buyer\'s open order')))
+    .addSubcommand((s) => s.setName('vouch').setDescription('Post a numbered vouch card for a cape order or typed service')
+      .addStringOption((o) => o.setName('service').setDescription('Service or item shown on the card, eg Snowball Showdown').setRequired(true).setMaxLength(80))
+      .addStringOption((o) => o.setName('comment').setDescription('Buyer vouch text (max 120 characters)').setRequired(true).setMaxLength(120))
+      .addIntegerOption((o) => o.setName('id').setDescription('Cape order number (optional)'))
+      .addUserOption((o) => o.setName('buyer').setDescription('Buyer, when there is no cape order number'))),
   new SlashCommandBuilder().setName('funds').setDescription('Staff: freeze or pause supplier money').setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
     .addSubcommand((s) => s.setName('hold').setDescription("Freeze one order's supplier money (deal gone wrong)")
       .addIntegerOption((o) => o.setName('order').setDescription('Order number').setRequired(true))
@@ -249,7 +254,7 @@ const defs = [
 // Admin commands check in code too, in case someone loosens the command permissions in Server Settings > Integrations.
 const NEEDS = { setup: PermissionFlagsBits.Administrator, panel: PermissionFlagsBits.ManageGuild, reload: PermissionFlagsBits.ManageGuild, new: PermissionFlagsBits.Administrator };
 // Commands that do slow Discord work (DMs, fetches, logs) before answering: answer "thinking" first so they can't time out.
-const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust',
+const SLOW = new Set(['product remove', 'order cancel', 'order replace', 'order deliver', 'order vouch', 'codes forget', 'vet strike', 'vet ban', 'vet remove', 'vet trust', 'vet untrust',
   'supply price', 'supply remove', 'supply payout', 'funds hold', 'funds release', 'funds freeze', 'funds unfreeze', 'funds pause', 'shop pause', 'shop resume', 'shop hold', 'funds resume', 'funds refund', 'giveaway check', 'giveaway reroll', 'giveaway member']);
 
 async function run(interaction) {
@@ -449,6 +454,7 @@ async function run(interaction) {
   if (name === 'order') {
     if (!staff) return interaction.reply(note(t('common.no_permission')));
     const sub = interaction.options.getSubcommand();
+    if (sub === 'vouch') return shop.staffVouch(interaction);
     let id = interaction.options.getInteger('id');
     if (sub === 'cancel' && !id) {
       const buyer = interaction.options.getUser('buyer');
