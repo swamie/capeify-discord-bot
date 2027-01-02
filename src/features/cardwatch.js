@@ -46,7 +46,7 @@ async function attempt(client, what, fn) {
     const f = failing.get(what) || { since: Date.now(), told: false };
     failing.set(what, f);
     console.warn(`cards, ${what}: ${e.message}`);
-    if (!f.told && Date.now() - f.since >= TELL_AFTER_MS) f.told = Boolean(await tell(client, `Card payments: the bot hasn't been able to ${what} for an hour (${e.message}). Check that the Whop key still works and has every permission listed in src/payments/whop.js.`));
+    if (!f.told && Date.now() - f.since >= TELL_AFTER_MS) f.told = Boolean(await tell(client, `Card payments: couldn't ${what} for 1h (${e.message}). Check the Whop key.`));
     return false;
   }
 }
@@ -77,11 +77,11 @@ async function findExtraPayments(client, prov) {
   for (const [id, paid] of perOrder) {
     const o = orders.get(id);
     if (o.status === 'delivered' && paid.length > 1) {
-      await tellOnce(client, `paidtwice.${id}.${paid.length}`, `Order #${id} was paid ${paid.length} times by card and delivered once. Refund the extra payment in the Whop dashboard. ${where(o)}`);
+      await tellOnce(client, `paidtwice.${id}.${paid.length}`, `Order #${id} paid ${paid.length} times by card, delivered once. Refund the extra in Whop. ${where(o)}`);
     } else if (['expired', 'cancelled'].includes(o.status) && paid.some((p) => Date.now() - p.paidAt > POLL_HAD_TIME_MS)) {
       setting.set(`latepay.${id}`, '1'); // keeps the ticket, and the order page says a payment was seen
       if (!setting.get(`cardlate.${id}`)) await tellBuyer(client, o, t('order.card_late', { user: `<@${o.user_id}>`, id }));
-      await tellOnce(client, `cardlate.${id}`, `Order #${id} is ${o.status}, but a card payment for it came in. Nothing was delivered. Refund it in the Whop dashboard, or use \`/order deliver id:${id}\`. ${where(o)}`);
+      await tellOnce(client, `cardlate.${id}`, `Order #${id} is ${o.status}, card payment came in, nothing delivered. Refund in Whop or \`/order deliver id:${id}\`. ${where(o)}`);
     }
   }
 }
@@ -105,9 +105,9 @@ async function handleTakenBack(client, prov, o, x) {
   // A refund can grow, so each amount counts as its own event.
   const key = `cardback.${x.kind}.${x.paymentId}${x.kind === 'refund' ? `.${x.whole ? 'all' : x.cents}` : ''}`;
   if (setting.get(key)) return;
-  if (!x.whole) return tellOnce(client, key, `${usd(x.cents)} of the card payment for order #${o.id} (${usd(o.total_cents)}) was refunded. No supplier money was frozen for it. ${where(o)}`);
+  if (!x.whole) return tellOnce(client, key, `${usd(x.cents)} of order #${o.id} (${usd(o.total_cents)}) refunded. No supplier freeze. ${where(o)}`);
   // Paid twice, or a wrong amount next to the right one: the order itself is still paid for.
-  if (o.status === 'delivered' && await prov.covered(o)) return tellOnce(client, key, `An extra card payment on order #${o.id} ${EXTRA[x.kind]}. The order's own payment is fine, so nothing was frozen. ${where(o)}`);
+  if (o.status === 'delivered' && await prov.covered(o)) return tellOnce(client, key, `Extra card payment on order #${o.id} ${EXTRA[x.kind]}. Order payment OK, nothing frozen. ${where(o)}`);
   if (['dispute', 'refund'].includes(x.kind)) setting.set(`cardgone.${o.id}`, x.kind);
   await tellOnce(client, key, `${TEXT[x.kind](o)}${keepShare(o)} ${where(o)}`);
 }
@@ -137,7 +137,7 @@ async function takenBackBefore(client, o, editOrderCard) {
     require('./shop').refreshShop(client);
     await tellBuyer(client, o, t('order.card_back', { user: `<@${o.user_id}>`, id: o.id }));
   }
-  await tellOnce(client, `cardbacktold.${o.id}`, `The card payment for order #${o.id} was refunded or disputed before its code went out. Nothing was delivered, the order is cancelled and its codes are back on sale. ${where(o)}`);
+  await tellOnce(client, `cardbacktold.${o.id}`, `Order #${o.id} card payment refunded or disputed before delivery. Order cancelled, codes back on sale. ${where(o)}`);
 }
 
 let watching = false;

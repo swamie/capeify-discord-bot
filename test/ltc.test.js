@@ -152,6 +152,26 @@ test('an underpayment is never treated as paid, beyond the half percent allowed 
   assert.match(client.in('actlog'), /only part paid/);
 });
 
+test('a stuck first source is left alone for a minute', async () => {
+  const o = openOrder();
+  let tips = 0;
+  wallet._test.setFetch(async (url) => {
+    if (url.includes('litecoinspace.org') && url.endsWith('/blocks')) {
+      tips++;
+      return json([{ timestamp: (Date.now() - 2 * 24 * 3600000) / 1000 }]);
+    }
+    if (url.includes('blockcypher.com')) {
+      if (url.endsWith('/ltc/main')) return json({ time: new Date().toISOString() });
+      return json({ total_received: 0, unconfirmed_balance: Number(WANT) });
+    }
+    return json({}, 404);
+  });
+  assert.equal(await wallet.check(o), 'confirming');
+  wallet._test.cache.clear();
+  assert.equal(await wallet.check(o), 'confirming');
+  assert.equal(tips, 1, 'the stuck source is not asked again straight away');
+});
+
 test('a second source that says "too many requests" is left alone for ten minutes', async () => {
   const o = openOrder();
   const calls = chain({ address: o.pay_address, first: 503, second: 429 });

@@ -20,14 +20,14 @@ async function holdOrder(client, orderId, by, reason, { quiet = false } = {}) {
       ? `Order #${orderId}: the money was already released to the supplier's balance. Use \`/funds freeze\` on the supplier to stop them cashing out.`
       : `Order #${orderId}: no supplier money on hold to freeze (house stock, already frozen, or not delivered yet).`;
   }
-  if (!quiet) await guild.log(client, new Card().text(`Order #${orderId}: ${usd(r.cents)} of supplier money frozen by <@${by}>${reason ? ` (${reason})` : ''}. It won't be released until staff release it.`).payload(), 'suppliers');
+  if (!quiet) await guild.log(client, new Card().text(`Order #${orderId}: ${usd(r.cents)} frozen by <@${by}>${reason ? ` (${reason})` : ''}.`).payload(), 'suppliers');
   return `Frozen ${usd(r.cents)} of supplier money on order #${orderId}. It stays put until you release it.`;
 }
 
 async function releaseOrder(client, orderId, by) {
   const n = funds.releaseOrder(orderId);
   if (!n) return `Order #${orderId} has no frozen money.`;
-  await guild.log(client, new Card().text(`Order #${orderId}: supplier money released by <@${by}>. It moves to their balance once its hold is up.`).payload(), 'suppliers');
+  await guild.log(client, new Card().text(`Order #${orderId}: supplier money released by <@${by}>.`).payload(), 'suppliers');
   return `Released order #${orderId}. The money moves to the supplier's balance once its hold is up.`;
 }
 

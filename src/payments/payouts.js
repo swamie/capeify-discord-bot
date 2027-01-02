@@ -50,11 +50,15 @@ async function checkUtxo(p, coin, want, since) {
 
 async function checkEvm(p, coin, want, since) {
   const rows = coin.kind === 'erc20'
-    ? await lib.etherscan({ action: 'tokentx', address: p.address, contractaddress: coin.contract })
-    : await lib.etherscan({ action: 'txlist', address: p.address });
+    ? await lib.etherscanPages({ action: 'tokentx', address: p.address, contractaddress: coin.contract })
+    : await lib.etherscanPages({ action: 'txlist', address: p.address });
   const hit = rows.find((r) => sameAddr(r.to, p.address) && enough(BigInt(r.value), want) && Number(r.timeStamp) >= since && r.isError !== '1' && !taken(r.hash, p.id));
-  if (!hit) return { state: 'waiting' };
-  return { state: Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming', tx: hit.hash };
+  if (hit) return { state: Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming', tx: hit.hash };
+  if (coin.kind !== 'eth') return { state: 'waiting' };
+  const inner = (await lib.etherscanPages({ action: 'txlistinternal', address: p.address }))
+    .find((r) => sameAddr(r.to, p.address) && enough(BigInt(r.value), want) && Number(r.timeStamp) >= since && r.isError !== '1' && !taken(r.hash, p.id));
+  if (!inner) return { state: 'waiting' };
+  return { state: Date.now() / 1000 - Number(inner.timeStamp) >= (W.confirmations?.eth ?? 12) * 24 ? 'paid' : 'confirming', tx: inner.hash };
 }
 
 const SOL_GOT_MAX = 5000;

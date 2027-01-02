@@ -276,7 +276,7 @@ async function startGiveaway(interaction) {
         `**Host:** <@${interaction.user.id}>`,
         `**Channel:** <#${interaction.channel.id}>`,
         `**Prize:** ${prize} (**${usd(creditCents)}** credit × ${winners} winner(s) = **${usd(total)}** total)`,
-        'Approving takes the total prize out of the award mint into the giveaway pool and posts the giveaway.',
+        'Approve to post the giveaway and move the prize into the pool.',
       ].join('\n'))
       .row(
         button(`gw:cr_ok:${id}`, 'Approve & start', ButtonStyle.Success),
@@ -411,7 +411,7 @@ const waiting = new Set(); // tag-only giveaways staff were told about
 async function drawWaits(client, g) {
   if (waiting.has(g.id)) return;
   waiting.add(g.id);
-  await guild.log(client, new Card().text(`Giveaway **${g.prize}** is over, but the bot couldn't read the member list to check the entries. It keeps trying and draws as soon as it can.`).payload(), 'actions');
+  await guild.log(client, new Card().text(`Giveaway **${g.prize}** is over. Member list unread, draw waiting.`).payload(), 'actions');
 }
 const WINNERS_PER_CARD = 8;
 /** Tells staff who won and what the bot knows about them, before anyone hands over a code. */

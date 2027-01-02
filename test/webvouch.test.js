@@ -205,6 +205,17 @@ test('asking for staff before delivery does not use up the message for a bad cod
   assert.equal((await call('/api/order/problem', token, { message: 'hello?' })).status, 409);
 });
 
+test('Get staff after 24 hours is refused and the order can still be reported inside the window', async () => {
+  const late = await webOrder();
+  db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(Date.now() - 25 * 3600000, late.id);
+  assert.deepEqual(await call('/api/order/problem', late.token, { message: 'already used' }), { status: 409, error: 'late' });
+  assert.equal((await view(late.token)).problemSent, false);
+  assert.equal(db.prepare(`SELECT COUNT(*) n FROM reports WHERE order_id = ?`).get(late.id).n, 0);
+
+  const fresh = await webOrder();
+  assert.equal((await call('/api/order/problem', fresh.token, { message: 'already used' })).status, 200);
+});
+
 test('Get staff that never reached Discord can be sent again', async () => {
   const { token } = await webOrder();
   discord.refuse.add('actions');

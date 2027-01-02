@@ -229,7 +229,7 @@ async function handleCreditCommand(interaction) {
     const target = interaction.options.getUser('user');
     const reason = interaction.options.getString('reason') || 'Frozen by staff';
     creditLedger.freezeWallet(target.id, uid, reason);
-    await logCredit(interaction.client, `<@${uid}> **froze** <@${target.id}>'s Capeify Credit wallet (any elevated /pay limit was reset). Reason: ${reason}`);
+    await logCredit(interaction.client, `<@${uid}> froze <@${target.id}> credit. ${reason}`);
     return interaction.reply(note(`Froze <@${target.id}>'s Capeify Credit wallet. Their /pay limit has been reset to normal. Only an owner can unfreeze it.`));
   }
 

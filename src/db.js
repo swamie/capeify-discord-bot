@@ -251,6 +251,10 @@ const codes = {
     db.prepare(`SELECT p.name AS product, c.product_id, c.price_cents, COUNT(*) AS count FROM codes c
       JOIN products p ON p.id = c.product_id WHERE c.supplier_id = ? AND c.status = 'available'
       GROUP BY c.product_id, c.price_cents ORDER BY p.name, c.price_cents`).all(supplierId),
+  listedByProduct: (productId) =>
+    db.prepare(`SELECT supplier_id, price_cents, COUNT(*) AS count FROM codes
+      WHERE product_id = ? AND status IN ('available', 'reserved')
+      GROUP BY supplier_id, price_cents ORDER BY price_cents, supplier_id`).all(productId),
   reprice: (supplierId, productId, priceCents) => tx(() => {
     db.prepare(`UPDATE codes SET pending_price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'reserved'`).run(priceCents, supplierId, productId);
     db.prepare(`UPDATE codes SET price_cents = ? WHERE supplier_id = ? AND product_id = ? AND status = 'review'`).run(priceCents, supplierId, productId);
@@ -460,7 +464,21 @@ const orders = {
       if (reprice) {
         const sub = db.prepare(`SELECT COALESCE(SUM(price_cents),0) s FROM codes WHERE order_id = ? AND status = 'reserved'`).get(id).s;
         const fee = buyerFee(sub, o.fee_discount || 0);
-        db.prepare('UPDATE orders SET total_cents = ?, fee_cents = ? WHERE id = ?').run(sub + fee, fee, id);
+        const nextTotal = sub + fee;
+        db.prepare('UPDATE orders SET total_cents = ?, fee_cents = ? WHERE id = ?').run(nextTotal, fee, id);
+        if ((o.credit_cents || 0) > 0 && o.credit_state === 'reserved') {
+          const creditLedger = require('./credit/ledger');
+          const nextCredit = o.coin === 'credit' || !(o.crypto_cents > 0) ? nextTotal : Math.min(o.credit_cents, nextTotal);
+          const nextCrypto = nextTotal - nextCredit;
+          if (nextCredit < o.credit_cents) {
+            const shrunk = creditLedger.shrinkReservation({ txKey: `order-reprice:${id}:${nextCredit}`, userId: o.user_id, orderId: id, newAmountCents: nextCredit });
+            if (!shrunk.ok) throw new Error(shrunk.error || 'credit_reprice_failed');
+          } else if (nextCredit > o.credit_cents) {
+            const extra = creditLedger.reserveForOrder({ txKey: `order-reprice-more:${id}:${nextCredit}`, userId: o.user_id, orderId: id, amountCents: nextCredit - o.credit_cents });
+            if (!extra.ok) throw new Error(extra.error || 'credit_reprice_failed');
+          }
+          db.prepare('UPDATE orders SET credit_cents = ?, crypto_cents = ? WHERE id = ?').run(nextCredit, nextCrypto, id);
+        }
       }
       return next.id;
     });
@@ -553,6 +571,9 @@ const orders = {
   // Once a payment is seen (or a paid order is held for staff) the timer stops: those never expire on their own.
   expired: () => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND expires_at < ?
     AND pay_seen_at IS NULL AND COALESCE(last_status, '') != 'check_hold'`).all(now()),
+  /** Full-credit orders whose ticket opened but delivery never finished. */
+  unfinishedCredit: () => db.prepare(`SELECT * FROM orders WHERE status = 'pending' AND credit_state = 'reserved'
+    AND COALESCE(crypto_cents, 0) = 0 AND channel_id IS NOT NULL`).all(),
 };
 
 // ---------- suppliers, ledger, payouts ----------

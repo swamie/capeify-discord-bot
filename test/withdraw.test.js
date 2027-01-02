@@ -77,7 +77,7 @@ test('the example from the brief: 12 sales, $240.00 sold, Capeify keeps $24.00, 
   assert.doesNotMatch(list, /WD-|buyer\d/, 'no codes and no buyers');
   assert.equal(view.out[0].flags & 64, 64, 'private');
 
-  const go = press('sup:co:go:B', 'B', client);
+  const go = press(card.match(/sup:co:go:B:[0-9a-f]+/)[0], 'B', client);
   await sup.handle(go.i);
   assert.match(text(go.out[0]), /Payout request for \*\*\$216\*\*.*12 sales, \$240\.00 sold\. Capeify keeps \$24\.00/s);
   const staff = text(client.sent[0]);
@@ -89,9 +89,9 @@ test('two confirms at the same moment pay once', async () => {
   supplier('C');
   sell('C', 5000);
   const client = fakeClient();
-  sup._test.cashoutCard('C', LTC, ADDR);
-  const a = press('sup:co:go:C', 'C', client);
-  const b = press('sup:co:go:C', 'C', client);
+  const id = text(sup._test.cashoutCard('C', LTC, ADDR)).match(/sup:co:go:C:[0-9a-f]+/)[0];
+  const a = press(id, 'C', client);
+  const b = press(id, 'C', client);
   await Promise.all([sup.handle(a.i), sup.handle(b.i)]);
   assert.equal(db.prepare(`SELECT COUNT(*) n FROM payouts WHERE supplier_id = 'C'`).get().n, 1);
   assert.equal(balance('C'), 0);

@@ -163,7 +163,7 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   assert.match(cashCheck, /Cash out \$18\.00/);
   assert.match(cashCheck, /sold\. Capeify keeps \$2\.00 \(10%\)\. You receive \*\*\$18\.00\*\*/);
   assert.equal(suppliers.get(A).balance_cents, 1800, 'nothing moves until they confirm');
-  const confirm = press(`sup:co:go:${A}`, A);
+  const confirm = press(cashCheck.match(new RegExp(`sup:co:go:${A}:[0-9a-f]+`))[0], A);
   await sup.handle(confirm.i);
   assert.match(text(confirm.out.updates[0]), /Payout request for \*\*\$18/);
   assert.equal(suppliers.get(A).balance_cents, 0);
@@ -192,7 +192,7 @@ test('the whole lifecycle: list, review, buy, deliver, hold, cash out, pay, repo
   await Promise.all([vet.handle(r1.i), vet.handle(r2.i)]);
   assert.equal(trust.report(repId).status, 'refunded');
   assert.equal(suppliers.get(A).strikes, 1, 'one strike, not two');
-  assert.equal(client.in('actlog').filter((m) => /Send <@777> a refund/.test(m)).length, 1);
+  assert.equal(client.in('actlog').filter((m) => /Refund <@777>/.test(m)).length, 1);
   assert.match(text(r2.out.follow[0]), /Already handled/);
   assert.equal(suppliers.get(A).balance_cents, -900);
   assert.equal(sales.stats(0).bad.n, 1);
@@ -238,7 +238,7 @@ test('paying after cancelling still delivers, and the tag is not handed to the n
   await shop.pollPayments(client);
   assert.equal(orders.get(o.id).status, 'delivered');
   assert.equal(orders.get(next.o.id).status, 'pending', 'the other order was not paid by it');
-  assert.match(client.in('actlog').join(), new RegExp(`Order #${o.id} was cancelled, but a payment`));
+  assert.match(client.in('actlog').join(), new RegExp(`Order #${o.id} was cancelled, then a payment showed up`));
   orders.release(next.o.id, 'cancelled');
 });
 

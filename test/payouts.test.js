@@ -83,7 +83,7 @@ test('a payout request mentions both payout owners directly, with no role needed
     reply: async (p) => replies.push(p),
   });
   assert.equal(sent.length, 0, 'staff hear nothing until the supplier confirms');
-  await sup.handle({ customId: 'sup:co:go:901', user: { id: '901' }, member: nobody, client, deferUpdate: async () => {}, editReply: async (p) => replies.push(p), update: async (p) => replies.push(p), reply: async (p) => replies.push(p) });
+  await sup.handle({ customId: text(replies[0]).match(/sup:co:go:901:[0-9a-f]+/)[0], user: { id: '901' }, member: nobody, client, deferUpdate: async () => {}, editReply: async (p) => replies.push(p), update: async (p) => replies.push(p), reply: async (p) => replies.push(p) });
   assert.equal(sent.length, 1, text(replies.at(-1) || { components: [] }));
   for (const id of ['192385710026784768', '1225822912959742099']) {
     assert.ok(text(sent[0]).includes(`<@${id}>`), 'mentioned');

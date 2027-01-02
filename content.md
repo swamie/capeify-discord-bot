@@ -228,7 +228,7 @@ Payment seen, waiting for confirmation (0/{n})
 Payment seen for order #{id} ({coin}), waiting for confirmation (0/{n}).{link} {buyer}
 
 ## order.payment_slow_staff
-Order #{id}'s {coin} payment is still unconfirmed after {minutes} minutes. {why}{link} The order stays open and delivers by itself once it confirms. {buyer}
+Order #{id} {coin} still unconfirmed after {minutes} minutes. {why}{link} {buyer}
 
 ## order.payment_slow_fee
 The buyer paid a low network fee ({rate} sat/vB, the usual is {usual}), so miners are slow to pick it up.
@@ -411,6 +411,9 @@ You've already reported that code. Staff are on it.
 ## report.code_done
 That code was already replaced or refunded, so there's nothing more to report on it. Open a ticket if something's still wrong.
 
+## report.too_late
+Reports are only open for 24 hours after delivery.
+
 ## report.nothing
 Nothing on this order to report.
 
@@ -433,9 +436,8 @@ Staff have been pinged and will check this ticket shortly.
 {staff} {user} needs help with order #{id}.
 
 ## order.problem_web_staff
-{staff} A website buyer needs help with order #{id} ({qty}x {product}, {state}).
+{staff} Website buyer needs help with order #{id} ({qty}x {product}, {state}).
 > {message}
--# They were told to join the Discord and give their order number.
 
 ## order.closing
 Closing this ticket in 10 seconds.
@@ -866,8 +868,20 @@ The minimum payout is **{min}**. You have **{available}** ready. Your balance ke
 
 ## supply.payout_staff
 ### Payout request #{id}
-{mention} wants **{amount}** in **{coin}**
+{mention}{ticket} wants **{amount}** in **{coin}**
 `{address}`
+
+## who.title
+### Who supplies {cape}
+
+## who.line
+{who}{ticket} · {count} {unit} · {price}
+
+## who.empty
+Nobody is listing this cape.
+
+## who.denied
+Only the two payout owners can do that.
 
 ## supply.payout_paid_button
 Mark paid
@@ -1787,7 +1801,7 @@ Lowest **{cape}** went **{old}** → **{price}**, cheapest now {now} (before: {b
 -# Cheapest **{cape}** is still {now} at {price}
 
 ## changes.footer
--# {time}. Listed prices, before the buyer's fee
+-# {time}
 
 ## banner.tagperks.headline
 Tag Perks
@@ -2841,6 +2855,9 @@ Type something first.
 
 ## web.box_failed
 That didn't send. Try again in a minute.
+
+## web.report_late
+Reports are only open for 24 hours after delivery.
 
 ## web.staff_full
 We can't send more messages from here today. Join our Discord and give staff your order number, #{ref}.

@@ -110,7 +110,7 @@ test('unpaid website orders hold at most 100 codes together, paid ones do not co
   assert.equal(got(await checkout('198.51.100.9')), 'busy');
   assert.equal(got(await checkout('198.51.100.8')), 'busy');
   assert.equal(alerts.length, 1, 'staff hear about it once, not for every buyer turned away');
-  assert.match(alerts[0], /4 open now holding 100 codes/);
+  assert.match(alerts[0], /4 unpaid orders holding 100 codes/);
   assert.equal(free(), 200, 'the rest of the shelf is left for Discord');
   assert.ok(orders.reserve('discord-buyer', pid, 25, 'ltc', 30));
   orders.update(ids[0], { pay_seen_at: Date.now(), last_status: 'confirming' });
