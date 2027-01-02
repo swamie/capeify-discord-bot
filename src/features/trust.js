@@ -33,7 +33,7 @@ function reviewCard(r, added, extra = '') {
       `${r.supplier_id === 'house' ? 'Staff' : `<@${r.supplier_id}>`} wants to list **${added}x ${p?.label}** at **${usd(r.price_cents)}** each.`,
       r.supplier_id === 'house' ? 'House stock' : `Supplier: ${s?.strikes || 0} strikes, ${trust.cleanSales(r.supplier_id)} clean sales, ${trust.isTrusted(r.supplier_id) ? 'trusted' : 'not trusted yet'}`,
       `Cheapest ${p?.label} on the shelf now: ${lowest ? usd(lowest) : 'none'}`,
-      extra || (`-# A price far below the rest is a red flag. Approving puts the codes on sale.${trust.holdHours(r.supplier_id) > 0 ? ` Their money is held for ${trust.holdHours(r.supplier_id)} hours after each sale.` : ''}`),
+      extra || null,
     ].join('\n'))
     .row(button(`vet:ok:${r.id}`, 'Approve listing', ButtonStyle.Success), button(`vet:no:${r.id}`, 'Reject listing', ButtonStyle.Danger))
     .payload();
@@ -132,7 +132,7 @@ async function recheckOne(client, r) {
     const tries = (r.recheck_tries || 0) + 1;
     gaveUp = Date.now() - r.created_at > RECHECK_GIVE_UP_MS;
     trust.setRecheck(r.id, gaveUp ? { unchecked: 0, recheck_tries: tries } : { recheck_tries: tries, recheck_at: Date.now() + RECHECK_MIN[Math.min(tries, RECHECK_MIN.length - 1)] * 60000 });
-    if (gaveUp) await guild.log(client, new Card().text(`Listing review #${r.id}: ${unknown} code(s) still couldn't be checked after a day, so the bot stopped trying. Check the checker (\`/tokens status\`), then approve or reject the listing.`).payload(), 'actions');
+    if (gaveUp) await guild.log(client, new Card().text(`Listing review #${r.id}: ${unknown} code(s) unchecked after a day. \`/tokens status\`, then approve or reject.`).payload(), 'actions');
   } else {
     if (!left) db.prepare(`UPDATE reviews SET status = ? WHERE id = ? AND status = 'open'`).run(onSale ? 'approved' : 'rejected', r.id);
     trust.setRecheck(r.id, { unchecked: 0 });
@@ -164,12 +164,12 @@ async function giveStrike(interaction, supplierId, why) {
     const role = guild.get('supplierRole');
     if (role) await interaction.guild?.members.fetch(supplierId).then((m) => m.roles.remove(role)).catch(() => {});
     await notifySupplier(interaction.client, supplierId, t('supply.banned_dm'));
-    await guild.log(interaction.client, new Card().text(`<@${supplierId}> hit ${r.strikes} strikes and is banned as a supplier. ${r.pulled} codes pulled from sale, their money is frozen. Reason: ${why}`).payload(), 'suppliers');
+    await guild.log(interaction.client, new Card().text(`<@${supplierId}> banned at ${r.strikes} strikes. ${r.pulled} codes pulled, money frozen. ${why}`).payload(), 'suppliers');
   } else {
     const reviews = trust.requeue(supplierId);
     await notifySupplier(interaction.client, supplierId, t('supply.strike_dm', { strikes: r.strikes, max: TR.strikesToBan || 2, why }));
     require('./suppliers').refreshPanel(interaction.client, supplierId);
-    await guild.log(interaction.client, new Card().text(`Strike ${r.strikes}/${TR.strikesToBan || 2} for <@${supplierId}>: ${why}. Trust removed. Their ${reviews.length ? 'listings are off sale until you review them below' : 'new listings need review'}.`).payload(), 'suppliers');
+    await guild.log(interaction.client, new Card().text(`Strike ${r.strikes}/${TR.strikesToBan || 2} for <@${supplierId}>: ${why}.`).payload(), 'suppliers');
     for (const rid of reviews) await guild.log(interaction.client, reviewCard(trust.review(rid), trust.review(rid).count), 'actions');
   }
   require('./shop').refreshShop(interaction.client);
@@ -224,9 +224,7 @@ function reportCard(r, { ping = null } = {}) {
       `Supplier: ${r.supplier_id === 'house' ? 'house stock' : `<@${r.supplier_id}>, ${s?.strikes || 0} strikes, ${s?.trusted ? 'trusted' : 'not trusted'}`}`,
       `Money: ${moneyTxt}`,
       `Reported ${hours}h after delivery, ${web ? 'website order, no ticket' : `ticket <#${o.channel_id}>`}`,
-      r.supplier_id === 'house' ? null : `They can't cash out while this is open.${suppliers.openPayouts(r.supplier_id).n ? ` **They have a payout of ${usd(suppliers.openPayouts(r.supplier_id).s)} waiting, don't send it yet.**` : ''}`,
-      `-# ${web ? "The bot can't message them. Their order page tells them to join the Discord and give their order number. Ask for a screenshot of that page and of the redeem page. Replace puts a new code on their order page. Refund tells them there that they are owed one."
-        : 'Ask for a screenshot of the redeem page or their capes.'} Replace and Refund both take the supplier's share back and give them a strike.`,
+      r.supplier_id === 'house' ? null : `Cash out blocked.${suppliers.openPayouts(r.supplier_id).n ? ` Payout of ${usd(suppliers.openPayouts(r.supplier_id).s)} waiting. Don't send it.` : ''}`,
     ].filter(Boolean).join('\n'))
     .row(
       button(`rep:replace:${r.id}`, 'Replace code + strike', ButtonStyle.Success),
@@ -249,9 +247,12 @@ async function postMissingReports(client, at = Date.now()) {
 }
 
 /** Delivered order: buyer hits Get staff -> report form. */
+const reportLate = (o) => Date.now() - (o.paid_at || o.created_at) > (TR.reportWindowHours || 24) * 3600000;
+
 async function openReport(interaction, o) {
   const { orderCodes } = require('./shop');
   const { codes } = require('../db');
+  if (reportLate(o)) return interaction.reply(note(t('report.too_late')));
   const rows = orderCodes(o.id).filter((c) => c.status === 'sold');
   if (!rows.length) return interaction.reply(note(t('report.nothing')));
   return interaction.showModal(reportModal(o, rows, (c) => codes.reveal(c)));
@@ -260,6 +261,7 @@ async function openReport(interaction, o) {
 async function submitReport(interaction, orderId) {
   const o = orders.get(orderId);
   if (!o || o.user_id !== interaction.user.id) return interaction.reply(note(t('order.not_yours')));
+  if (reportLate(o)) return interaction.reply(note(t('report.too_late')));
   const codeId = Number(interaction.fields.getStringSelectValues('code')[0]);
   const reason = interaction.fields.getStringSelectValues('reason')[0];
   const noteTxt = interaction.fields.getTextInputValue('note').trim();
@@ -287,6 +289,7 @@ async function submitReport(interaction, orderId) {
  * because the page doesn't ask which one is bad. Returns false, with nothing changed, if staff never got it.
  */
 async function webReport(client, o, message) {
+  if (reportLate(o)) return false;
   const list = require('./shop').orderCodes(o.id);
   const rows = list.filter((c) => c.status === 'sold');
   const ids = rows.map((c) => trust.addReport({ orderId: o.id, codeN: list.indexOf(c) + 1, codeId: c.id, supplierId: c.supplier_id, userId: o.user_id, reason: 'website', note: message }));
@@ -334,15 +337,15 @@ async function refundOwed(client, o, cents, { codeId = null, actorId = null } = 
     }
     if (cryptoBack > 0) {
       await sendToBuyer(client, o, new Card().text(`We returned **${usd(creditBack)}** to your Capeify Credit balance. Staff will refund the remaining **${usd(cryptoBack)}** in **${o.coin.toUpperCase()}**.`));
-      await guild.log(client, new Card().text(`Order #${o.id}: returned **${usd(creditBack)}** Capeify Credit automatically. Send ${buyerTag(o.user_id)} the remaining crypto refund of **${usd(cryptoBack)}** in ${o.coin.toUpperCase()} (max crypto paid on this order: ${usd(o.crypto_cents)}).`).payload(), 'actions');
+      await guild.log(client, new Card().text(`Order #${o.id}: credit refund **${usd(creditBack)}** done. Send ${buyerTag(o.user_id)} **${usd(cryptoBack)}** in ${o.coin.toUpperCase()}.`).payload(), 'actions');
     } else {
       await sendToBuyer(client, o, new Card().text(`We returned **${usd(creditBack)}** to your Capeify Credit balance for order #${o.id}.`));
     }
     return { creditBack, cryptoBack };
   }
   await sendToBuyer(client, o, new Card().text(t(cards.isCard(o.coin) ? 'report.refund_buyer_card' : 'report.refund_buyer', { amount: usd(cents) })));
-  const reach = o.source === 'web' ? `\nThe bot can't message them. Their order page says they are owed a refund and to join the Discord with order number #${o.id}. Ask for a screenshot of that page before you pay, so you know it's them.` : '';
-  await guild.log(client, new Card().text(`Send ${buyerTag(o.user_id)} a refund of **${usd(cents)}** for order #${o.id} ${cards.isCard(o.coin) ? "in the card company's dashboard, back to the card they paid with. Don't send crypto for it" : `from the wallet, in the coin they paid with (${o.coin.toUpperCase()})`}.${reach}`).payload(), 'actions');
+  const reach = o.source === 'web' ? ` Website order. Ask for an order-page screenshot before paying.` : '';
+  await guild.log(client, new Card().text(`Refund ${buyerTag(o.user_id)} **${usd(cents)}** for order #${o.id} ${cards.isCard(o.coin) ? 'in the card dashboard' : `in ${o.coin.toUpperCase()}`}.${reach}`).payload(), 'actions');
   return { creditBack: 0, cryptoBack: cents };
 }
 
@@ -354,8 +357,8 @@ async function recoverReport(client, r) {
     funds.releaseAfterReport(r.order_id);
     const web = orders.get(r.order_id).source === 'web';
     await guild.log(client, new Card().text(web
-      ? `Report #${r.id} on order #${r.order_id} stopped halfway. The code is marked bad and the supplier's share was taken back, but no strike was given. It's a website order: the buyer's order page shows the replacement code, or that they are owed a refund if there was none. Run \`/order info id:${r.order_id}\` to see which.`
-      : `Report #${r.id} on order #${r.order_id} stopped halfway. The code is marked bad and the supplier's share was taken back, but the buyer ${buyerTag(r.user_id)} may not have been told and no strike was given. Run \`/order info id:${r.order_id}\`: if there's a replacement code, \`/order deliver id:${r.order_id}\` sends it again. If not, they're owed a refund.`).payload(), 'actions');
+      ? `Report #${r.id} on order #${r.order_id} stopped halfway. Code marked bad, no strike. Website order. \`/order info id:${r.order_id}\`.`
+      : `Report #${r.id} on order #${r.order_id} stopped halfway. Code marked bad, no strike. ${buyerTag(r.user_id)} may not have been told. \`/order info id:${r.order_id}\`, then \`/order deliver\` or refund.`).payload(), 'actions');
   } else if (trust.reopenReport(r.id)) {
     await guild.log(client, new Card().text(`Report #${r.id} on order #${r.order_id} stopped halfway and nothing was changed, so it's open again.`).payload(), 'actions');
     await guild.log(client, reportCard(trust.report(r.id)), 'actions');

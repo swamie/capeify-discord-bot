@@ -90,6 +90,8 @@ const defs = [
     .addSubcommand((s) => s.setName('payout').setDescription('Cash out your balance')
       .addStringOption((o) => o.setName('coin').setDescription('Coin').setRequired(true).addChoices(...coinChoices))
       .addStringOption((o) => o.setName('address').setDescription('Your wallet address').setRequired(true))),
+  new SlashCommandBuilder().setName('who').setDescription('See who is supplying a cape, with a link to their ticket')
+    .addStringOption((o) => o.setName('cape').setDescription('Which cape').setRequired(true).setAutocomplete(true)),
   new SlashCommandBuilder().setName('product').setDescription('Manage capes for sale').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
     .addSubcommand((s) => s.setName('add').setDescription('Add a cape type')
       .addStringOption((o) => o.setName('name').setDescription('Name, eg Migrator cape').setRequired(true).setMaxLength(80))
@@ -359,6 +361,7 @@ async function run(interaction) {
     return interaction.reply(note(`${t('common.reloaded')} (${n} entries)`));
   }
 
+  if (name === 'who') return suppliers.whoCommand(interaction);
   if (name === 'supply') return suppliers.command(interaction);
   if (name === 'funds') return funds.command(interaction);
   if (name === 'stats') return require('./features/stats').command(interaction);
@@ -377,7 +380,7 @@ async function run(interaction) {
       if (row.status === 'reserved') return interaction.reply(note(`\`${masked}\` is in open order #${row.order_id}. Close or expire that order first.`));
       if (!codes.forget(row.id)) return interaction.reply(note(`\`${masked}\` was sold on order #${row.order_id}, so its record stays. The buyer's Reveal button and any report need it.`));
       require('./features/shop').refreshShop(interaction.client);
-      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cleared code #${row.id} (\`${masked}\`, ${p?.label}, ${row.status}, from ${who}). It can be listed again.`).payload());
+      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cleared code #${row.id} (\`${masked}\`, ${p?.label}, ${row.status}, from ${who}).`).payload());
       return interaction.reply(note(`Cleared \`${masked}\` (was ${row.status}, ${p?.label}). It can be listed again.`));
     }
     const lines = [
@@ -424,7 +427,7 @@ async function run(interaction) {
         const u = await interaction.client.users.fetch(r.supplier_id).catch(() => null);
         if (u) await u.send(asEdit(note(t('supply.cape_removed_dm', { count: r.n, product: p.name })))).catch(() => {});
       }
-      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> removed **${p.label}** from the shop. ${total} unsold code(s) went back to their suppliers.`).payload());
+      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> removed **${p.label}**. ${total} unsold code(s) returned.`).payload());
       return interaction.reply(note(`Removed **${p.label}** from the shop. ${total ? `${total} unsold code(s) went back to their suppliers (they can list them again if you bring the cape back with \`/product add\`).` : 'It had no unsold codes.'}`));
     }
     if (sub === 'hide') {
@@ -472,8 +475,10 @@ async function run(interaction) {
         const msg = await ch.messages.fetch(o.message_id).catch(() => null);
         if (msg) await msg.edit({ ...asEdit(shop.orderCard(orders.get(o.id), 'order.status_cancelled').payload()), attachments: [] }).catch(() => {});
       }
-      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cancelled order #${o.id} for ${buyerTag(o.user_id)}. Its codes are back on sale.`).payload(), 'orders');
-      return interaction.reply(note(`Cancelled order #${o.id}. Its codes are back on sale and ${buyerTag(o.user_id)} can open a new one.${o.pay_seen_at ? ` A payment was already seen on it, so refund that by hand.${o.source === 'web' ? ' Their order page tells them they are owed it and to press Get staff or join the Discord.' : ''}` : ''}`));
+      await guild.log(interaction.client, new Card().text(`<@${interaction.user.id}> cancelled order #${o.id} for ${buyerTag(o.user_id)}.`).payload(), 'orders');
+      const creditBack = (o.credit_cents || 0) > 0;
+      const cryptoSeen = Boolean(o.pay_seen_at) && ((o.crypto_cents || 0) > 0 || !creditBack);
+      return interaction.reply(note(`Cancelled order #${o.id}. Its codes are back on sale and ${buyerTag(o.user_id)} can open a new one.${creditBack ? ' Their Capeify Credit was returned.' : ''}${cryptoSeen ? ` A payment was already seen on it, so refund that by hand.${o.source === 'web' ? ' Their order page tells them they are owed it and to press Get staff or join the Discord.' : ''}` : ''}`));
     }
     if (sub === 'info') {
       const cs = codes.forOrder(id);

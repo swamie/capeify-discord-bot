@@ -17,6 +17,7 @@ const guild = require('../src/guild');
 const codecheck = require('../src/codecheck');
 const creditConfig = require('../src/credit/config');
 const creditLedger = require('../src/credit/ledger');
+require('../src/credit/giftcards');
 const creditFeature = require('../src/features/credit');
 const shop = require('../src/features/shop');
 const panels = require('../src/features/panels');

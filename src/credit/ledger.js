@@ -510,12 +510,16 @@ function captureOrder({ txKey, userId, orderId, amountCents }) {
     const dup = checkIdempotent(txKey);
     if (dup) return dup;
     const w = ensureWallet(userId);
+    if (w.frozen) return { ok: false, error: 'wallet_frozen' };
     const allocs = db.prepare(`SELECT a.*, l.origin_source, l.giftcard_id FROM credit_lot_allocations a
       JOIN credit_lots l ON l.id = a.lot_id
       WHERE a.ref_type = 'order' AND a.ref_id = ? AND a.state = 'reserved' ORDER BY a.id ASC`).all(String(orderId));
     const held = allocs.reduce((s, a) => s + a.amount_cents, 0);
     if (held !== amountCents || w.reserved_cents < amountCents) {
       return { ok: false, error: 'not_reserved', heldCents: held, reservedCents: w.reserved_cents };
+    }
+    if (allocs.some((a) => a.giftcard_id && db.prepare('SELECT stolen_at FROM giftcard_topups WHERE id = ?').get(a.giftcard_id)?.stolen_at)) {
+      return { ok: false, error: 'giftcard_stolen' };
     }
     let hasGiftcard = false;
     for (const a of allocs) {
@@ -574,6 +578,69 @@ function releaseOrder({ txKey, userId, orderId, note = null }) {
   });
 }
 
+/** Moves reserved credit out of the wallet and into the stolen-card sink. */
+function freezeReserved({ txKey, userId, amountCents, ref, actorId, reason }) {
+  assertTxKey(txKey);
+  assertPositiveInt(amountCents);
+  return tx(() => {
+    const dup = checkIdempotent(txKey);
+    if (dup) return dup;
+    return postEntry({
+      txKey,
+      kind: 'stolen_freeze',
+      source: 'giftcard',
+      refType: 'giftcard',
+      refId: ref,
+      actorId,
+      note: reason,
+      legs: [
+        { leg: 'res', account: `user:${userId}:reserved`, userId, amountCents: -amountCents },
+        { leg: 'sink', account: 'sink:stolen_freeze', userId: null, amountCents },
+      ],
+      result: { amountCents },
+    });
+  });
+}
+
+/** Drops a reserved order down to newAmountCents and returns the rest to available. */
+function shrinkReservation({ txKey, userId, orderId, newAmountCents }) {
+  assertTxKey(txKey);
+  if (!Number.isSafeInteger(newAmountCents) || newAmountCents < 0) throw new Error('bad reservation');
+  return tx(() => {
+    const dup = checkIdempotent(txKey);
+    if (dup) return dup;
+    const allocs = db.prepare(`SELECT * FROM credit_lot_allocations
+      WHERE ref_type = 'order' AND ref_id = ? AND state = 'reserved' ORDER BY id DESC`).all(String(orderId));
+    const held = allocs.reduce((s, a) => s + a.amount_cents, 0);
+    if (newAmountCents > held) return { ok: false, error: 'not_reserved', heldCents: held };
+    let drop = held - newAmountCents;
+    if (!drop) return { ok: true, amountCents: 0 };
+    for (const a of allocs) {
+      if (drop <= 0) break;
+      const take = Math.min(a.amount_cents, drop);
+      db.prepare('UPDATE credit_lots SET reserved_cents = reserved_cents - ?, remaining_cents = remaining_cents + ? WHERE id = ?').run(take, take, a.lot_id);
+      if (take === a.amount_cents) db.prepare(`UPDATE credit_lot_allocations SET state = 'released' WHERE id = ?`).run(a.id);
+      else db.prepare('UPDATE credit_lot_allocations SET amount_cents = amount_cents - ? WHERE id = ?').run(take, a.id);
+      drop -= take;
+    }
+    const released = held - newAmountCents;
+    return postEntry({
+      txKey,
+      kind: 'order_release',
+      source: 'release',
+      refType: 'order',
+      refId: String(orderId),
+      actorId: userId,
+      note: `Lower reserved credit for order #${orderId}`,
+      legs: [
+        { leg: 'res', account: `user:${userId}:reserved`, userId, amountCents: -released },
+        { leg: 'avail', account: `user:${userId}:available`, userId, amountCents: released },
+      ],
+      result: { amountCents: released },
+    });
+  });
+}
+
 /**
  * Refunds captured order credit back to the buyer's credit wallet.
  * Never refunds more credit than was captured for that order.
@@ -593,11 +660,14 @@ function refundOrder({ txKey, userId, orderId, amountCents, actorId = null, note
       WHERE a.ref_type = 'order' AND a.ref_id = ? AND a.state = 'spent' AND (l.origin_source = 'giftcard' OR l.giftcard_id IS NOT NULL)
       LIMIT 1`).get(String(orderId));
     const t = now();
+    const holdUntil = db.prepare(`SELECT COALESCE(MAX(l.transferable_at), 0) m FROM credit_lot_allocations a
+      JOIN credit_lots l ON l.id = a.lot_id
+      WHERE a.ref_type = 'order' AND a.ref_id = ? AND a.state = 'spent'`).get(String(orderId)).m;
     const w = ensureWallet(userId, t);
     db.prepare(`INSERT INTO credit_lots
       (user_id, origin_lot_id, source, origin_source, giftcard_id, original_cents, remaining_cents, reserved_cents, frozen_cents, transferable_at, created_at)
       VALUES (?, NULL, 'refund', ?, ?, ?, ?, 0, 0, ?, ?)`).run(
-      userId, spentGc ? 'giftcard' : 'refund', spentGc?.giftcard_id ?? null, amountCents, amountCents, t, t,
+      userId, spentGc ? 'giftcard' : 'refund', spentGc?.giftcard_id ?? null, amountCents, amountCents, Math.max(t, holdUntil), t,
     );
     return postEntry({
       txKey,
@@ -849,8 +919,8 @@ async function hourlyReconcile(client) {
     const { Card } = require('../ui');
     const owners = [...creditConfig.ownerIds()];
     const text = [
-      '### Capeify Credit FROZEN — Ledger Mismatch',
-      'Hourly reconciliation found a balance discrepancy. All credit actions are now frozen. Crypto sales continue normally.',
+      '### Capeify Credit FROZEN',
+      'Ledger mismatch. Credit actions frozen.',
       ...res.discrepancies.slice(0, 10).map((d) => `- ${d}`),
     ].join('\n');
     await guild.log(client, new Card().text(text).payload({ allowedMentions: { users: owners } }), 'actions').catch(() => {});
@@ -932,6 +1002,8 @@ module.exports = {
   reserveForOrder,
   captureOrder,
   releaseOrder,
+  shrinkReservation,
+  freezeReserved,
   refundOrder,
   fundGiveaway,
   payGiveawayWinner,

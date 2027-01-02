@@ -237,13 +237,14 @@ function cashoutCard(uid, coin, address) {
   if (block) return note(block);
   const amount = suppliers.get(uid).balance_cents;
   const q = payoutMath.quote(uid, amount);
-  pendingCashouts.set(uid, { coin: coin.id, address, at: Date.now() });
+  const nonce = require('node:crypto').randomBytes(4).toString('hex');
+  pendingCashouts.set(uid, { coin: coin.id, address, amount, nonce, at: Date.now() });
   const pct = q.sold ? Math.round((q.kept * 1000) / q.sold) / 10 : SHOP.houseCutPercent;
   const c = new Card().text(t('supply.cashout_title', { amount: usdExact(amount) })).text(breakdownLine(q)).text(t('supply.cashout_once', { pct }));
   if (q.held) c.text(t('supply.cashout_held', { held: usdExact(q.held) }));
   if (q.other) c.text(t('supply.cashout_other', { other: usdExact(q.other) }));
   return c.text(t('supply.cashout_to', { coin: coin.label, address }))
-    .row(button(`sup:co:go:${uid}`, t('supply.cashout_go'), ButtonStyle.Success), button(`sup:co:sales:${uid}:0`, t('supply.cashout_sales'), ButtonStyle.Secondary), button(`sup:co:no:${uid}`, t('supply.cashout_cancel'), ButtonStyle.Secondary))
+    .row(button(`sup:co:go:${uid}:${nonce}`, t('supply.cashout_go'), ButtonStyle.Success), button(`sup:co:sales:${uid}:0`, t('supply.cashout_sales'), ButtonStyle.Secondary), button(`sup:co:no:${uid}`, t('supply.cashout_cancel'), ButtonStyle.Secondary))
     .payload({ ephemeral: true });
 }
 
@@ -263,11 +264,12 @@ function salesPage(rows, page, navId) {
 const savedRows = (pid) => payoutMath.rows(pid).map((x) => ({ ...x, price: x.price_cents, kept: x.kept_cents, share: x.share_cents, part: x.part_cents }));
 
 /** byStaff: a payout owner is paying out someone who is no longer a supplier, so the minimum doesn't apply. */
-async function payout(client, uid, coin, address, { byStaff = false } = {}) {
+async function payout(client, uid, coin, address, { byStaff = false, amount = null } = {}) {
   const block = payoutBlock(uid, coin, address, byStaff);
   if (block) return block;
-  const amount = suppliers.get(uid).balance_cents;
-  const pid = suppliers.requestPayout(uid, amount, coin.id, address);
+  const pay = amount ?? suppliers.get(uid).balance_cents;
+  if (suppliers.get(uid).balance_cents < pay) return t('supply.payout_low', { min: usd(byStaff ? 0.01 : SHOP.minPayoutUsd), available: usd(suppliers.get(uid).balance_cents) });
+  const pid = suppliers.requestPayout(uid, pay, coin.id, address);
   if (!pid) return t('common.error');
   const msg = await guild.log(client, guild.pingPayers(payoutCard(suppliers.payout(pid)).payload()), 'actions');
   if (!msg) {
@@ -278,7 +280,7 @@ async function payout(client, uid, coin, address, { byStaff = false } = {}) {
   }
   suppliers.setPayoutMsg(pid, `${msg.channelId}:${msg.id}`);
   refreshPanel(client, uid);
-  return t('supply.payout_sent', { amount: usd(amount), coin: coin.label, breakdown: breakdownLine(savedQuote(suppliers.payout(pid))) }).trim();
+  return t('supply.payout_sent', { amount: usd(pay), coin: coin.label, breakdown: breakdownLine(savedQuote(suppliers.payout(pid))) }).trim();
 }
 
 const CREDIT_PRESETS_CENTS = [500, 1000, 1500, 2000, 5000, 10000];
@@ -432,6 +434,30 @@ async function executeConversionPayout(client, uid, p, nonce) {
 
 const appKey = (uid) => `supapp.${uid}`;
 const deskKey = (uid) => `supch.${uid}`;
+const ticketOf = (uid) => {
+  const ch = uid && uid !== 'house' ? setting.get(deskKey(uid)) : '';
+  return ch ? ` <#${ch}>` : '';
+};
+
+function whoCard(pid) {
+  const p = products.get(pid);
+  if (!p) return note('No cape with that name.');
+  const rows = codes.listedByProduct(pid);
+  const c = new Card().text(t('who.title', { cape: p.label || p.name }));
+  if (!rows.length) return c.text(t('who.empty')).payload({ ephemeral: true });
+  return c.text(capLines(rows.map((r) => t('who.line', {
+    who: nameFor(r.supplier_id),
+    ticket: ticketOf(r.supplier_id),
+    count: r.count,
+    unit: r.count === 1 ? 'code' : 'codes',
+    price: usd(r.price_cents),
+  })))).payload({ ephemeral: true });
+}
+
+async function whoCommand(interaction) {
+  if (!guild.canPay(interaction.user)) return interaction.reply(note(t('who.denied')));
+  return interaction.reply(whoCard(Number(interaction.options.getString('cape'))));
+}
 const panelKey = (uid) => `suppanel.${uid}`;
 
 function applicationCard(uid, a, status) {
@@ -739,7 +765,7 @@ async function pullPicked(interaction, uid, pid) {
 
 function payoutCard(p, { warn = '', seen = null } = {}) {
   const coin = coinById(p.coin);
-  const c = new Card().text(t('supply.payout_staff', { id: p.id, mention: `<@${p.supplier_id}>`, amount: usd(p.amount_cents), coin: coin?.label || p.coin, address: p.address }));
+  const c = new Card().text(t('supply.payout_staff', { id: p.id, mention: `<@${p.supplier_id}>`, ticket: ticketOf(p.supplier_id), amount: usd(p.amount_cents), coin: coin?.label || p.coin, address: p.address }));
   if (p.sales_n != null) {
     c.text(breakdownLine(savedQuote(p), true));
     if (p.other_cents) c.text(t('supply.cashout_other', { other: usdExact(p.other_cents) }));
@@ -1321,11 +1347,14 @@ async function handle(interaction) {
       return nav ? interaction.update(asEdit(view)) : interaction.reply(view);
     }
     const pending = pendingCashouts.get(uid);
+    if (action === 'no') {
+      pendingCashouts.delete(uid);
+      return interaction.update(asEdit(note(t('supply.cashout_cancelled'))));
+    }
+    if (!pending || pending.nonce !== page || Date.now() - pending.at > PENDING_MS) return interaction.update(asEdit(note(t('supply.cashout_expired'))));
     pendingCashouts.delete(uid);
-    if (action === 'no') return interaction.update(asEdit(note(t('supply.cashout_cancelled'))));
-    if (!pending || Date.now() - pending.at > PENDING_MS) return interaction.update(asEdit(note(t('supply.cashout_expired'))));
     await interaction.deferUpdate();
-    return interaction.editReply(asEdit(note(await payout(interaction.client, uid, coinById(pending.coin), pending.address))));
+    return interaction.editReply(asEdit(note(await payout(interaction.client, uid, coinById(pending.coin), pending.address, { amount: pending.amount }))));
   }
   if (id.startsWith('sup:ps:')) {
     const [, , pid, page, nav] = id.split(':');
@@ -1463,10 +1492,10 @@ async function removeSupplier(client, g, uid, byId) {
   if (chId) require('./maintenance').forgetMember(chId, uid);
   const role = guild.get('supplierRole');
   if (role && g) await g.members.fetch(uid).then((m) => m.roles.remove(role)).catch(() => {});
-  await guild.log(client, new Card().text(`<@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)} left as is.`).payload(), 'suppliers').catch(() => {});
+  await guild.log(client, new Card().text(`<@${uid}> removed as a supplier (was ${was})${by}. ${pulled} codes pulled, balance ${usd(s.balance_cents)}.`).payload(), 'suppliers').catch(() => {});
   await notifySupplier(client, uid, t('supply.removed_dm', { balance: s.balance_cents ? t('supply.removed_dm_balance', { amount: usd(s.balance_cents) }) : '' }));
   if (pulled) require('./shop').refreshShop(client);
   return { was, pulled, balance: s.balance_cents, channel: ch?.id || null };
 }
 
-module.exports = { listStock, repriceStock, pullStock, parsePrice, splitCodes, maskCode, statusWhy: STATUS_WHY, refreshRulesCards, refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, supplierPricePair, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, _test: { cashoutCard, salesPage, breakdownLine, panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal } };
+module.exports = { listStock, repriceStock, pullStock, parsePrice, splitCodes, maskCode, statusWhy: STATUS_WHY, refreshRulesCards, refreshChangedPanels, bumpPanels, supplierPanel, command, handle, refreshPanel, pingUndercut, supplierPricePair, agreedAt, removeSupplier, payout, warnOpenPayouts, refreshOpenPayouts, watchPayouts, payoutCard, whoCommand, _test: { cashoutCard, salesPage, breakdownLine, panelCard, applicationCard, rulesCard, salesText, marketText, payoutCard, planPull, pullModal, whoCard } };

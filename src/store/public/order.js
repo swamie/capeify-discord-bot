@@ -186,6 +186,7 @@
       const r = await C.api(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-order-token': token }, body: JSON.stringify({ [field]: text }) })
         .catch(() => ({ status: 0 }));
       $(btnId).disabled = false;
+      if (r.status === 409 && r.data && r.data.error === 'late') return showErr(C.t('report_late'));
       if (r.ok || r.status === 409) {
         $(inputId).value = '';
         if (sent) sent();

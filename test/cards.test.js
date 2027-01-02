@@ -265,7 +265,7 @@ test('refunded before delivery: nothing goes out, the order ends and everyone is
     assert.equal(status(o), 'cancelled');
     assert.equal(db.prepare('SELECT COUNT(*) n FROM codes WHERE order_id = ?').get(o.id).n, 0);
     assert.equal(orders.openFor(o.user_id), undefined, 'the buyer can order again');
-    assert.equal(staffSaw(/refunded or disputed before its code went out/), 1);
+    assert.equal(staffSaw(/refunded or disputed before delivery/), 1);
     assert.equal(sent.filter((x) => x.to === `t${o.id}` && /this order is closed/.test(x.text)).length, 1);
   }
 });
@@ -380,10 +380,10 @@ test('a payment on an order that ended: delivered if it can be, otherwise staff 
   orders.release(c.id, 'cancelled');
   pay(c, c.total_cents, { variant_id: null }); // Whop forgets the variant once it's deleted
   await cardwatch.watch(client);
-  assert.equal(staffSaw(/a card payment for it came in/), 0, 'the normal check gets ten minutes first');
+  assert.equal(staffSaw(/card payment came in/), 0, 'the normal check gets ten minutes first');
   await later(15, () => cardwatch.watch(client));
   await later(30, () => cardwatch.watch(client));
-  assert.equal(staffSaw(/a card payment for it came in/), 1);
+  assert.equal(staffSaw(/card payment came in/), 1);
   assert.equal(sent.filter((x) => x.to === `t${c.id}` && /came in after the order ended/.test(x.text)).length, 1);
   assert.ok(setting.get(`latepay.${c.id}`), 'its ticket is kept');
   assert.equal(status(c), 'cancelled');
@@ -397,7 +397,7 @@ test('late card payment with nothing left: staff are told, no code is invented',
   pay(o);
   await shop.pollPayments(client);
   assert.equal(status(o), 'paid_no_stock');
-  assert.ok(staffSaw(/no stock left/));
+  assert.ok(staffSaw(/No stock at that price/));
 });
 
 test('Whop down: the order does not expire and is delivered once it is back', async () => {
@@ -452,7 +452,7 @@ test('part of an order refunded: other suppliers keep their share, and a full re
   const { o, p } = await delivered(2000, { qty: 2 });
   Object.assign(p, { substatus: 'partially_refunded', refunded_at: '2026-12-29T00:00:00Z', refunded_amount: money(2150) });
   await cardwatch.watch(client);
-  assert.equal(staffSaw(/\$21\.50 of the card payment/), 1);
+  assert.equal(staffSaw(/\$21\.50 of order/), 1);
   assert.equal(ledger(o), 'held,held');
   Object.assign(p, { substatus: 'refunded', refunded_amount: money(o.total_cents) });
   await later(20, () => cardwatch.watch(client));
@@ -465,7 +465,7 @@ test('refunding an extra payment leaves the order alone', async () => {
   const extra = pay(o);
   Object.assign(extra, { substatus: 'refunded', refunded_at: '2026-12-29T00:00:00Z', refunded_amount: money(o.total_cents) });
   await cardwatch.watch(client);
-  assert.equal(staffSaw(/An extra card payment/), 1);
+  assert.equal(staffSaw(/Extra card payment/), 1);
   assert.equal(ledger(o), 'held');
   assert.ok(!cardwatch.moneyGone(o.id));
   Object.assign(p, dispute); // now the real one goes too

@@ -103,7 +103,7 @@ test('Get staff on a delivered order opens a report, stops the payout and warns 
   assert.match(card.text, /A website buyer says something is wrong with code 1/);
   assert.match(card.text, /> it says \\\*\\\*already\\\*\\\* used \\<\\@1\\>/);
   assert.match(card.text, /website order, no ticket/);
-  assert.match(card.text, /payout of \$10 waiting, don't send it yet/);
+  assert.match(card.text, /Payout of \$10 waiting\. Don't send it/);
   assert.doesNotMatch(card.text, /<#/);
   assert.deepEqual(card.payload.allowedMentions, { parse: [], roles: ['777'] });
   assert.deepEqual(buttons(card.payload), [`rep:replace:${r.id}`, `rep:refund:${r.id}`, `rep:dismiss:${r.id}`]);
@@ -180,9 +180,9 @@ for (const [how, stock] of [['Refund', true], ['Replace with nothing to swap in'
     assert.deepEqual([v.state, v.codes[0]], ['delivered', { refund: true }]);
     assert.ok(v.codes[1].code, 'the other code is untouched');
     assert.equal(openReports(id).length, 1, 'and still reported until staff settle it');
-    const owed = to('actions').find((x) => /refund of/.test(x));
+    const owed = to('actions').find((x) => /Refund /.test(x) && /\$20/.test(x));
     assert.match(owed, /\$20\*\*.*LTC/);
-    assert.match(owed, new RegExp(`can't message them\\. Their order page says they are owed a refund.*Discord with order number #${id}`));
+    assert.match(owed, /order-page screenshot/);
     db.exec(`UPDATE suppliers SET strikes = 0`);
   });
 }
@@ -281,7 +281,7 @@ test('a website order through every message staff can get: the buyer is never wr
   await poll(part.id, 'partial');
   seen('actions', new RegExp(`#${part.id} is only part paid`));
   await report(part.id, 'I sent it');
-  seen('actions', new RegExp(`website buyer needs help with order #${part.id}`));
+  seen('actions', new RegExp(`Website buyer needs help with order #${part.id}`));
   await command('order', 'cancel', { id: part.id });
   seen('orders', new RegExp(`cancelled order #${part.id} for a website buyer`));
   seen('reply', /a website buyer can open a new one.*refund that by hand\. Their order page tells them/);
@@ -294,20 +294,21 @@ test('a website order through every message staff can get: the buyer is never wr
 
   const back = webOrder(['702'], { status: 'cancelled' });
   await poll(back.id, 'confirming');
-  seen('actions', new RegExp(`#${back.id} was cancelled, but a payment.*${WHO}`));
+  seen('actions', new RegExp(`#${back.id} was cancelled, then a payment showed up.*${WHO}`));
   for (const status of ['expired', 'cancelled']) {
     const gone = webOrder(['703'], { status });
     codes.pull('703', gone.pid);
     await poll(gone.id, 'confirming');
     seen('actions', new RegExp(`#${gone.id} got a payment after it.*${WHO}`));
+
     await poll(gone.id, 'paid');
-    seen('actions', new RegExp(`#${gone.id} was paid after it.*${WHO}`));
+    seen('actions', new RegExp(`#${gone.id} paid after it.*${WHO}`));
   }
 
   const row = orders.get(back.id);
   strays = [{ key: 'a', coin: config.coins[0], amount: '1', order: row }, { key: 'b', coin: config.coins[0], amount: '1', tx: 't', closest: row, closestAmount: '1' }];
   await poll(row.id, 'waiting');
-  seen('actions', new RegExp(`came in for order #${row.id} \\(a website buyer`));
+  seen('actions', new RegExp(`extra for order #${row.id} \\(a website buyer`));
   seen('actions', new RegExp(`closest order is #${row.id} \\(a website buyer`));
 
   for (const act of ['refund', 'replace', 'dismiss']) {
@@ -315,7 +316,7 @@ test('a website order through every message staff can get: the buyer is never wr
     await report(o.id);
     await press(`rep:${act}:${openReports(o.id)[0].id}`);
   }
-  seen('actions', /Send a website buyer a refund/);
+  seen('actions', /Refund a website buyer/);
   for (const code of ['sold', 'bad']) {
     const o = await delivered(['721']);
     await report(o.id);
@@ -323,7 +324,7 @@ test('a website order through every message staff can get: the buyer is never wr
     trust.claimReport(r.id);
     db.prepare('UPDATE codes SET status = ? WHERE id = ?').run(code, r.code_id);
     await vet.recoverReports(client, [trust.report(r.id)]);
-    seen('actions', code === 'sold' ? /nothing was changed, so it's open again/ : /stopped halfway.*website order/);
+    seen('actions', code === 'sold' ? /nothing was changed, so it's open again/ : /stopped halfway.*Website order/);
     await command('order', 'replace', { id: o.id, code: 1 });
   }
 
@@ -333,4 +334,12 @@ test('a website order through every message staff can get: the buyer is never wr
 
   assert.ok(everSaid.length > 60);
   for (const m of everSaid) assert.doesNotMatch(JSON.stringify(m.payload), /<@!?web:|<@house>|<#null>/, m.text);
+});
+
+test('a website report after 24 hours is refused and does not open a report', async () => {
+  const { id } = await delivered(['801']);
+  db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(Date.now() - 25 * 3600000, id);
+  assert.deepEqual(await report(id), { error: 'late' });
+  assert.equal(openReports(id).length, 0);
+  assert.equal(orders.problemSent(orders.get(id)), false);
 });

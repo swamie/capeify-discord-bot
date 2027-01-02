@@ -204,7 +204,7 @@ async function askSources(chain, method, address, wanted = 1) {
       failed ??= e;
       if (upToDate && / (400|422)$/.test(e.message)) refused ??= e; // the address itself is wrong, which staff need to know
       if (/ 429$/.test(e.message)) resting.set(s.name, Date.now() + s.restMs);
-      else if (e.name === 'TimeoutError' || e.cause) resting.set(s.name, Date.now() + UNREACHABLE_REST_MS);
+      else if (e.name === 'TimeoutError' || e.cause || / is stuck/.test(e.message)) resting.set(s.name, Date.now() + UNREACHABLE_REST_MS);
     }
   }
   if (!answers.length) throw refused || failed || new Error(`every ${chain.toUpperCase()} service is resting`);
@@ -303,15 +303,43 @@ function claim(txid, orderId) {
   return true;
 }
 
-async function etherscan(params) {
+let lastEtherscan = 0;
+const ETHERSCAN_GAP_MS = 350;
+const ETHERSCAN_PAGE = 100;
+const ETHERSCAN_PAGES = 10;
+const monoMs = () => Number(process.hrtime.bigint() / 1000000n);
+let etherQueue = Promise.resolve();
+function etherscan(params) {
+  const run = etherQueue.then(() => etherscanOnce(params));
+  etherQueue = run.then(() => {}, () => {});
+  return run;
+}
+async function etherscanOnce(params) {
   const key = env('ETHERSCAN_API_KEY');
   if (!key) throw new Error('ETHERSCAN_API_KEY is missing from .env');
-  const q = new URLSearchParams({ chainid: '1', module: 'account', page: '1', offset: '100', sort: 'desc', apikey: key, ...params });
-  const data = await getJson(`https://api.etherscan.io/v2/api?${q}`);
+  const q = new URLSearchParams({ chainid: '1', module: 'account', page: '1', offset: String(ETHERSCAN_PAGE), sort: 'desc', apikey: key, ...params });
+  const url = `https://api.etherscan.io/v2/api?${q}`;
+  const hit = cache.get(url);
+  if (!(hit && Date.now() - hit.at < 15000)) {
+    const wait = Math.min(ETHERSCAN_GAP_MS, lastEtherscan + ETHERSCAN_GAP_MS - monoMs());
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastEtherscan = monoMs();
+  }
+  const data = await getJson(url);
   if (data.status === '1') return data.result;
   // "No transactions found" is a real empty answer. Anything else (rate limit, bad key) is an error, never "nothing came in".
   if (/no transactions found/i.test(data.message || '') || (Array.isArray(data.result) && !data.result.length && !/notok/i.test(data.message || ''))) return [];
+  cache.delete(url);
   throw new Error(`Etherscan: ${data.message || 'error'}${typeof data.result === 'string' ? ` (${data.result})` : ''}`);
+}
+async function etherscanPages(params) {
+  const out = [];
+  for (let page = 1; page <= ETHERSCAN_PAGES; page++) {
+    const rows = await etherscan({ ...params, page: String(page) });
+    out.push(...rows);
+    if (rows.length < ETHERSCAN_PAGE) return out;
+  }
+  throw new Error(`Etherscan: more than ${ETHERSCAN_PAGE * ETHERSCAN_PAGES} recent transactions`);
 }
 
 async function checkEvm(order, coin) {
@@ -319,8 +347,8 @@ async function checkEvm(order, coin) {
   const addr = env('ETH_ADDRESS').toLowerCase();
   const since = Math.floor(order.created_at / 1000) - CLOCK_SLACK_SECONDS;
   const rows = coin.kind === 'erc20'
-    ? await etherscan({ action: 'tokentx', address: addr, contractaddress: coin.contract })
-    : await etherscan({ action: 'txlist', address: addr });
+    ? await etherscanPages({ action: 'tokentx', address: addr, contractaddress: coin.contract })
+    : await etherscanPages({ action: 'txlist', address: addr });
   const hit = rows.find((r) => r.to?.toLowerCase() === addr && matches(BigInt(r.value || 0), want, coin) && Number(r.timeStamp) >= since && r.isError !== '1' && claim(r.hash, order.id));
   if (hit) return Number(hit.confirmations) >= (W.confirmations?.eth ?? 12) ? 'paid' : 'confirming';
   if (coin.kind !== 'eth') return 'waiting';
@@ -335,7 +363,7 @@ const ETH_SAFE_BLOCK_SECONDS = 24;
 /** ETH that reached addr through a contract: [{ id, units, time }]. rows: the normal list, so nothing counts twice. */
 async function contractEth(addr, rows) {
   const direct = new Set(rows.filter((r) => r.to?.toLowerCase() === addr).map((r) => r.hash));
-  return (await etherscan({ action: 'txlistinternal', address: addr }))
+  return (await etherscanPages({ action: 'txlistinternal', address: addr }))
     .filter((r) => r.to?.toLowerCase() === addr && r.isError !== '1' && !direct.has(r.hash))
     .map((r) => ({ id: `${r.hash}:${r.traceId ?? ''}`, units: BigInt(r.value || 0), time: Number(r.timeStamp) }));
 }
@@ -374,7 +402,7 @@ async function checkSol(order, coin) {
   const want = BigInt(order.payment_id.split(':')[2]);
   const addr = env('SOL_ADDRESS');
   const since = Math.floor(order.created_at / 1000) - CLOCK_SLACK_SECONDS;
-  const sigs = await solRpc('getSignaturesForAddress', [addr, { limit: 50, commitment: 'confirmed' }]);
+  const sigs = await solRpc('getSignaturesForAddress', [addr, { limit: 1000, commitment: 'confirmed' }]);
   let failed = null;
   for (const s of sigs) {
     if (s.err || (s.blockTime && s.blockTime < since)) continue;
@@ -397,7 +425,7 @@ async function incomingFor(coin, from, settled) {
   if (coin.kind === 'sol') {
     const addr = env('SOL_ADDRESS');
     if (!addr) return [];
-    const sigs = (await solRpc('getSignaturesForAddress', [addr, { limit: 50, commitment: 'confirmed' }]))
+    const sigs = (await solRpc('getSignaturesForAddress', [addr, { limit: 1000, commitment: 'confirmed' }]))
       .filter((x) => !x.err && x.blockTime && x.blockTime > from && x.blockTime < settled);
     const out = [];
     let lookups = 0;
@@ -412,8 +440,8 @@ async function incomingFor(coin, from, settled) {
   const addr = env('ETH_ADDRESS').toLowerCase();
   if (!addr || !env('ETHERSCAN_API_KEY')) return [];
   const rows = coin.kind === 'erc20'
-    ? await etherscan({ action: 'tokentx', address: addr, contractaddress: coin.contract })
-    : await etherscan({ action: 'txlist', address: addr });
+    ? await etherscanPages({ action: 'tokentx', address: addr, contractaddress: coin.contract })
+    : await etherscanPages({ action: 'txlist', address: addr });
   const list = rows.filter((r) => r.to?.toLowerCase() === addr && r.isError !== '1').map((r) => ({ tx: r.hash, units: BigInt(r.value || 0), time: Number(r.timeStamp) }));
   if (coin.kind === 'eth') list.push(...(await contractEth(addr, rows)).map((r) => ({ tx: r.id, units: r.units, time: r.time })));
   return list.filter((r) => r.time > from && r.time < settled);
@@ -559,7 +587,7 @@ const wallet = {
     if (config.coins.some((c) => c.kind === 'eth' || c.kind === 'erc20') && !env('ETHERSCAN_API_KEY')) out.push('ETH and tokens need ETHERSCAN_API_KEY');
     return out;
   },
-  lib: { usdPrice, toUnits, fmt, payUri, getJson, utxoTxs, solRpc, solGain, etherscan, QR_DIR },
+  lib: { usdPrice, toUnits, fmt, payUri, getJson, utxoTxs, solRpc, solGain, etherscan, etherscanPages, QR_DIR },
   _test: { deriveAddress, toUnits, taggedUnits, pickTag, fmt, payUri, matches, strays, utxoLook, solSeen, setFetch: (f) => { fetchImpl = f; cache.clear(); resting.clear(); switchTold.clear(); }, cache, CACHE_MAX },
 };
 

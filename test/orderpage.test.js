@@ -155,6 +155,18 @@ test('a sent message closes the Get staff form, so it does not come back filled 
   assert.deepEqual([page.$('helpBox').shown, page.$('helpBtn').shown, page.$('helpText').value], [false, true, '']);
 });
 
+test('a report after 24 hours stays on the page and says the window is closed', async () => {
+  const { token, id } = await webOrder();
+  await shop.deliver(client, id, { force: true });
+  db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(Date.now() - 25 * 3600000, id);
+  const page = await open(token);
+  page.press('helpBtn');
+  page.$('helpText').value = 'already used';
+  await page.submit('helpBox');
+  assert.deepEqual([page.$('helpBox').shown, page.$('helpSent').shown, page.$('helpText').value], [true, false, 'already used']);
+  assert.match(page.$('helpErr').textContent, /Reports are only open for 24 hours after delivery/);
+});
+
 test('messages used up without a payment: the page keeps the text and points to the Discord', async () => {
   const { token, id } = await webOrder();
   db.prepare(`INSERT INTO orders (user_id, product_id, quantity, total_cents, coin, status, created_at, expires_at, source, web_ip_hash, web_problem_at)

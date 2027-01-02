@@ -19,6 +19,12 @@ const DAY_MS = 86400000;
 const MONTH_MS = 30 * DAY_MS;
 
 // ---------- Schema ----------
+function addColumn(sql) {
+  try { db.exec(sql); } catch (e) {
+    if (!/duplicate column name/i.test(e.message)) throw e;
+  }
+}
+
 db.exec(`
 CREATE TABLE IF NOT EXISTS giftcard_sessions (
   token_hash TEXT PRIMARY KEY,
@@ -80,6 +86,7 @@ CREATE TABLE IF NOT EXISTS giftcard_code_views (
   viewed_at INTEGER NOT NULL
 );
 `);
+addColumn('ALTER TABLE giftcard_sessions ADD COLUMN topup_id INTEGER');
 
 // ---------- Crypto helpers (never expose raw codes) ----------
 function gcKey() {
@@ -253,7 +260,7 @@ async function submitTopup({ token, claimedMajor, rawCode, accepted }) {
     if (!freshSess || freshSess.used_at || freshSess.expires_at < now()) return { ok: false, error: 'session_used' };
 
     // Duplicate check across all prior top-ups
-    if (db.prepare('SELECT id FROM giftcard_topups WHERE code_hash = ?').get(codeHash)) {
+    if (db.prepare(`SELECT id FROM giftcard_topups WHERE code_hash = ? AND status != 'cancelled'`).get(codeHash)) {
       recordBadCodeStrike(userId, null, 'duplicate_code');
       return { ok: false, error: 'duplicate_code' };
     }
@@ -281,11 +288,11 @@ async function submitTopup({ token, claimedMajor, rawCode, accepted }) {
     }
 
     const t = now();
-    db.prepare('UPDATE giftcard_sessions SET used_at = ? WHERE token_hash = ?').run(t, sess.token_hash);
     const id = db.prepare(`INSERT INTO giftcard_topups
       (ref, user_id, card_type, mode, claimed_minor, currency, fx_rate_micros, fx_rate_at, credit_cents, code_enc, code_hash, code_last4, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'received', ?)`)
       .run(ref, userId, card.id, card.mode || 'assisted', claimedMinor, card.currency, rate.rateMicros, rate.rateAt, creditCents, encryptCode(norm), codeHash, last4, t).lastInsertRowid;
+    db.prepare('UPDATE giftcard_sessions SET used_at = ?, topup_id = ? WHERE token_hash = ?').run(t, id, sess.token_hash);
 
     return { ok: true, topup: getTopup(id) };
   });
@@ -453,6 +460,22 @@ function markStolen(topupId, ownerId, reason = 'Gift card cancelled or reported 
 
     // 1. Freeze original buyer's wallet & reset any elevated /pay limit
     creditLedger.freezeWallet(row.user_id, ownerId, `Stolen gift card ${row.ref}: ${reason}`);
+
+    const reserved = db.prepare(`SELECT a.*, l.user_id FROM credit_lot_allocations a
+      JOIN credit_lots l ON l.id = a.lot_id
+      WHERE l.giftcard_id = ? AND a.ref_type = 'order' AND a.state = 'reserved'`).all(topupId);
+    const pendingOrders = new Set();
+    for (const a of reserved) {
+      db.prepare('UPDATE credit_lots SET reserved_cents = reserved_cents - ?, frozen_cents = frozen_cents + ? WHERE id = ?').run(a.amount_cents, a.amount_cents, a.lot_id);
+      db.prepare(`UPDATE credit_lot_allocations SET state = 'frozen' WHERE id = ?`).run(a.id);
+      const txKey = `gc-stolen-reserved:${topupId}:alloc:${a.id}`;
+      if (!db.prepare('SELECT 1 FROM credit_tx WHERE tx_key = ?').get(txKey)) {
+        creditLedger.freezeReserved({ txKey, userId: a.user_id, amountCents: a.amount_cents, ref: row.ref, actorId: ownerId, reason, at: t });
+      }
+      pendingOrders.add(Number(a.ref_id));
+    }
+    const { orders } = require('../db');
+    for (const oid of pendingOrders) orders.release(oid, 'cancelled');
 
     // 2. Freeze any remaining credit from this gift card across all lots/holders (never pushing below 0)
     const lots = db.prepare('SELECT * FROM credit_lots WHERE giftcard_id = ? AND remaining_cents > 0').all(topupId);

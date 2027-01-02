@@ -17,8 +17,8 @@ const load = (k) => { try { return JSON.parse(setting.get(k) || '{}'); } catch {
 
 function current() {
   const rows = db.prepare(`SELECT p.id,
-      (SELECT price_cents FROM codes c WHERE c.product_id = p.id AND c.status IN ('available', 'reserved') ORDER BY price_cents, id LIMIT 1) AS price,
-      (SELECT supplier_id FROM codes c WHERE c.product_id = p.id AND c.status IN ('available', 'reserved') ORDER BY price_cents, id LIMIT 1) AS by
+      (SELECT price_cents FROM codes c WHERE c.product_id = p.id AND c.status = 'available' ORDER BY price_cents, id LIMIT 1) AS price,
+      (SELECT supplier_id FROM codes c WHERE c.product_id = p.id AND c.status = 'available' ORDER BY price_cents, id LIMIT 1) AS by
     FROM products p WHERE p.active = 1`).all();
   return Object.fromEntries(rows.map((r) => [r.id, { price: r.price ?? null, by: r.by ?? null }]));
 }

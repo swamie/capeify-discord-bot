@@ -170,7 +170,7 @@ test('/order replace with nothing to swap in tells the buyer and logs the refund
   await commands.run(i);
   assert.match(i.said[0], /owed a refund of \$20/);
   assert.match(client.dmsTo('b5'), /Staff will refund \*\*\$20\*\*/);
-  assert.match(client.in('actlog'), /Send <@b5> a refund of \*\*\$20\*\*/);
+  assert.match(client.in('actlog'), /Refund <@b5> \*\*\$20\*\*/);
 });
 
 test('a code that failed the check before the sale does not shift the numbers staff and buyers see', () => {
@@ -361,7 +361,7 @@ test('an order does not expire while its payment cannot be checked, and staff ar
   shop._test.coinDown.get('sol').since -= 6 * 60000;
   await shop.pollPayments(client);
   await shop.pollPayments(client);
-  assert.equal(client.in('actlog').split('able to check').length - 1, 1, 'one alert per outage');
+  assert.equal(client.in('actlog').split('payment checks failed').length - 1, 1, 'one alert per outage');
   solChain({});
   await shop.pollPayments(client);
   await shop.expireOrders(client);
@@ -440,7 +440,7 @@ test('a full tickets category: the ticket opens outside it, and staff are warned
   client.channels.fetch = async (id) => (id === 'tix' ? { guild: g } : fetch(id));
   await shop.clearDeadTickets(client);
   await shop.clearDeadTickets(client);
-  assert.equal(client.in('actlog').split('has 49 channels').length - 1, 1);
+  assert.equal(client.in('actlog').split('Tickets category: 49/50').length - 1, 1);
 });
 
 // ---------- found in review ----------

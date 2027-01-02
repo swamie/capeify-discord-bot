@@ -348,7 +348,7 @@ function createStore(hooks) {
   function tellFull(all) {
     if (Date.now() - toldFullAt < FULL_ALERT_EVERY_MS) return;
     toldFullAt = Date.now();
-    alert(`The website is turning buyers away because too many orders were opened without paying: ${all.open} open now holding ${all.codes} codes, ${all.ended} ended unpaid in the last 24 hours. The Discord shop still works. If this looks like someone doing it on purpose, close the website for a while: \`"maintenance": true\` under \`store\` in config.json, then restart the bot.`);
+    alert(`Website busy: ${all.open} unpaid orders holding ${all.codes} codes, ${all.ended} unpaid ends in 24h. Discord shop still open.`);
   }
 
   /** What the buyer wants: [{ productId, quantity }], each cape once, or null if it makes no sense. A page from before the cart sends one cape on its own. */
@@ -427,7 +427,7 @@ function createStore(hooks) {
     if (!text || text.length > max) return json(res, 400, { error: 'bad_text', max });
     if (full(o)) return json(res, 429, { error: 'too_many_messages' });
     const r = await post(o, text);
-    if (r.error) return r.error === 'already' ? json(res, 409, { error: 'already' }) : json(res, 503, { error: 'not_sent' });
+    if (r.error) return r.error === 'already' || r.error === 'late' ? json(res, 409, { error: r.error }) : json(res, 503, { error: 'not_sent' });
     return json(res, 200, { ok: true });
   }
   const vouchCall = { field: 'comment', max: 120, send: hooks.vouch, refuse: (o) => (o.status !== 'delivered' ? 'not_delivered' : o.vouched ? 'already' : null) };
@@ -481,8 +481,8 @@ function createStore(hooks) {
         if (!card) return json(res, 404, { error: 'card_disabled' });
         const rate = await fx.getUsdRate(card.currency);
         if (!rate) return json(res, 503, { error: 'fx_unavailable', message: 'Live exchange rate is unavailable right now. Top-ups are temporarily paused.' });
-        const existing = sess.used_at
-          ? db.prepare('SELECT ref, status, COALESCE(actual_credit_cents, credit_cents) creditCents, code_last4 last4, reject_reason rejectReason FROM giftcard_topups WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(sess.user_id)
+        const existing = sess.used_at && sess.topup_id
+          ? db.prepare('SELECT ref, status, COALESCE(actual_credit_cents, credit_cents) creditCents, code_last4 last4, reject_reason rejectReason FROM giftcard_topups WHERE id = ? AND user_id = ?').get(sess.topup_id, sess.user_id)
           : null;
         return json(res, 200, {
           card: { id: card.id, name: card.name, currency: card.currency, allowedValues: card.allowedValues, guideText: card.guideText, whereToBuy: card.whereToBuy },
@@ -568,7 +568,7 @@ function createStore(hooks) {
         if (o.status !== 'pending' || o.pay_seen_at) return json(res, 409, { error: 'cannot_cancel' });
         if (!orders.release(o.id, 'cancelled', { unpaid: true })) return json(res, 409, { error: 'cannot_cancel' });
         refresh();
-        log(`Website order #${o.id} was cancelled by the buyer. Its codes are back on sale.`);
+        log(`Website order #${o.id} cancelled by the buyer.`);
         return json(res, 200, { ok: true });
       }
       if (p === '/api/order/vouch' || p === '/api/order/problem') {
